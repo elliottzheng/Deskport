@@ -1046,11 +1046,15 @@ POST /api/agent/announce
 - `level`：`info` 常规通告 / `warn` 预告（重启等，缺省 `info`）；`ttlSec` 只作
   记录（收件箱没有过期机制，不假装有）。
 
-部署集成：`deploy.ps1` 排空闸门打开**前**发 `warn` 预告（「系统更新预告：约 N
-分钟后开始，预计 M 分钟；进行中的任务会被暂停，更新完成后自动接回；期间指令请
-暂缓。」，`-AnnounceLeadMin`/`-AnnounceDurationMin` 参数化，缺省 5/10），冒烟
-通过**后**发 `info` 完成通告（`-AnnounceSummary` 传本次更新摘要，缺省一句）。
-令牌取 `-AnnounceToken` 参数或 prod config 的 `federationToken`；**漏发 = 上线
+部署集成：`deploy.ps1` **部署流程一启动**（任何部署、无条件——排空只是有在飞回合时的
+优雅等待，没任务直接部署；预检之前发，`-DryRun` 不发）发 `warn` 预告（文案 2026-11-17
+用户定稿：「系统更新预告：约 N 分钟后开始，全程 2-M 分钟。影响：更新窗口内网页与 API
+短暂不可用（新消息/任务会排队，不丢）；进行中的任务会等当前轮结束，等不完的将暂停、
+更新后自动接回；网页页面断连后刷新即可；终端/SSH 会话不受影响。完成后发通告。」
+`-AnnounceLeadMin`/`-AnnounceDurationMin` 参数化，缺省 1/6，只换首句两个数字），冒烟
+通过**后**发 `info` 完成通告（「系统更新已完成。更新期间暂停的任务已自动接回；网页如遇
+断连，刷新即可。本次更新：{summary}」，`-AnnounceSummary` 传本次更新摘要，为空省略
+末句）。令牌取 `-AnnounceToken` 参数或 prod config 的 `federationToken`；**漏发 = 上线
 流程不合规**（见上线手册）。
 
 设置页展示（管理面同鉴权档，只认网页会话；令牌打这些管理接口一律 401）：
