@@ -16,7 +16,14 @@ param(
     [switch]$SkipDaemonRestart,
     [switch]$ForceDaemonRestart,
     [switch]$NoDrain,
-    [int]$DrainTimeoutSec = 300
+    [int]$DrainTimeoutSec = 300,
+    # 批次 BD（系统公告）：上线预告/完成通知。排空前发 warn 预告、冒烟通过后发
+    # info 完成通告，给所有 active 主管——排空会暂停/打断正在跑的任务，预告是
+    # 义务不是人情（漏发=上线流程不合规，见 .drive/上线手册.md）。
+    [int]$AnnounceLeadMin = 5,        # 预告里"约 N 分钟后开始"的 N
+    [int]$AnnounceDurationMin = 10,   # 预告里"预计 M 分钟"的 M
+    [string]$AnnounceToken = '',      # 公告令牌；缺省读 prod config 的 federationToken
+    [string]$AnnounceSummary = ''     # 完成通告里的本次更新摘要；缺省一句
 )
 
 $ErrorActionPreference = 'Continue'
@@ -35,6 +42,13 @@ if (Test-Path $cfgPath) {
 $webPort = if ($cfg -and $cfg.port) { [int]$cfg.port } else { 6789 }
 $localPort = if ($cfg -and $cfg.sessiondUrl) { ([uri]$cfg.sessiondUrl).Port } else { 6791 }
 $sshPort = if ($cfg -and $cfg.sshSessiondUrl) { ([uri]$cfg.sshSessiondUrl).Port } else { 6792 }
+# 公告令牌（批次 BD）：优先 -AnnounceToken 参数，其次 prod config 的 federationToken
+# （联邦令牌视作全权 scope，announce 端点放行）；两者都没有则跳过公告（只警告）。
+$announceToken = $AnnounceToken
+if (-not $announceToken -and $cfg -and $cfg.federationToken) {
+    $announceToken = [string]$cfg.federationToken
+}
+$announceSummary = if ($AnnounceSummary) { $AnnounceSummary } else { '本次更新已上线' }
 # 守护进程的代码面: sessiond.py + 整个 modules/ 目录。
 # 早期是硬编码文件清单, 模块经过多轮拆分后已跟不上 —— 曾漏掉 winenv.py,
 # 导致"环境变量修复"部署后没重启守护进程, 修复根本没生效 (deploy 报
@@ -140,6 +154,28 @@ function Test-Http([string]$url) {
     } catch { return $false }
 }
 
+function Send-Announce([string]$level, [string]$text) {
+    # 批次 BD：系统公告——POST /api/agent/announce（智能体令牌通道，全权 scope）。
+    # 服务端给所有 active 主管落箱并唤醒托管主管；停用/暂停的不发。web 不在跑或
+    # 没配令牌都不阻塞部署（与 drain 调用失败同档：公告要发，但不能卡死上线）。
+    if (-not $announceToken) {
+        Say '未配置公告令牌（-AnnounceToken 或 prod config federationToken），跳过公告'
+        return $false
+    }
+    try {
+        $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/agent/announce" -f $webPort) `
+            -Method Post -TimeoutSec 15 `
+            -Headers @{'X-Agent-Token' = $announceToken} `
+            -Body (@{text = $text; level = $level} | ConvertTo-Json) `
+            -ContentType 'application/json'
+        Say ("公告已发送（" + $level + "）：通知 " + $r.count + " 位 active 主管")
+        return $true
+    } catch {
+        Say ("公告发送失败（不阻塞部署）: " + $_.Exception.Message)
+        return $false
+    }
+}
+
 # ---------------- 0. precheck ----------------
 Say ("source=" + $src)
 Say ("target=" + $dst)
@@ -185,6 +221,12 @@ if ($daemonDiff -and (Test-InsideSessiond) -and -not $ForceDaemonRestart -and -n
     Say '请从平台会话之外部署, 或确认后加 -ForceDaemonRestart (或 -SkipDaemonRestart 保留会话)。'
     exit 2
 }
+
+# ---------------- 0.4 公告（批次 BD）：排空闸门打开前必须发上线预告 ----------------
+# 排空会暂停/打断正在跑的任务——"停水停电也得通知一下别人"。N/M 参数化，缺省 5/10。
+$announceLeadText = ("系统更新预告：约 $AnnounceLeadMin 分钟后开始，预计 $AnnounceDurationMin 分钟；" +
+    '进行中的任务会被暂停，更新完成后自动接回；期间指令请暂缓。')
+Send-Announce 'warn' $announceLeadText
 
 # ---------------- 0.5 排空（批次 DR）：部署不打断正在进行的一轮 ----------------
 # 同步代码前让中枢停止接受新的一轮开始（新消息/新任务照常排队），等在飞回合
@@ -343,6 +385,12 @@ if (-not $smokeOk) {
     Say 'rollback done'
     exit 1
 }
+
+# ---------------- 6.5 公告（批次 BD）：冒烟通过后发完成通告 ----------------
+# 预告发了、活也干完了——完成通告同样是义务（与上线手册第 1 步配对）。
+$announceDoneText = ('系统更新完成：' + $announceSummary +
+    '。进行中的任务已自动接回，谢谢配合。')
+Send-Announce 'info' $announceDoneText
 
 # ensure exactly one watchdog is running (it self-locks)
 Start-Vbs 'start-watchdog.vbs'

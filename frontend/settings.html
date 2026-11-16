@@ -180,6 +180,20 @@
                     </select>
                     <button type="button" class="btn btn-secondary leads-action-btn" @click="bindToken(l)">绑定</button>
                 </div>
+                <div class="leads-inbox">
+                    <button type="button" class="btn btn-ghost leads-action-btn" @click="toggleInbox(l)">{{ l.inboxOpen ? '收起收件箱' : '收件箱' }}</button>
+                    <p class="settings-hint" v-if="l.inboxOpen && l.inboxState === 'loading'">正在加载收件箱…</p>
+                    <p class="settings-hint settings-warn" v-if="l.inboxOpen && l.inboxState === 'error'">{{ l.inboxError }}</p>
+                    <template v-if="l.inboxOpen && l.inboxState === 'ok'">
+                        <p class="settings-hint" v-if="!l.inbox.length">收件箱为空</p>
+                        <div class="leads-inbox-row" v-for="e in l.inbox" :key="e.seq">
+                            <span class="leads-inbox-badge" v-if="e.announce">系统公告</span>
+                            <span class="leads-inbox-kind">{{ e.kindText }}</span>
+                            <span class="leads-inbox-text">{{ e.text }}</span>
+                            <span class="leads-inbox-at">{{ e.atText }}</span>
+                        </div>
+                    </template>
+                </div>
             </div>
 
             <div class="settings-subhead">新建</div>

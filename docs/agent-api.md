@@ -838,7 +838,8 @@ GET /api/tasks?lead=me          # 按调用令牌绑定的主管筛；调用方�
   dir   'up' = 系统→主管（下属事件，主管读的）; 'down' = 主管→用户（汇报）
   kind  up: report（一轮结束）/ failure（失败·空转·静默·被关闭）/ notice（挂起
         审批·无动静·审批已上交用户）/ escalation（审批先上交主管，批次 A）/
-        human（用户说的话）; down 侧固定 report（不细分）
+        human（用户说的话）/ announce（系统公告，批次 BD：不需回复）;
+        down 侧固定 report（不细分）
   seq   每主管从 1 单调递增，两个方向共用一条序列；文件上限 500 条，超限从头截
 ```
 
@@ -893,7 +894,8 @@ POST /api/tasks/<id>/answer   {"requestId": "...", "text": "..."}
 托管唤醒：`kind=hosted` 且有未投递条目时，中枢按合并窗口（config
 `leadWakeMergeSec`，默认 20s，0=立即）把窗口内全部条目合并成**一条**摘要投进
 托管任务的消息队列（发信人记 `收件箱`，不是"面板"），投递成功才推进游标；
-`human`（用户说的话）与 `question`（下属提问）不等窗口、立即唤醒。
+URGENT_KINDS 的条目（`human` / `escalation` / `question` / `peer` /
+`announce` 等）不等窗口、立即唤醒。
 
 用户→主管（网页会话，管理面同鉴权档）：
 
@@ -1018,6 +1020,48 @@ POST /api/agent/message
 - `context`：随消息落箱（`ref.context`），序列化 ≤500 字符——超限时**逐键
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
 - 不做：群聊/公告板、在线状态、已读回执、消息编辑删除。
+
+## 系统公告（批次 BD：上线预告 / 完成通知）
+
+上线排空会暂停/打断正在跑的任务——**预告与完成通知是义务，不是人情**。一个端点
+给所有 active 主管广播，复用主管收件箱的投递/未读/唤醒，不造消息系统。
+
+```text
+POST /api/agent/announce
+{"text": "...", "level": "info|warn", "ttlSec": <可选>}
+→ 200 {"ok": true, "count": N, "level": "warn",
+       "sent": [{"leadId", "name", "seq"}...]}
+```
+
+- **双通道**（照 leads human 条目先例）：智能体令牌（**全权 scope**，部署脚本与
+  主控用）+ 网页会话（用户用）。非全权令牌 403 `{"error","need"}`；未认证 401。
+- 广播范围：所有 `status='active'` 的主管各落一条 `dir='up', kind='announce'`
+  条目（`ref.level`，给了 `ttlSec` 一并记）；**停用/暂停的不发**（排空对她们
+  无影响）。
+- 唤醒：`announce` 进 URGENT_KINDS，托管主管**立即唤醒**不等合并窗口；外部
+  主管下次长轮询看到。公告**不需要回复**——`command_view` 的 pending 聚合
+  显式排除它（「等你处理」不混入公告），L1 反应超时提醒也不统计它。
+- 频控：每令牌每分钟 5 条，429 带 `retryAfter`（计数落状态目录，重启不清零）。
+- 审计 `lead.announce`（发送方、条数、level）。
+- `level`：`info` 常规通告 / `warn` 预告（重启等，缺省 `info`）；`ttlSec` 只作
+  记录（收件箱没有过期机制，不假装有）。
+
+部署集成：`deploy.ps1` 排空闸门打开**前**发 `warn` 预告（「系统更新预告：约 N
+分钟后开始，预计 M 分钟；进行中的任务会被暂停，更新完成后自动接回；期间指令请
+暂缓。」，`-AnnounceLeadMin`/`-AnnounceDurationMin` 参数化，缺省 5/10），冒烟
+通过**后**发 `info` 完成通告（`-AnnounceSummary` 传本次更新摘要，缺省一句）。
+令牌取 `-AnnounceToken` 参数或 prod config 的 `federationToken`；**漏发 = 上线
+流程不合规**（见上线手册）。
+
+设置页展示（管理面同鉴权档，只认网页会话；令牌打这些管理接口一律 401）：
+
+```text
+GET /api/settings/leads/<id>/inbox?after=<seq>
+→ {"entries": [条目...], "lastSeq": n, "lead": {"id","name"}, "note": "..."}
+```
+
+只读返该主管的 up 条目；announce 在设置页带「系统公告」徽标、**无回复入口**。
+令牌通道读收件箱仍走 `/api/agent/leads/inbox`（按令牌绑定的主管）。
 
 ## 技能分发（URL 自举）
 
