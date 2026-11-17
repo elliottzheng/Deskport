@@ -207,7 +207,12 @@ submitted ──► acknowledged ──► processing ──► resolved ──�
   `postMessage`，只传结构不传内容），不出按钮、不进队列；顶层读可见 iframe 的
   `location` 作为 `context.route`。
 - **避让**：页面底部出现工具条（文件多选、收件箱操作栏、终端虚拟键、控制台 FAB）时，
-  按钮自动抬高 72px；全屏浮层打开时直接收起。
+  按钮自动抬高 72px；全屏浮层打开时直接收起。**批次 fab-avoid**：底部障碍的开合
+  大多是属性突变（不产生 scroll/resize/click——终端滚上来时「回到底部」钮的现身就是
+  xterm 内部滚动），由 MutationObserver 监听 body 与障碍元素的 class/hidden 触发重排
+  （自己写出去的 fb-* class 不触发，防自激）；移动端抬升距离按障碍实测算
+  （`--fb-raise`：虚拟键条会随屏宽换行叠高，固定 72px 让不开），桌面维持 72px +
+  命中探针（探针在移动端会误伤列表行，不开）。抬降走 bottom 过渡，不再瞬移。
 - **脚本加载**：`feedback-mine.js` 随 9 个页面的脚本标签加载；`tasks.html` 本批不改
   （另一批在改），由 `feedback.js` 的 `ensureMine` 动态兜底加载，红点与页签不缺功能。
 - **截图兜底**：静默快照偶尔会画得慢，6 秒还拿不到就按失败处理并提示手动上传，
