@@ -41,7 +41,7 @@ copy config.example.json config.json    # 填写密码
 | `aiCommand` | 自动 | 终端里启动的 AI CLI；空 = 探测 `omp` / `kimi`，都无则 `pwsh.exe` |
 | `decisionApiKey` | 空 | SiliconFlow Key；空则使用本地词面匹配 |
 | `pinnedApps` | `[]` | 控制台固定应用：开始菜单名或 `.exe/.lnk` 路径 |
-| `sessiondUrl` / `sshSessiondUrl` | 空 | 会话守护进程地址；空 = 留在 web 进程内 |
+| `sessiondUrl` / `sshSessiondUrl` | `http://127.0.0.1:6791` / `6792` | 会话守护进程地址。**会话只在守护进程里跑，没有退回 web 进程内的兜底**（2026-11-17 事故：空值让升级重启连带杀掉全部本地会话）；守护进程不在时终端接口 502，由 watchdog 拉起 |
 
 改密细节：
 

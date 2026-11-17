@@ -282,16 +282,16 @@ def _registerModules(app, sock, pluginRoots=None, pluginNavDir=None):
         app.register_blueprint(module.blueprint)
 
     # 会话托管: 本机终端与远程 SSH 各自一个守护进程, 按配置分别代理
-    sshModule.register(app, sock,
-                       sessionRoutes=not bool(config.getSessiondUrl('ssh')))
-    terminalModule.register(app, sock,
-                            sessionRoutes=not bool(config.getSessiondUrl('local')))
-    if config.getSessiondUrl('local') or config.getSessiondUrl('ssh'):
-        from modules import sessionproxy
-        sessionproxy.register(app, sock)
-        logging.getLogger('app').info(
-            'sessiond local=%s ssh=%s', config.getSessiondUrl('local'),
-            config.getSessiondUrl('ssh'))
+    # 会话只在守护进程里跑：不再按"配不配 sessiondUrl"二选一——那条兜底
+    # 会让升级重启连带杀掉全部本地会话（2026-11-17 事故）。守护进程不在时
+    # 这里就是 502，不再静默退化成进程内会话。
+    sshModule.register(app, sock, sessionRoutes=False)
+    terminalModule.register(app, sock, sessionRoutes=False)
+    from modules import sessionproxy
+    sessionproxy.register(app, sock)
+    logging.getLogger('app').info(
+        'sessiond local=%s ssh=%s', config.getSessiondUrl('local'),
+        config.getSessiondUrl('ssh'))
 
     # 插件最后加载：legacy 插件注册根路径，冲突时宿主路由优先
     pluginsModule.load(app, roots=pluginRoots, navDir=pluginNavDir)

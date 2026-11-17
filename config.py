@@ -24,14 +24,9 @@ DEFAULTS = {'port': 6789, 'password': '', 'stateDirName': 'web-platform',
 
 
 def getRemotes():
-    """联邦远端 Deskport 列表: [{id, name, base, token, terminal, apps, files,
-    filesWrite, models, model, maxRunning}]。base 指向远端 web 根 (如
-    http://127.0.0.1:6790)；token 须与远端 config 的 federationToken 一致。
-    消费策略由 A 机自己决定: terminal (缺省 true) 合并终端会话; apps (缺省
-    [] = 一律不接, ["*"] 全收); files (缺省 false) 只读浏览该机文件,
-    filesWrite (缺省 false) 才允许转发写操作; maxRunning (批次 P, 缺省
-    None) = 该执行点并发 running 上限 (0=不限), 未声明继承 taskMaxRunning。
-    """
+    """联邦远端列表 [{id,name,base,token,terminal,apps,files,filesWrite,
+    models,model,maxRunning}]；策略缺省: terminal=true, apps=[]（["*"] 全收）,
+    files/filesWrite=false, maxRunning=None=继承 taskMaxRunning。"""
     raw = load().get('remotes')
     if not isinstance(raw, list):
         return []
@@ -187,10 +182,13 @@ def getDecisionApiKey():
 
 
 def getSessiondUrl(kind='local'):
-    r"""会话守护进程地址。local=本机终端, ssh=远程 SSH; 空 = 留在 web 进程内。
-    配置键: sessiondUrl / sshSessiondUrl。"""
+    r"""会话守护进程地址；缺省 6791/6792。没有"退回 web 进程内"的兜底：
+    兜底会让升级重启连带杀掉全部本地会话（2026-11-17 事故）。"""
     key = 'sessiondUrl' if kind == 'local' else 'sshSessiondUrl'
-    return str(load().get(key) or '').strip().rstrip('/')
+    raw = str(load().get(key) or '').strip().rstrip('/')
+    if raw:
+        return raw
+    return 'http://127.0.0.1:6791' if kind == 'local' else 'http://127.0.0.1:6792'
 
 
 def getAgentNodes():

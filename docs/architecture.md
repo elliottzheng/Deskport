@@ -80,8 +80,8 @@ for module in BLUEPRINT_MODULES:
 | `modules/tasks_federation.py` | `blueprint` | `/api/tasks/nodes*`（执行点呈现、探测、健康） |
 | `modules/federation.py` | 无路由 | `bindApp(app)` 交给刷新线程做成员广播与导航注入 |
 | `modules/external_proxy.py` | `register(app, apps)` | 手工调用：挂反代前缀，`prefix` 与已有路由重合直接抛错拒绝装配 |
-| `modules/ssh.py` | `register(app, sock, sessionRoutes)` | 注册 `Sock` 的 WS；按配置决定是否代理到 sshd |
-| `modules/terminal.py` | `register(app, sock, sessionRoutes)` | 同上，本机终端 |
+| `modules/ssh.py` | `register(app, sock, sessionRoutes)` | 注册 `Sock` 的 WS；app 恒传 `sessionRoutes=False`（一律代理到 sshd，不退化） |
+| `modules/terminal.py` | `register(app, sock, sessionRoutes)` | 同上，本机终端（同样恒代理到 sessiond） |
 | `modules/sessionproxy.py` | `register(app, sock)` | 配了 `sessiondUrl` 时挂代理路由（见 [sessiond.md](sessiond.md)） |
 
 ### 跨特性共享内核（2026-11-05 明确，2026-11-12 同步门禁）
