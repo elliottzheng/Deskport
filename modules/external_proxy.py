@@ -23,6 +23,15 @@ _log = logging.getLogger('external_proxy')
 # hop-by-hop 头: 逐跳语义, 代理必须剥掉 (RFC 2616 13.5.1 + 常见补充)
 HOP_BY_HOP = {'connection', 'keep-alive', 'transfer-encoding', 'upgrade',
               'te', 'trailer', 'proxy-authorization', 'proxy-authenticate'}
+# 响应侧额外剥掉的头:
+#   content-type     由本层 Response(content_type=...) 重建;
+#   content-encoding requests 已把上游响应体透明解压, 再透传 gzip 标记会让
+#                    浏览器按 gzip 解一段明文 (联邦目录列表就成了半截 JSON);
+#   content-length   同理 —— 透传的是压缩后的长度, 本层按它截断解压后的体
+#                    (Werkzeug 严格照 Content-Length 发, 2026-11-17 事故);
+#   server / date    本层 WSGI 服务器自己会加, 透传会出现两套
+RESPONSE_DROP = HOP_BY_HOP | {'content-type', 'content-encoding',
+                              'content-length', 'server', 'date'}
 FORWARD_METHODS = ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS')
 BODY_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')
 # namespace 模式下原样透传的命名空间前缀 (远窗约定)
@@ -234,8 +243,7 @@ def _forward(entry):
                         status=502, mimetype='application/json')
 
     respHeaders = [(k, v) for k, v in upstreamResp.headers.items()
-                   if k.lower() not in HOP_BY_HOP
-                   and k.lower() != 'content-type']
+                   if k.lower() not in RESPONSE_DROP]
 
     def generate():
         try:

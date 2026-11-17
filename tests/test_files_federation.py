@@ -348,7 +348,11 @@ def test_file_machines_filters_by_policy(monkeypatch, member):
     monkeypatch.setattr(config, 'getRemotes',
                         lambda: [remoteEntry(member), remoteEntry(member + 'x', files=False, mid='c')])
     assert federation.fileMachines() == [
-        {'id': '', 'name': '本机'}, {'id': 'b', 'name': 'B机'}]
+        {'id': '', 'name': '本机', 'filesWrite': True},
+        {'id': 'b', 'name': 'B机', 'filesWrite': False}]
+    monkeypatch.setattr(config, 'getRemotes',
+                        lambda: [remoteEntry(member, filesWrite=True)])
+    assert federation.fileMachines()[1]['filesWrite'] is True
 
 
 def test_settings_files_policy_roundtrip(tmp_path, monkeypatch, member):

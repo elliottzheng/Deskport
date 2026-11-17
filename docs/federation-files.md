@@ -2,7 +2,10 @@
 
 状态：2026-11-13 实施（`batch/fed-rw`）。本文件是联邦文件读写的行为契约；
 手机 App 的「上传目标」下拉仍属于后续批次；`upload_remote` scope 已在 §8
-实现（见文末）。
+实现（见文末）。2026-11-17（`batch/fed-files-rw`）补齐两处：网页文件页
+在成员 `filesWrite` 下真正可写（此前横幅与全部操作硬编码「只读」），
+以及转发响应头截断的修复（见 §2.1）——主人当天报「设置都可写，文件却
+加载不出来、显示只读」。
 
 ## 1. 三层开关（缺一层就退回只读）
 
@@ -26,7 +29,11 @@
 1. 设置页 →「多机联邦」→ 远端卡片先勾「允许浏览它的文件」(`files`)，再勾
    「允许写它的文件」(`filesWrite`)，保存；
 2. 卡片右上角徽标会显示 `只读` / `可写`（未开 `files` 时是 `未接文件`）；
-   取消「允许写」并保存，下一个写请求立刻退回只读。
+   取消「允许写」并保存，下一个写请求立刻退回只读；
+3. 文件页选这台机器时，顶部横幅同口径显示「可写」/「只读」，写操作
+   （新建文件夹、上传、改名、移入回收站、粘贴、保存文本）只在「可写」时出现。
+   成员没配根时写请求会被成员 403，错误原文直接冒到页面 toast，点名是
+   `federationRoots` 这一层。
 
 成员（B，被别人写）：
 
@@ -59,6 +66,26 @@ curl -s -b cookie.txt -H 'Content-Type: application/json' \
 `<cwd>/.deskport-inputs/<taskId>/` 时，最终仍要落在这份列表的根内；中枢转发前
 会先用 `GET /api/files/federation-info` 的 `writeRootsConfigured` 预检一次，
 所以「成员没配根」在任务侧会表现为明确的 403，而不是传到一半失败。
+
+### 1.2 转发响应头：压缩标记不能原样透传
+
+中枢转发成员响应时，头走 `modules/external_proxy.RESPONSE_DROP`：hop-by-hop
+之外还要剥
+
+- `content-type` —— 本层 `Response(content_type=...)` 重建；
+- `content-encoding` / `content-length` —— `requests.iter_content` 给的是
+  **已解压**的体，透传压缩标记与压缩后的长度，WSGI 服务器就按旧长度发，
+  解压后的 JSON 被截在半截；
+- `server` / `date` —— 本层 WSGI 服务器自己会加，透传会出两套。
+
+转发的请求头另带 `Accept-Encoding: identity`：成员 `app.gzipText` 会把 >1KB
+的 JSON 压成 gzip，中枢反正要解压，不如直要明文（老成员不理会 identity 也
+无妨，响应头已被剥干净）。
+
+2026-11-17 事故：成员 4662 字节的目录 JSON 压成 647 字节，中枢连
+`Content-Encoding: gzip` 带 `Content-Length: 647` 一起透传，浏览器只收到
+647 字节明文 → `JSON.parse` 失败 → 文件页「加载不出来」。小于 1KB 的响应
+不压缩，所以只有盘符根目录能看，一进目录就坏。
 
 ## 2. 在线编辑的乐观锁（本机与联邦同一套）
 
@@ -184,6 +211,8 @@ curl -s -b cookie.txt -H 'Content-Type: application/json' \
   响应里的 `scopes` 如实反映。设备令牌仍只能走 `/api/agent/*`——远端投递
   由服务端按该 scope 代投，手机不直接触发联邦写端点。
 - 不做联邦 `pins`、远端压缩/解压、断点续传、多跳联邦（A→B→C）。
+- 网页文件页的成员模式：打包 ZIP（`/api/files/zip` 要在那台机器落临时文件）
+  与解压/压缩/运行仍只在本机；成员模式只放单个文件下载。
 
 ## 9. 任务输入投递（跨机附件）
 
@@ -211,5 +240,6 @@ python -m pytest -q tests/test_files_write_lock.py tests/test_federation_roots.p
 
 覆盖：空根 403、根内放行、根外 / `..` / 软链 / UNC / 长路径、版本冲突 409
 且内容不变、联邦 `force` 403、永久 delete 永不生效、上传中断无 `.part`、
-同名 `(2)` 且原文件不变、单跳不二次转发、上传上限中枢先拒；设置页接口侧另加
-「加目录即时生效 / 清空即时拒绝 / 非法项 400 且不写入 / 上限 20」。
+同名 `(2)` 且原文件不变、单跳不二次转发、上传上限中枢先拒；gzip 成员
+（含不认 `identity` 的老成员）的列表完整转发、响应头不带过期压缩标记；
+设置页接口侧另加「加目录即时生效 / 清空即时拒绝 / 非法项 400 且不写入 / 上限 20」。

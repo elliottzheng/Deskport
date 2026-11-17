@@ -255,9 +255,12 @@ def machineOptions():
 
 
 def fileMachines():
-    """文件页的机器选项: 本机 + 允许浏览其文件的远端（id 为空串表示本机）。"""
-    out = [{'id': '', 'name': '本机'}]
+    """文件页的机器选项: 本机 + 允许浏览其文件的远端（id 为空串表示本机）。
+    带 filesWrite 让前端知道这台成员能不能写（中枢侧的门; 成员侧还要
+    自己的 federationRoots 放行落点）。"""
+    out = [{'id': '', 'name': '本机', 'filesWrite': True}]
     for r in remotes():
         if r.get('files'):
-            out.append({'id': r['id'], 'name': r['name']})
+            out.append({'id': r['id'], 'name': r['name'],
+                        'filesWrite': bool(r.get('filesWrite'))})
     return out

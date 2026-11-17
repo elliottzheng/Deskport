@@ -8,7 +8,8 @@
           - 写 rename/new-folder/recycle-delete/paste/upload/write 需要
             remotes[].filesWrite（缺省 false，files=true 仍是只读；批次 H
             起这道门经 capability.decide 判定，开关即规则）；
-          - 转发件复用 external_proxy: hop 头剥离 + X-Deskport-Token 鉴权 +
+          - 转发件复用 external_proxy: 请求头 hop 剥离 + 响应头按 RESPONSE_DROP
+            剥（含压缩标记/长度, 上游体已解压）+ X-Deskport-Token 鉴权 +
             iter_content 生成器；上传体走 request.stream，不在中枢整块缓冲；
           - 永久 delete / extract / compress / zip / remote-download / pins
             永不转发（返回 403，成员端也把它们挡在联邦白名单外）。
@@ -39,7 +40,7 @@ import config
 from modules import capability, events
 from modules import federation
 from modules import federation_write
-from modules.external_proxy import HOP_BY_HOP, _dropHopHeaders  # noqa: PLC2701 同包复用转发件
+from modules.external_proxy import RESPONSE_DROP, _dropHopHeaders  # noqa: PLC2701 同包复用转发件
 
 _log = logging.getLogger('files-federation')
 
@@ -286,6 +287,10 @@ def _forward(remote, path):
     # 中枢浏览器的登录态不外送: 成员侧统一靠 X-Deskport-Token 鉴权
     if 'Cookie' in headers:
         del headers['Cookie']
+    # 要明文: 成员端 gzipText 对大 JSON 会压缩, requests 再把体透明解压,
+    # 压缩标记与长度就与体对不上了 (见 RESPONSE_DROP 注释)。直接要明文,
+    # 省一次压缩/解压, 也让下游长度自洽。
+    headers['Accept-Encoding'] = 'identity'
     headers['X-Deskport-Token'] = remote['token']
     headers['X-Deskport-From'] = _fromHeader()
     headers['X-Deskport-Actor'] = quote(request.remote_addr or 'unknown', safe='')
@@ -323,7 +328,7 @@ def _forward(remote, path):
                ip=request.remote_addr or '')
 
     respHeaders = [(k, v) for k, v in upstream.headers.items()
-                   if k.lower() not in HOP_BY_HOP and k.lower() != 'content-type']
+                   if k.lower() not in RESPONSE_DROP]
 
     def generate():
         try:
