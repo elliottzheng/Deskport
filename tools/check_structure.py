@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """代码结构门禁：文件预算、存量例外、重复工具、横向 import、window 全局、
-跨模块私有接缝、执行点字段（对外只认 node/cwd）。
+跨模块私有接缝、执行点字段（对外只认 node/cwd），以及 check_coupling 的
+耦合与纪律规则（A1 import 环 / C1 锁纪律 / C5 桩-门面一致性）。
 
 用法: python tools/check_structure.py [--strict]；退出码: 预算/存量增长/未定义名/横向 import/跨模块私有名违规 → 1，其它为 warning。
 """
@@ -14,6 +15,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from structure_data import (BUDGET, LEGACY, SKIP_DIRS, FEATURES, ALLOWED_FEATURE_IMPORTS,
                          INFRA, ALLOWED_WINDOW, PRIVATE_SEAM_ALLOWED, NODE_FIELD_ALLOWED)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_coupling
 
 
 def read_lines(path):
@@ -236,6 +239,9 @@ def main():
     scan_private_seams(errors)
     scan_window_globals(warnings)
     scan_undefined_names(errors, warnings)
+    coupling_errors, coupling_warnings = check_coupling.scan(ROOT)
+    errors.extend(coupling_errors)
+    warnings.extend(coupling_warnings)
     for w in warnings:
         print('[warn] ' + w)
     for e in errors:

@@ -111,7 +111,7 @@ config.py  modules/state.py  modules/internal_api.py  modules/events.py
 
 1. 重构提交必须**行为不变**，单独提交，不与新功能混在一起。
 2. 拆分顺序：先补测试/冒烟 → 移动代码 → 改 import → 跑 `py_compile` / `node --check` / 冒烟 → 提交。
-3. 每次拆分后运行 `tools/check_structure.py`；存量文件只能变短。
+3. 每次拆分后运行 `tools/check_structure.py`（已含 `check_coupling` 的 A1/C1/C5）；存量文件只能变短。
 4. 新功能准入：先回答“放在哪个视图/哪个模块”，再写代码；禁止在路由函数里直接堆业务。
 
 ## 六、门禁
@@ -127,6 +127,17 @@ config.py  modules/state.py  modules/internal_api.py  modules/events.py
 - pyflakes 覆盖 `app.py` / `auth.py` / `config.py` / `sessiond.py` / `watchdog.py`
   与 `modules/`、`tools/`、`tests/`：未定义名是错误，未使用 import 是 warning
   （有意为之的副作用 import 用 `# noqa: F401` 标注）。
+- `tools/check_coupling.py`（由 `check_structure.py` 并入同一预检步，规则与修法见
+  设计稿 `docs/plan/structure-gates.md`）：
+  - **A1 import 环**：`modules/` `agent_node/` `tools/` 与根目录 `.py` 的模块级
+    import 图不允许环。函数体内的惰性 import 不算边——那是打破环的正当手段；
+  - **C1 锁纪律**：持 `self.<threading.Lock 形态的非重入锁>` 时，不得调用同一把
+    锁的方法，也不得嵌套再拿同一把锁（node_front create/markDead 持锁调 `_save`
+    生产热路径死锁的规则化）。`RLock` 可重入，豁免；
+  - **C5 桩-门面一致性**：测试文件用了 `dir()` 公开面差集约定时，必须同时存在
+    superset 判定（`missing = real - stub; assert not missing`；差集方向反了同样报）；
+  - 每条规则配一个「故意违反」的最小 fixture（`tests/test_structure_gates.py`）——
+    门禁自己坏掉时报的"干净"没有意义，这些测试红即门禁失效。
 
 `tools/check_frontend.py`（前端，静态检查抓不到的前后端漂移）：
 
