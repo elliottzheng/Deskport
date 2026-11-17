@@ -55,7 +55,16 @@ python3.11 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token \
 ## 升级（无损语义）
 
 **升级 front 代码（常规路径，秒级、不掉会话）**：拷贝新代码 → 显式 PID 重启
-front（`kill $(pgrep -f 'agent_node.py --port')`，勿用 pkill 模糊匹配）→
+front（`pgrep -f 'agent_node.py --port'` 拿 PID 再 kill；勿用 pkill 模糊匹配，
+pgrep 自身也会匹配到 bash 包装壳，要确认拿到的是 python 进程）→
+
+两个 2026-11-17 割接实证的坑：① ai-xmyz 上有两个令牌文件——部署目录的
+`~/deskport-agent-node/token`（历史遗留，值与 hub 配置不同）和
+`~/.deskport-agent-node/token`（hub 的 `config.getAgentNodeToken` 读这个，
+现役 node 也用这个）；重启命令用错文件 hub 会 401（任务报「远端会话创建
+失败(401)」）。② node 重启后 hub 内存里持旧 node_sid 的客户端会 prompt 到
+已归档 husk 吃到 409「会话已归档」，任务转 failed——**再戳一次**即走全新
+create + fork/load 恢复（首次戳活失败是预期的，不是bug）。
 `/health` 的 `workers.codeStamps` 旧戳随旧 worker 跑完自然归零。
 
 **想让在途会话立刻用上新 worker 代码（停车回收，分钟级）**：
