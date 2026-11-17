@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""批次 U 指挥台：overview 分组/裁剪、pending 三类、reports-read 只增不减、
+"""批次 U 指挥台：overview 分组/裁剪、主管状态徽标、reports-read 只增不减、
 鉴权只认网页会话、响应体积；U 返工追加：停用主管名字（retiredLeads）与
-「更多」截断标记（/api/tasks truncated）。全部桩化：config.statePath 与任务
-仓储指到 tmp，后台扫掠线程在夹具里换成空操作（照 test_leads_inbox_api.py）。
+「更多」截断标记（/api/tasks truncated）。pending 三类（审批/汇报/出问题）
+的回归在 test_command_view_pending.py（批次 BD 按主题拆出，断言逐字未改）。
+全部桩化：config.statePath 与任务仓储指到 tmp，后台扫掠线程在夹具里换成
+空操作（照 test_leads_inbox_api.py）。
 """
 import json
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -88,18 +89,6 @@ def putTask(env, tid, **kw):
     return task
 
 
-def permEvent(task, requestId='rq-1', name='Bash', args=None):
-    event = {'seq': 9, 'at': NOW - 30, 'type': 'permission_request',
-             'requestId': requestId, 'name': name,
-             'args': args if args is not None else {'command': 'ls -la /tmp'},
-             'options': [{'optionId': 'o1', 'name': '允许', 'kind': 'allow_once'},
-                         {'optionId': 'o2', 'name': '总是允许',
-                          'kind': 'allow_always'}]}
-    task['events'].append(event)
-    task['pendingPermission'] = requestId
-    return event
-
-
 def patchLead(env, leadId, **fields):
     """改 leads.json 里的记录字段（lastSeenAt 之类没有公开 setter 的）。"""
     path = configMod.statePath('leads.json')
@@ -164,135 +153,6 @@ def test_closed_tasks_trimmed_to_five(env):
     assert set(ids[:3]) == {'open0', 'open1', 'open2'}
     assert ids[3:] == ['closed6', 'closed5', 'closed4', 'closed3', 'closed2']
     assert all(t['lead'] == lead for t in row['tasks'])
-
-
-# ---------------------------------------------------------------- pending 审批
-
-def test_pending_permission_row(env):
-    """例 2：挂起审批 → 待办一行，含工具名/参数摘要/options/所属主管。"""
-    login(env.client)
-    lead = newLead(env, '甲')
-    task = putTask(env, 't1', lead=lead, status='running', owner='kimi-code')
-    permEvent(task, args={'command': 'ls -la', 'description': '看看目录里有什么'})
-    data = overview(env)
-    rows = [p for p in data['pending'] if p['kind'] == 'permission']
-    assert len(rows) == 1
-    row = rows[0]
-    assert row['taskId'] == 't1' and row['leadId'] == lead
-    assert row['requestId'] == 'rq-1' and row['title'] == 'Bash'
-    # U3：命令单独一条（不再把 command 和其它值糊成一行），用途/派活令牌也带上
-    assert row['detail'] == 'ls -la'
-    assert row['purpose'] == '看看目录里有什么'
-    assert row['owner'] == 'kimi-code'
-    assert [o['optionId'] for o in row['options']] == ['o1', 'o2']
-    # 名下有审批 → 主管卡片标「等你」
-    assert data['leads'][0]['state'] == 'waiting_you'
-
-
-def test_pending_permission_detail_truncated(env):
-    """参数摘要 ≤80 字：长值截断，不把待办行撑爆。"""
-    login(env.client)
-    task = putTask(env, 't1', status='running')
-    permEvent(task, args={'command': 'y' * 200, 'path': '/tmp/b.txt'})
-    row = [p for p in overview(env)['pending']
-           if p['kind'] == 'permission'][0]
-    assert len(row['detail']) == 80 and set(row['detail']) == {'y'}
-
-
-def test_pending_permission_without_event(env):
-    """审批事件被事件流上限挤掉：行还在（工具名兜底），options 为空。"""
-    login(env.client)
-    task = putTask(env, 't1', status='running')
-    task['pendingPermission'] = 'rq-gone'
-    data = overview(env)
-    rows = [p for p in data['pending'] if p['kind'] == 'permission']
-    assert len(rows) == 1
-    assert rows[0]['title'] == '工具调用' and rows[0]['options'] == []
-
-
-# ---------------------------------------------------------------- pending 汇报
-
-def test_pending_reports_and_read_clears(env):
-    """例 3：两条未读汇报 → 两行；已读到较新一条 → 两行都消失。"""
-    login(env.client)
-    lead = newLead(env, '乙')
-    assert leads_inbox.append(lead, 'down', 'report', '第一段：跑完了') == 1
-    assert leads_inbox.append(lead, 'down', 'report',
-                              '第二段：\n换行只显示首行') == 2
-    data = overview(env)
-    rows = [p for p in data['pending'] if p['kind'] == 'report']
-    bySeq = {r['seq']: r for r in rows}
-    assert set(bySeq) == {1, 2}
-    assert bySeq[1]['detail'] == '第一段：跑完了'
-    assert bySeq[2]['detail'] == '第二段：'
-    assert all(r['title'] == '乙' and r['leadId'] == lead for r in rows)
-    assert data['leads'][0]['unreadReports'] == 2
-    assert data['leads'][0]['state'] == 'waiting_you'
-
-    resp = call(env, 'post', '/api/command/leads/%s/reports/read' % lead,
-                {'seq': 2})
-    assert resp.status_code == 200
-    assert resp.get_json() == {'ok': True, 'reportSeq': 2}
-    data = overview(env)
-    assert [p for p in data['pending'] if p['kind'] == 'report'] == []
-    assert data['leads'][0]['unreadReports'] == 0
-    # 已读不删条目：最近一条汇报仍在卡片上
-    assert data['leads'][0]['lastReport']['seq'] == 2
-
-
-def test_down_notice_keeps_its_own_kind(env):
-    """L 返工：down 侧的 notice（L1 主管超时提醒 / 批次 A 主管自己待批
-    提示）按条目自己的 kind 进指挥台，不能一律显示成「汇报」。"""
-    login(env.client)
-    lead = newLead(env, '乙')
-    assert leads_inbox.append(lead, 'down', 'notice',
-                              '主管 乙 有 1 条下属消息超过 10 分钟未处理') == 1
-    data = overview(env)
-    rows = [p for p in data['pending'] if p['seq'] == 1]
-    assert len(rows) == 1 and rows[0]['kind'] == 'notice'
-    assert rows[0]['title'] == '乙' and '未处理' in rows[0]['detail']
-
-
-def test_reports_read_only_increases(env):
-    """reports-read 只增不减；坏入参与不存在的主管有明确错误。"""
-    login(env.client)
-    lead = newLead(env, '乙')
-    for seq in (3, 1, 2):
-        resp = call(env, 'post', '/api/command/leads/%s/reports/read' % lead,
-                    {'seq': seq})
-        assert resp.get_json()['reportSeq'] == 3
-    assert call(env, 'post', '/api/command/leads/ld_nope/reports/read',
-                {'seq': 1}).status_code == 404
-    assert call(env, 'post', '/api/command/leads/%s/reports/read' % lead,
-                {}).status_code == 400
-    assert call(env, 'post', '/api/command/leads/%s/reports/read' % lead,
-                {'seq': 'abc'}).status_code == 400
-    assert call(env, 'post', '/api/command/leads/%s/reports/read' % lead,
-                {'seq': 5}).get_json()['reportSeq'] == 5
-
-
-# ---------------------------------------------------------------- pending 出问题
-
-def test_pending_problems_and_window(env):
-    """例 4：failed/interrupted/空转/静默都进待办，超 24h 的不进。"""
-    login(env.client)
-    lead = newLead(env, '甲')
-    putTask(env, 'f1', lead=lead, status='failed',
-            error='连接崩了\n第二行不该出现', endedAt=NOW - 3600)
-    putTask(env, 'i1', lead=lead, status='interrupted', endedAt=NOW - 7200)
-    putTask(env, 'old', lead=lead, status='failed', error='太久了',
-            endedAt=NOW - 25 * 3600)
-    putTask(env, 'silent', lead=lead, status='done',
-            lastTurn={'silent': True}, endedAt=NOW - 7200)
-    putTask(env, 'empty-old', lead=lead, status='done',
-            lastTurn={'empty': True}, endedAt=NOW - 25 * 3600)
-    data = overview(env)
-    rows = {p['taskId']: p for p in data['pending'] if p['kind'] == 'problem'}
-    assert set(rows) == {'f1', 'i1', 'silent'}
-    assert rows['f1']['detail'] == '连接崩了'
-    assert rows['i1']['detail'].startswith('任务中断了')
-    assert '终稿' in rows['silent']['detail']
-    assert all(p['leadId'] == lead for p in rows.values())
 
 
 # ---------------------------------------------------------------- 主管状态

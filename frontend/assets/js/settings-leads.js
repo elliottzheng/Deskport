@@ -3,6 +3,8 @@
 // 供 Node 单测（tests/js/settings_leads.test.mjs）；页面侧经 window.WPSettingsLeads
 // 的 mixin 挂进 settings.js 的 Vue 应用。三态与「我的权限」卡片同款：
 // loading | ok | error——没拿到数据时绝不下"还没有主管"的结论（规格 S1）。
+// 批次 BD：主管收件箱（inboxKindText/inboxEntryView 纯函数 + mixin 的
+// toggleInbox/loadLeadInbox）——announce 带「系统公告」徽标、无回复入口。
 (function () {
     'use strict';
 
@@ -47,6 +49,9 @@
                 running: Number(tasks.running) || 0,
                 waiting: Number(tasks.waiting) || 0,
                 lastSeenText: lastSeenText(l.lastSeenAt, nowSec),
+                // 批次 BD 收件箱三态（idle=没点开 / loading / ok / error）：
+                // 懒加载——不为每位主管在页面加载时各打一次收件箱请求
+                inboxOpen: false, inboxState: 'idle', inboxError: '', inbox: [],
             };
         });
     }
@@ -58,6 +63,35 @@
         return list.filter(function (t) {
             return t && !(t.lead || '');
         });
+    }
+
+    // 收件箱条目类型文案（up 侧全谱系；未知值原样露出）。
+    var INBOX_KIND_TEXT = {report: '汇报', failure: '异常', notice: '提醒',
+                           escalation: '审批上交', human: '用户说的话',
+                           question: '提问', task_result: '结构化结果',
+                           task_judgment: '待判断', result_missing: '缺结果',
+                           workitem_judgment: '工作项待判断', peer: '平级消息',
+                           announce: '系统公告'};
+
+    function inboxKindText(kind) {
+        return INBOX_KIND_TEXT[kind] || kind || '消息';
+    }
+
+    // 收件箱条目 → 行视图。announce（批次 BD 系统公告）标 announce=true，
+    // 模板据此出「系统公告」徽标；公告不是待办，没有任何回复入口。
+    // agoText 由调用方传（WPCommon.fmtAgo 的产物——相对时间格式全站只许
+    // common.js 一份，纯函数不自己算，Node 单测环境也没有该全局）。
+    function inboxEntryView(entry, agoText) {
+        var e = entry || {};
+        return {
+            seq: Number(e.seq) || 0,
+            kind: e.kind || '',
+            kindText: inboxKindText(e.kind),
+            text: String(e.text === null || e.text === undefined ? '' : e.text),
+            at: Number(e.at) || 0,
+            atText: agoText || '',
+            announce: (e.kind || '') === 'announce',
+        };
     }
 
     function mixin() {
@@ -208,6 +242,30 @@
                         this.leadsBusy = false;
                     }
                 },
+                async toggleInbox(lead) {
+                    lead.inboxOpen = !lead.inboxOpen;
+                    if (lead.inboxOpen && lead.inboxState !== 'ok') {
+                        await this.loadLeadInbox(lead);
+                    }
+                },
+                async loadLeadInbox(lead) {
+                    lead.inboxState = 'loading';
+                    lead.inboxError = '';
+                    try {
+                        const r = await fetch('/api/settings/leads/'
+                                              + encodeURIComponent(lead.id) + '/inbox');
+                        const data = await r.json().catch(() => ({}));
+                        if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+                        lead.inbox = (data.entries || []).map(function (e) {
+                            return inboxEntryView(e, WPCommon.fmtAgo(e.at));
+                        });
+                        lead.inboxState = 'ok';
+                    } catch (err) {
+                        // 与「我的权限」同款：加载失败是"不知道"，不是"收件箱为空"
+                        lead.inboxState = 'error';
+                        lead.inboxError = '收件箱没加载出来：' + err.message;
+                    }
+                },
             },
         };
     }
@@ -215,10 +273,12 @@
     if (typeof window !== 'undefined') {
         window.WPSettingsLeads = {statusText: statusText, kindText: kindText,
                                   lastSeenText: lastSeenText, view: view,
-                                  bindable: bindable, mixin: mixin};
+                                  bindable: bindable, inboxKindText: inboxKindText,
+                                  inboxEntryView: inboxEntryView, mixin: mixin};
     }
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {statusText: statusText, kindText: kindText,
-                          lastSeenText: lastSeenText, view: view, bindable: bindable};
+                          lastSeenText: lastSeenText, view: view, bindable: bindable,
+                          inboxKindText: inboxKindText, inboxEntryView: inboxEntryView};
     }
 })();

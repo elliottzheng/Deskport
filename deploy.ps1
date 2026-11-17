@@ -16,7 +16,14 @@ param(
     [switch]$SkipDaemonRestart,
     [switch]$ForceDaemonRestart,
     [switch]$NoDrain,
-    [int]$DrainTimeoutSec = 300
+    [int]$DrainTimeoutSec = 300,
+    # 批次 BD（系统公告）：上线预告/完成通知。部署流程一启动就发 warn 预告
+    # （无条件，排空只是有在飞回合时的优雅等待），冒烟通过后发 info 完成通告，
+    # 给所有 active 主管——漏发 = 上线流程不合规，见 .drive/上线手册.md。
+    [int]$AnnounceLeadMin = 1,        # 预告首句「约 N 分钟后开始」的 N（手册缺省 1）
+    [int]$AnnounceDurationMin = 6,    # 预告首句「全程 2-M 分钟」的 M（手册缺省 6）
+    [string]$AnnounceToken = '',      # 公告令牌；缺省读 prod config 的 federationToken
+    [string]$AnnounceSummary = ''     # 完成通告末句「本次更新：…」；为空则省略末句
 )
 
 $ErrorActionPreference = 'Continue'
@@ -35,6 +42,12 @@ if (Test-Path $cfgPath) {
 $webPort = if ($cfg -and $cfg.port) { [int]$cfg.port } else { 6789 }
 $localPort = if ($cfg -and $cfg.sessiondUrl) { ([uri]$cfg.sessiondUrl).Port } else { 6791 }
 $sshPort = if ($cfg -and $cfg.sshSessiondUrl) { ([uri]$cfg.sshSessiondUrl).Port } else { 6792 }
+# 公告令牌（批次 BD）：优先 -AnnounceToken 参数，其次 prod config 的 federationToken
+# （联邦令牌视作全权 scope，announce 端点放行）；两者都没有则跳过公告（只警告）。
+$announceToken = $AnnounceToken
+if (-not $announceToken -and $cfg -and $cfg.federationToken) {
+    $announceToken = [string]$cfg.federationToken
+}
 # 守护进程的代码面: sessiond.py + 整个 modules/ 目录。
 # 早期是硬编码文件清单, 模块经过多轮拆分后已跟不上 —— 曾漏掉 winenv.py,
 # 导致"环境变量修复"部署后没重启守护进程, 修复根本没生效 (deploy 报
@@ -140,7 +153,46 @@ function Test-Http([string]$url) {
     } catch { return $false }
 }
 
-# ---------------- 0. precheck ----------------
+function Send-Announce([string]$level, [string]$text) {
+    # 批次 BD：系统公告——POST /api/agent/announce（智能体令牌通道，全权 scope）。
+    # 服务端给所有 active 主管落箱并唤醒托管主管；停用/暂停的不发。web 不在跑或
+    # 没配令牌都不阻塞部署（与 drain 调用失败同档：公告要发，但不能卡死上线）。
+    if (-not $announceToken) {
+        Say '未配置公告令牌（-AnnounceToken 或 prod config federationToken），跳过公告'
+        return $false
+    }
+    try {
+        # PS 5.1 的 Invoke-RestMethod -Body <string> 会把中文编码成 `?`（静默失败），
+        # 公告文案是用户定稿的中文——必须传 UTF8 字节（批次 BD 验收退回项）。
+        $bodyJson = @{text = $text; level = $level} | ConvertTo-Json
+        $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/agent/announce" -f $webPort) `
+            -Method Post -TimeoutSec 15 `
+            -Headers @{'X-Agent-Token' = $announceToken} `
+            -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson)) `
+            -ContentType 'application/json'
+        Say ("公告已发送（" + $level + "）：通知 " + $r.count + " 位 active 主管")
+        return $true
+    } catch {
+        Say ("公告发送失败（不阻塞部署）: " + $_.Exception.Message)
+        return $false
+    }
+}
+
+# ---------------- 0. 公告（批次 BD）：部署流程一启动就发上线预告 ----------------
+# 无条件触发（2026-11-17 用户拍板更正）：排空只是"有正在执行的回合"时的优雅
+# 等待步骤，没任务就直接部署——两种路径都要预告，"停水停电也得通知一下别人"，
+# 漏发 = 上线流程不合规（.drive/上线手册.md）。N/M 参数化，缺省 1/6。DryRun
+# 只做预检、不部署，不发。
+if (-not $DryRun) {
+    # 文案为 2026-11-17 用户定稿（.drive/上线手册.md）：首句两个数字可调（N/M），
+    # 其余固定；条件句覆盖两种路径（有在飞回合 → 等当前轮/暂停接回；没有 → 无感）。
+    $announceLeadText = ("系统更新预告：约 $AnnounceLeadMin 分钟后开始，全程 2-$AnnounceDurationMin 分钟。" +
+        '影响：更新窗口内网页与 API 短暂不可用（新消息/任务会排队，不丢）；进行中的任务会等当前轮结束，' +
+        '等不完的将暂停、更新后自动接回；网页页面断连后刷新即可；终端/SSH 会话不受影响。完成后发通告。')
+    Send-Announce 'warn' $announceLeadText
+}
+
+# ---------------- 0.1 precheck ----------------
 Say ("source=" + $src)
 Say ("target=" + $dst)
 if (-not (Test-Path $dst)) { Say 'target not found'; exit 1 }
@@ -187,6 +239,8 @@ if ($daemonDiff -and (Test-InsideSessiond) -and -not $ForceDaemonRestart -and -n
 }
 
 # ---------------- 0.5 排空（批次 DR）：部署不打断正在进行的一轮 ----------------
+# 上线预告在流程最开始已发（见上「0. 公告」，无条件）；本段只在真有在飞回合
+# 时优雅等待——等不及的超时后标记 pausedBy=restart，交批次 L3 续接。
 # 同步代码前让中枢停止接受新的一轮开始（新消息/新任务照常排队），等在飞回合
 # 自然结束；超时不阻塞部署——仍在跑的任务标记 pausedBy=restart，web 重启后
 # 由批次 L3 自动续接。只认本机回环或网页会话，无需密码；web 不在跑时调用
@@ -195,13 +249,13 @@ if (-not $NoDrain) {
     $drainUrl = "http://127.0.0.1:$webPort/api/system/drain"
     try {
         $probe = Invoke-RestMethod -Uri $drainUrl -Method Post -TimeoutSec 10 `
-            -Body (@{timeoutSec = 0} | ConvertTo-Json) -ContentType 'application/json'
+            -Body ([System.Text.Encoding]::UTF8.GetBytes((@{timeoutSec = 0} | ConvertTo-Json))) -ContentType 'application/json'
         $inflight = [int]$probe.count
         if ($inflight -gt 0) {
             Say ("等待 $inflight 个任务的当前一轮结束……（timeout $DrainTimeoutSec s；-NoDrain 可跳过）")
             $drain = Invoke-RestMethod -Uri $drainUrl -Method Post `
                 -TimeoutSec ($DrainTimeoutSec + 30) `
-                -Body (@{timeoutSec = $DrainTimeoutSec} | ConvertTo-Json) `
+                -Body ([System.Text.Encoding]::UTF8.GetBytes((@{timeoutSec = $DrainTimeoutSec} | ConvertTo-Json))) `
                 -ContentType 'application/json'
             if ($drain.drained) {
                 Say ("排空完成：$inflight 个任务的当前一轮全部结束（等待 $($drain.waitedSec)s）")
@@ -343,6 +397,13 @@ if (-not $smokeOk) {
     Say 'rollback done'
     exit 1
 }
+
+# ---------------- 6.5 公告（批次 BD）：冒烟通过后发完成通告 ----------------
+# 预告在流程最开始已发（无条件）；活干完、烟冒完，完成通告同样是义务。文案为
+# 2026-11-17 用户定稿；-AnnounceSummary 为空则省略末句。
+$announceDoneText = ('系统更新已完成。更新期间暂停的任务已自动接回；网页如遇断连，刷新即可。' +
+    $(if ($AnnounceSummary) { '本次更新：' + $AnnounceSummary } else { '' }))
+Send-Announce 'info' $announceDoneText
 
 # ensure exactly one watchdog is running (it self-locks)
 Start-Vbs 'start-watchdog.vbs'

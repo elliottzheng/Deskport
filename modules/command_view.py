@@ -175,10 +175,14 @@ def _reportPending(lead, entries):
 
     kind 按条目原样带出：down 侧绝大多数是 report（汇报），但 L1 的主管
     反应超时提醒与批次 A 的主管自己待批提示都是 notice——指挥台不该把它们
-    显示成「汇报」（返工：以前一律硬编码 report）。
+    显示成「汇报」（返工：以前一律硬编码 report）。批次 BD：announce 是
+    系统公告（up 侧、不需回复），永远不进「等你处理」——这里显式排除，
+    防以后聚合面扩大到 up 条目时公告混进待办。
     """
     rows = []
     for entry in entries:
+        if (entry.get('kind') or '') == 'announce':
+            continue
         rows.append({'kind': entry.get('kind') or 'report', 'at': _int(entry.get('at')),
                      'leadId': lead.get('id') or '',
                      'title': _firstLine(lead.get('name'), TITLE_MAX) or '主管',

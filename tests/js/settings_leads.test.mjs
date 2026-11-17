@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import leads from '../../frontend/assets/js/settings-leads.js';
 import tasksLeads from '../../frontend/assets/js/tasks-leads.js';
 
-const {statusText, kindText, lastSeenText, view, bindable} = leads;
+const {statusText, kindText, lastSeenText, view, bindable, inboxKindText, inboxEntryView} = leads;
 const {leadName, filterItems, taskListUrl} = tasksLeads;
 
 test('statusText: 四态映射，未知值原样露出', () => {
@@ -101,4 +101,44 @@ test('taskListUrl: 不带筛选逐字不变，带筛选才加参数并编码', (
                  '/api/tasks?full=1&lead=ld_1');
     assert.equal(taskListUrl('/api/tasks?full=1', 'a b&c'),
                  '/api/tasks?full=1&lead=a%20b%26c');
+});
+
+test('view: 行带收件箱三态初值（批次 BD 懒加载）', () => {
+    const rows = view({leads: [{id: 'ld_1', name: 'x'}]}, 1);
+    assert.equal(rows[0].inboxOpen, false);
+    assert.equal(rows[0].inboxState, 'idle');
+    assert.deepEqual(rows[0].inbox, []);
+    assert.equal(rows[0].inboxError, '');
+});
+
+test('inboxKindText: up 侧全谱系映射，未知值原样露出', () => {
+    assert.equal(inboxKindText('report'), '汇报');
+    assert.equal(inboxKindText('announce'), '系统公告');
+    assert.equal(inboxKindText('peer'), '平级消息');
+    assert.equal(inboxKindText('escalation'), '审批上交');
+    assert.equal(inboxKindText('weird'), 'weird');
+    assert.equal(inboxKindText(''), '消息');
+    assert.equal(inboxKindText(undefined), '消息');
+});
+
+test('inboxEntryView: announce 带「系统公告」徽标，其它 kind 不带', () => {
+    const row = inboxEntryView({seq: 3, kind: 'announce', at: 1000,
+                                text: '系统更新预告：约 5 分钟后开始'}, '刚刚');
+    assert.equal(row.announce, true);
+    assert.equal(row.kindText, '系统公告');
+    assert.equal(row.seq, 3);
+    assert.equal(row.at, 1000);
+    assert.equal(row.atText, '刚刚');
+    const other = inboxEntryView({seq: 1, kind: 'report', text: '跑完了'}, '');
+    assert.equal(other.announce, false);
+    assert.equal(other.kindText, '汇报');
+    assert.equal(other.atText, '');
+});
+
+test('inboxEntryView: 坏数据不抛不白屏', () => {
+    assert.deepEqual(inboxEntryView(null, ''),
+                     {seq: 0, kind: '', kindText: '消息', text: '', at: 0,
+                      atText: '', announce: false});
+    assert.equal(inboxEntryView({text: null}).text, '');
+    assert.equal(inboxEntryView({kind: 'announce'}).announce, true);
 });
