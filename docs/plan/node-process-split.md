@@ -1,6 +1,8 @@
 # 构思：agent node 多进程化——front + per-session worker
 
-> 状态：构思稿（未拍板、未实施）。落盘日期：2026-11-17
+> 状态：**已实施**（批次 NODE-SPLIT，2026-11-17 落地合并；运维正文并入
+> `agent_node/README.md` 与 `docs/deployment.md`「agent node（front/worker）」一节）。
+> 本文按 plan/ 惯例留存为设计稿。落盘日期：2026-11-17
 > 触发事实：2026-11-17 上线事故复盘——远程 node 因"升级=杀全会话"已落后 main 两个提交
 > （B3 `27a9765`、G1 `4134a8f`）数日不敢动；本地 node 单进程同样意味着任何 node 代码发布
 > 都会团灭全部在途轮次。

@@ -95,6 +95,40 @@ $lnk.Save()
 
 两个实例的状态目录、端口、会话守护进程互不影响。`deploy.ps1` 假定源目录与目标目录是同级兄弟目录，按需使用或忽略。
 
+## agent node（front/worker）
+
+agent node 在任意主机上托管 `kimi acp` 会话、对 hub 暴露 HTTP API（默认端口 8622），
+front/worker 拆分（批次 NODE-SPLIT）：**front 无会话态**（HTTP 面 + 注册表 + worker 管理），
+**worker 一会话一进程**（detached，持有 kimi 子进程）。协议、API 与目录要求见
+[agent_node/README.md](../agent_node/README.md)，设计与停车回收协议见
+[plan/node-process-split.md](plan/node-process-split.md)。本地 node、SSH 隧道后的远程
+node、联邦成员的 node 跑同一份代码，无节点类型分支。
+
+| 场景 | 做法 |
+|---|---|
+| 本机（Windows） | 看门狗 `anode` 检查项盯 `http://127.0.0.1:8622/health`，连续 2 次失败由 `start-agentnode.vbs` 拉起 front；worker 由 front 按需派生，无需手动管 |
+| 远程/Linux | 拷贝 `agent_node/` 目录到目标机（平铺亦可，零第三方依赖、拷目录即跑）→ 建令牌文件（绝不进进程参数）→ `setsid nohup` 起 front；开机自启走 crontab `@reboot` |
+
+数据目录（`--data`，缺省 `~/.deskport-agent-node`）：`sessions.json` 会话存档 +
+`workers/<sid>.port|spec.json` 活 worker 定位（front 重启后据此贴回）。令牌文件权限
+600；历史事故：Python 3.10 解释器 + 明文 `--token` 的组合让自启从未真正成功过，
+解释器必须 ≥3.11。
+
+**升级（无损语义，两种粒度）**：
+
+| 场景 | 做法 | 代价 |
+|---|---|---|
+| 只升 front 代码（常规路径） | 拷新代码 → 按 PID 重启 front（勿用模糊匹配 pkill，避免误杀） | 秒级 API 抖动；**在途会话零死亡**，旧 worker 跑完自然退 |
+| 在途会话立刻用上新 worker 代码 | 停车回收：切 `default` 模式等审批挂起（或直接 cancel 当前轮）→ 确认静止 → 停该 worker（`DELETE /api/sessions/<sid>`）→ hub 侧发任意消息 resume | 分钟级；被中断的只是一个阻塞中的轮次，对话上下文不丢 |
+
+升级完成度观测：`GET /health` 的 `workers.codeStamps` 旧戳归零 = drain 完成；
+kimi CLI 二进制升级同走停车回收（旧 kimi 子进程随旧 worker 退出）。
+node 不在 `deploy.ps1` 的重启清单里，远程 node 升级从"维护窗口"降级为常规操作。
+
+hub 侧接入字段：`localAgentNodePort`（>0 启用本机 node 托管 engine=acp 任务，
+web 重启任务无感存活）与 `agentNodes[]`（远端 node：`name`/`url`/`token`/`via`/`remote`，
+`via` 填 SSH 主机时经隧道转发，token 照常生效）。
+
 ## 依赖清单
 
 直接依赖（`pyproject.toml`，版本以 `uv.lock` 为准）：
@@ -113,7 +147,7 @@ $lnk.Save()
 
 ## 升级
 
-改 `pyproject.toml` 后执行 `uv sync`，`uv.lock` 随之更新并入库。运行 `python -m pytest tests -q` 与 `python tools/check_structure.py` 后再发布。
+改 `pyproject.toml` 后执行 `uv sync`，`uv.lock` 随之更新并入库。运行 `python -m pytest tests -q` 与 `python tools/check_structure.py` 后再发布。agent node 的升级不走本流程（不在 deploy.ps1 重启清单内），见上文「agent node（front/worker）」一节。
 
 ## 发布（deploy.ps1）
 
