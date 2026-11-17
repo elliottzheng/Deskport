@@ -158,9 +158,10 @@
 
 | 组件 | 位置 |
 |---|---|
-| node 协议托管（ACP 会话核心） | `agent_node/acp_session.py` |
-| node HTTP 层 / 会话存档 | `agent_node/node_api.py` |
-| node 入口（参数/自愈回收/信号） | `agent_node/agent_node.py` |
+| node 协议托管（ACP 会话核心，worker 持有） | `agent_node/acp_session.py` |
+| node front（HTTP 面 + 注册表 + worker 管理） | `agent_node/node_front.py` + `agent_node/front_http.py` |
+| node worker（一会话一进程：端口文件/就绪/空闲自退） | `agent_node/worker_main.py` |
+| node 入口（front 默认 / `--worker` 内部模式） | `agent_node/agent_node.py` |
 | SSH 隧道传输层 | `modules/agent_tunnel.py` |
 | HTTP 客户端 + 执行点分派注册 + 节点 API | `modules/agent_nodes.py` |
 | 任务编排（生命周期骨架 + factory hook） | `modules/tasks_runner.py` |

@@ -1,56 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Deskport Agent Node — 在远端主机托管 kimi acp 会话，暴露 HTTP API。
+"""Deskport Agent Node 入口（批次 NODE-SPLIT 起为 front/worker 双模式）。
 
-纯标准库实现（零第三方依赖），拷贝本目录到目标机即可运行：
-    python3 agent_node.py --port 8622 --token-file ~/.agent_node_token
+用法（对外的 CLI 契约与拆分前完全一致，hub 与各启动脚本零改动）：
+    python3 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token
+        → front 模式：HTTP 面 + 注册表 + worker 管理（无会话态）。
+    python3 agent_node.py --worker --sid <sid> --spec <file> --kimi <bin> --data <dir>
+        → worker 模式：一会话一进程，持有 kimi acp 子进程（内部使用，front 拉起）。
 
-认证：除 /health 外全部要求请求头 X-Agent-Token 与配置的令牌一致；
-令牌优先级 --token-file > 环境变量 AGENT_NODE_TOKEN > --token（已废弃，
-明文会出现在进程参数里）。
-会话模型：一个逻辑会话 = 一个 `kimi acp` 子进程；进程可因空闲被回收，
-kimiSessionId 持久化在 sessions.json，随时可用 session/load 接续。
-事件模型：内存环形缓冲（seq 单调递增），客户端用 since=<seq> 增量拉取。
-
-模块布局：acp_session.py = ACP 协议托管核心；node_api.py = HTTP 层；
-本文件 = 入口（参数、空闲回收、信号、HTTP 服务）。
+拆分动机与设计：docs/plan/node-process-split.md。front 重启不杀 worker
+（detached）；worker 代码升级走停车回收协议。同一份代码跑在本地 node、
+SSH 隧道后的远程 node、联邦成员的本地 node——节点等价，无任何节点类型特判。
 """
 import argparse
 import os
 import shutil
-import signal
 import sys
-import threading
-import time
-from http.server import ThreadingHTTPServer
 
-from node_api import Handler, SessionManager, init
-from model_probe import ModelProber
-
-MANAGER = None
+if sys.version_info < (3, 11):
+    raise SystemExit('agent node 需要 Python ≥ 3.11（tomllib 用于模型自动发现），'
+                     '当前 %s。建议用 uv: `uv python install 3.13` 后以该解释器启动'
+                     % sys.version.split()[0])
 
 
-def main():
-    global MANAGER
-    if sys.version_info < (3, 11):
-        raise SystemExit('agent node 需要 Python ≥ 3.11（tomllib 用于模型自动发现），'
-                         '当前 %s。建议用 uv: `uv python install 3.13` 后以该解释器启动'
-                         % sys.version.split()[0])
-    parser = argparse.ArgumentParser(description='Deskport Agent Node')
-    parser.add_argument('--port', type=int, default=8622)
-    parser.add_argument('--token', default='',
-                        help='[已废弃] 明文令牌会出现在进程参数里（ps 可见），'
-                             '改用 --token-file 或环境变量 AGENT_NODE_TOKEN')
-    parser.add_argument('--token-file', default='',
-                        help='从文件读令牌；不存在则以随机值原子创建（与 Deskport 共享）')
-    parser.add_argument('--kimi', default=os.environ.get('KIMI_BIN') or shutil.which('kimi'))
-    parser.add_argument('--data', default=os.path.join(os.path.expanduser('~'), '.deskport-agent-node'))
-    args = parser.parse_args()
-    if not args.kimi:
-        print('找不到 kimi 可执行文件，请用 --kimi 指定', file=sys.stderr)
-        sys.exit(2)
-    # 令牌优先级（R4-6）：token-file > 环境变量 AGENT_NODE_TOKEN > --token。
-    # --token 只为旧部署保留：明文会出现在 argv 里（ps -eo args 同机可见）。
+def _resolveToken(args):
+    """令牌优先级（R4-6）：token-file > 环境变量 AGENT_NODE_TOKEN > --token（已废弃）。"""
     token = ''
     if args.token_file:
         import secrets
@@ -72,8 +46,8 @@ def main():
                 mode = os.stat(path).st_mode & 0o777
                 if mode & 0o077:
                     print('警告: 令牌文件 %s 权限 %04o 宽于 600，同机其他用户'
-                          '可读；建议 chmod 600 %s'
-                          % (path, mode, path), file=sys.stderr)
+                          '可读；建议 chmod 600 %s' % (path, mode, path),
+                          file=sys.stderr)
             except OSError:
                 pass
         if not token:
@@ -89,34 +63,40 @@ def main():
     if not token:
         print('警告: 未配置任何令牌，除 /health 外的请求将全部放行；'
               '建议 --token-file 或 AGENT_NODE_TOKEN', file=sys.stderr)
+    return token
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Deskport Agent Node')
+    parser.add_argument('--port', type=int, default=8622)
+    parser.add_argument('--token', default='',
+                        help='[已废弃] 明文令牌会出现在进程参数里（ps 可见），'
+                             '改用 --token-file 或环境变量 AGENT_NODE_TOKEN')
+    parser.add_argument('--token-file', default='',
+                        help='从文件读令牌；不存在则以随机值原子创建（与 Deskport 共享）')
+    parser.add_argument('--kimi', default=os.environ.get('KIMI_BIN') or shutil.which('kimi'))
+    parser.add_argument('--data', default=os.path.join(os.path.expanduser('~'),
+                                                       '.deskport-agent-node'))
+    # 以下为内部使用（front 拉起 worker），help 隐藏
+    parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--sid', default='', help=argparse.SUPPRESS)
+    parser.add_argument('--spec', default='', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.kimi:
+        print('找不到 kimi 可执行文件，请用 --kimi 指定', file=sys.stderr)
+        sys.exit(2)
     os.makedirs(args.data, exist_ok=True)
-    MANAGER = SessionManager(args.kimi, args.data)
-    PROBER = ModelProber(args.kimi, args.data)
-    init(MANAGER, token, PROBER)
-    # R5-4（方向反转）：node 不做任何自主探测——默认 modelProbe=false 时
-    # 全程零 kimi -p；modelProbe=true 时由 web 的健康刷新线程把
-    # 「defaultModel + 近 7 天用过的」经 POST /api/probe-models 推过来。
 
-    def reap():
-        while True:
-            time.sleep(60)
-            try:
-                MANAGER.reapIdle()
-            except Exception:
-                pass
-    threading.Thread(target=reap, daemon=True).start()
+    if args.worker:
+        import worker_main
+        worker_main.run(args.sid, args.spec, args.kimi, args.data)
+        return
 
-    def onTerm(signum, frame):
-        MANAGER.shutdown()
-        sys.exit(0)
-    signal.signal(signal.SIGTERM, onTerm)
-    signal.signal(signal.SIGINT, onTerm)
-
-    server = ThreadingHTTPServer(('0.0.0.0', args.port), Handler)
-    server.daemon_threads = True
-    print('[agent-node] listening on 0.0.0.0:%d kimi=%s data=%s'
-          % (args.port, args.kimi, args.data), flush=True)
-    server.serve_forever()
+    import node_front
+    from model_probe import ModelProber
+    token = _resolveToken(args)
+    prober = ModelProber(args.kimi, args.data)
+    node_front.run(args.kimi, args.data, args.port, token, prober)
 
 
 if __name__ == '__main__':
