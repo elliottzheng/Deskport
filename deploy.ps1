@@ -231,7 +231,7 @@ if (Test-Path $stateDir) {
     Get-ChildItem $stateDir -File | Copy-Item -Destination $stateBackup
     Say 'state files backed up'
 }
-robocopy $dst (Join-Path $backup 'prod') /E /XD .venv .git logs __pycache__ .run .deploy-backup `
+robocopy $dst (Join-Path $backup 'prod') /E /XD .venv .git logs __pycache__ .run .deploy-backup .wt `
     /XF *.log /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 Say ("prod code backup exit=" + $LASTEXITCODE)
 
@@ -330,7 +330,7 @@ if (-not $smokeOk) {
     Say 'SMOKE FAILED -> rollback'
     $prodBackup = Join-Path $backup 'prod'
     if (Test-Path $prodBackup) {
-        robocopy $prodBackup $dst /E /XD .venv .git logs __pycache__ .run .deploy-backup `
+        robocopy $prodBackup $dst /E /XD .venv .git logs __pycache__ .run .deploy-backup .wt `
             /XF *.log /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
     }
     if (Test-Path (Join-Path $backup 'config.json')) {
