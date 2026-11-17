@@ -40,6 +40,7 @@ def get(kind):
     key = (kind or 'local').lower()
     runner = _runners.get(key)
     if runner is None:
-        log.warning('未知执行点类型 %s，回退 local', key)
-        runner = _runners.get('local')
+        # 不再回退 local：执行点写错/拼错时，任务要报错而不是跑到别的机器上
+        raise ValueError('未知执行点类型: %s（已知: %s）'
+                         % (key, ', '.join(sorted(_runners))))
     return runner

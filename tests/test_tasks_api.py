@@ -391,26 +391,6 @@ def test_discover_models_from_kimi_config(tmp_path, monkeypatch):
         'models': [], 'default': ''}
 
 
-def test_local_kimi_models_cached(tmp_path, monkeypatch):
-    """web 侧 stdio 回退也用本机 config.toml，60s 缓存。"""
-    import modules.agent_nodes as nodesMod
-    cfgDir = tmp_path / '.kimi-code'
-    cfgDir.mkdir()
-    cfg = cfgDir / 'config.toml'
-    cfg.write_text('default_model = "m-d"\n[models."m-a"]\nmodel = "a"\n',
-                   encoding='utf-8')
-    monkeypatch.setattr(nodesMod, '_modelsCache', {'at': 0.0, 'data': {
-        'models': [], 'default': ''}})
-    import os as _os
-    monkeypatch.setattr(_os.path, 'expanduser', lambda p: str(tmp_path))
-    first = nodesMod.localKimiModels(maxAgeSec=60)
-    assert first['models'] == ['m-a'] and first['default'] == 'm-d'
-    # 缓存生效：改文件不重读
-    cfg.write_text('default_model = "z"\n', encoding='utf-8')
-    assert nodesMod.localKimiModels(maxAgeSec=60)['default'] == 'm-d'
-    nodesMod._modelsCache['at'] = 0.0
-    assert nodesMod.localKimiModels(maxAgeSec=60)['default'] == 'z'
-
 
 # ---- R4-9：并发上限可配置 + 热加载 ----
 

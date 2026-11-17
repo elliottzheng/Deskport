@@ -47,7 +47,6 @@ def listNodeNames():
     return [n['name'] for n in config.getAgentNodes()]
 
 
-_modelsCache = {'at': 0.0, 'data': {'models': [], 'default': ''}}
 _healthModels = {'at': 0.0, 'data': {}}
 _healthModelsLock = threading.Lock()
 
@@ -122,9 +121,6 @@ def nodeModelsFor(name, entry=None):
     cached = _healthModelsCached().get(name or '', {})
     if cached.get('models') or cached.get('default'):
         return list(cached.get('models') or []), str(cached.get('default') or '')
-    if (name or 'local') == 'local':
-        models = localKimiModels()
-        return models['models'], models['default']
     return [], ''
 
 
@@ -146,36 +142,10 @@ def shutdownNodeSession(nodeName, sessionId):
         return False
 
 
-def localKimiModels(maxAgeSec=60):
-    """本机 kimi CLI 的可选模型（config.toml 自动发现，60s 缓存）。
-
-    本机 agent node 未启用（stdio 直跑）时 Deskport 自己解析；与
-    agent_node/acp_session.discoverModels 是同一份 kimi 配置。
-    """
-    import time as _time
-    now = _time.monotonic()
-    if now - _modelsCache['at'] > maxAgeSec:
-        import os as _os
-        path = _os.path.join(_os.path.expanduser('~'), '.kimi-code', 'config.toml')
-        try:
-            import tomllib
-            with open(path, 'rb') as f:
-                data = tomllib.load(f)
-            raw = data.get('models')
-            result = {'models': sorted(str(k) for k in raw.keys())
-                      if isinstance(raw, dict) else [],
-                      'default': str(data.get('default_model') or '')}
-        except (OSError, ValueError):
-            result = {'models': [], 'default': ''}
-        _modelsCache['at'] = now
-        _modelsCache['data'] = result
-    return _modelsCache['data']
-
-
 def nodeModelDecl(name=''):
     """执行点的模型声明：{name, models 可选清单, default}。
 
-    name 空或 local = 本机执行点（本机 node 或 web 内 stdio）。
+    name 空或 local = 本机执行点（本机 agent node）。
     优先级：config 显式声明 → node /health 自动上报（新版 node）→
     本机 kimi config.toml 自动发现。全空 = 该节点不能选模型（§7.5）。
     """
@@ -528,12 +498,9 @@ def executionKind(node):
 
 def clientFactoryFor(task):
     """统一客户端选择：非本机→该执行点（agent node 或联邦成员）；
-    local→本机节点（启用时）否则 web 内 stdio。
-
-    本机 node 化后 local 任务的会话由本机 agent node 托管，
-    web 重启不再打断任务；未启用（localAgentNodePort=0）时回退 KimiAcp。
+    local→本机 agent node。**没有兜底**：localAgentNodePort=0 时直接报错——
+    退回 web 进程内跑会话会让重启 web 打断任务（2026-11-17 教训）。
     """
-    from modules.kimi_acp import KimiAcp
     nodeName = task_node.of(task)
     taskModel = task.get('model') or ''
     if not task_node.isLocal(nodeName):
@@ -570,11 +537,11 @@ def clientFactoryFor(task):
                                    on_status=agent_busy.taskStatusEmitter(task))
         return factory
 
-    def stdioFactory(cwd, on_update=None, on_permission=None,
-                     mode='auto', prompt_timeout=0):
-        return KimiAcp(cwd=cwd, on_update=on_update, on_permission=on_permission,
-                       mode=mode, prompt_timeout=prompt_timeout, model=taskModel)
-    return stdioFactory
+    def missingFactory(*args, **kwargs):
+        raise RuntimeError(
+            '本机执行点未启用（config localAgentNodePort=0）：local 任务只跑在'
+            '本机 agent node 上，不再退回 web 进程内（那会让重启 web 打断任务）')
+    return missingFactory
 
 
 def _sessionThread(task, manifest):

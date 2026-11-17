@@ -960,7 +960,7 @@ policy 判定为「需要询问」时：
 
 - 交互式终端/SSH 会话：守护进程托管，web 重启**不打断**；
 - agent 任务会话：本机 node / 远端 node 托管的会话在 web 重启后可
-  `message` 接手（`canResume`）；仅 web 内 stdio 回退（未启用 node）时任务
+  `message` 接手（`canResume`）；仅在历史 stdio 回退（未启用 node，已停用）时任务
   中断（`interrupted`），重发 message 会明确 409，请重新建任务；
 - 重启进行中事件轮询会拿到 frp 的 502 原文——服务不可用期间任何服务端都
   无法返回 JSON，恢复后一切照旧；

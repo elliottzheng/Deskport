@@ -4,13 +4,10 @@
 探测本体在 agent_node/model_probe.py（node 侧托管，24h 缓存）；本模块只做
 web 侧的三件事：
 - nodeModelStatus(name): 执行点的 {modelStatus, usableModels}（来自
-  /health 缓存；本机 stdio 直跑时由 web 内探测托管兜底）
+  /health 缓存；本机执行点未启用时明确报错，不做 web 内探测兜底）
 - probeNodeModels(name, models): 手动触发探测，转发到 node / 联邦成员
 - modelGate(node, model): 建任务门禁——已知 usable=false 拒绝，没探测过的放行
 """
-import os
-import shutil
-import threading
 import time
 
 import config
@@ -26,10 +23,7 @@ def nodeModelStatus(name):
     from modules.agent_nodes import _healthModelsCached, nodeModelsFor
     wanted = str(name or '').strip() or 'local'
     models, _default = nodeModelsFor(wanted)
-    if wanted == 'local' and config.getLocalAgentNode() is None:
-        status = _stdioProber().status(models)   # 本机 stdio 直跑：web 自己托管
-    else:
-        status = _healthModelsCached().get(wanted, {}).get('modelStatus') or {}
+    status = _healthModelsCached().get(wanted, {}).get('modelStatus') or {}
     usableModels = sorted(m for m, v in status.items() if v.get('usable') is True)
     modelStatus = {m: dict(status[m]) for m in sorted(status)
                    if status[m].get('usable') is not None}
@@ -73,14 +67,9 @@ def probeNodeModels(name, models=None):
         # 成员转发到它自己的 local 执行点（成员同版才有该路由，旧版 404 透传）
         return _memberCall(member, 'POST', '/api/tasks/nodes/local/probe',
                            payload, timeout=15)
-    if wanted == 'local' and config.getLocalAgentNode() is None:
-        from modules.agent_nodes import localKimiModels
-        declared = localKimiModels()['models']
-        prober = _stdioProber()
-        target = [str(m).strip() for m in (models or [])] or declared
-        queuedModels = prober.probe(target, force=True)
-        # R5-4：与 node 端同口径——只回本次排队的清单
-        return 200, {'queued': len(queuedModels), 'models': queuedModels}
+    if wanted == 'local':
+        # 没有本机 node 就没有探测通道；不再退回 web 内 stdio prober
+        return 503, {'error': '本机执行点未启用（localAgentNodePort=0），无法探测模型'}
     return 404, {'error': '节点不存在'}
 
 
@@ -133,37 +122,6 @@ def nudgeDefaultProbes(nodesResult):
                             {'models': desired, 'timeout': 120}, timeout=8)
         except Exception:
             continue   # 节点离线/隧道瞬断：下一轮刷新再试
-
-
-# ---- 本机 stdio 直跑（localAgentNodePort=0）时的 web 内探测托管 ----
-
-_stdioLock = threading.Lock()
-_stdioProberInstance = None
-
-
-def _stdioProber():
-    global _stdioProberInstance
-    with _stdioLock:
-        if _stdioProberInstance is None:
-            import importlib.util
-            path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                'agent_node', 'model_probe.py')
-            spec = importlib.util.spec_from_file_location('deskport_model_probe', path)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            kimi = os.environ.get('KIMI_BIN') or shutil.which('kimi') or ''
-            data_dir = os.path.join(os.path.expanduser('~'), '.deskport',
-                                    'model-probe')
-            _stdioProberInstance = mod.ModelProber(kimi, data_dir)
-            if not autoProbeEnabled():   # R5-4：默认零自动探测
-                return _stdioProberInstance
-            from modules.agent_nodes import localKimiModels
-            declared = localKimiModels()
-            default = [m for m in (declared['default'],) if m]
-            _stdioProberInstance.probe(default + recentTaskModels('local'),
-                                       force=False)
-        return _stdioProberInstance
 
 
 def recentTaskModels(node, days=7, cap=8):

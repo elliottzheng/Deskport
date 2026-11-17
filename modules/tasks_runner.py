@@ -704,5 +704,5 @@ def _shutdownClients():
 atexit.register(_shutdownClients)
 
 # 执行点类型（local / agent / federation）由 modules/agent_nodes 注册，
-# clientFactoryFor 统一选择本机 node / 远端节点 / 联邦成员 / web 内 stdio。
+# clientFactoryFor 统一选择本机 node / 远端节点 / 联邦成员；本机没有 node 就报错。
 # 旧的分派方式已随跨版本兼容一起移除（部署面保持同版）。

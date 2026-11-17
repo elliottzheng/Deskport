@@ -53,8 +53,6 @@ def webEnv(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'getAgentNodes', lambda: nodes)
     monkeypatch.setattr(configMod, 'getLocalAgentNode', lambda: None)
     monkeypatch.setattr(configMod, 'getRemotes', lambda: [])
-    # stdio 探测托管换测试替身：/api/tasks/nodes 的 local 条目不触发真探测
-    monkeypatch.setattr(availMod, '_stdioProber', lambda: _NullProber())
     # 新鲜缓存：不触发后台刷新线程，杜绝真实网络；MS=已探测结果桩。
     # 桩函数而不是 _healthModels 字典：别的测试用过期默认缓存触发的后台
     # 刷新线程能活两分钟、每轮往模块全局写真实探测结果，只桩字典的话桩会

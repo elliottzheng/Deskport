@@ -15,8 +15,10 @@ def test_register_and_get():
     task_engines.register('test-kind', fake)
     assert task_engines.get('test-kind') is fake
     assert task_engines.get('TEST-KIND') is fake
-    # 未知类型回退 local（agent_nodes 导入后已注册）
-    assert task_engines.get('no-such-kind') is not None
+    # 未知类型不再回退 local：执行点写错要报错，不能悄悄跑在别的机器上
+    import pytest
+    with pytest.raises(ValueError):
+        task_engines.get('no-such-kind')
     for kind in task_engines.KINDS:
         assert task_engines.get(kind) is not None
 

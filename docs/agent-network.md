@@ -69,7 +69,7 @@
 
 1. **派活** `POST /api/tasks` → `clientFactoryFor` 选执行点
    （node=local → 本机 node；node=其它 → 指定节点 + 远端 cwd；
-   本机 node 未启用 → 回退 web 内 stdio 托管）→ `_sessionThread` 建常驻会话。
+   本机 node 未启用 → 直接报错，不再回退 web 内 stdio）→ `_sessionThread` 建常驻会话。
 2. **执行** node 侧 spawn `kimi acp`（或 `session/load` 接续存档会话）；
    中枢与 node 之间一条 **SSE 长连接**——update 到达即回调进任务卡。
    回答的 chunk 只累积缓冲（log 逐 chunk 流水可追溯），回合结束以
@@ -166,7 +166,7 @@
 | HTTP 客户端 + 执行点分派注册 + 节点 API | `modules/agent_nodes.py` |
 | 任务编排（生命周期骨架 + factory hook） | `modules/tasks_runner.py` |
 | 任务路由（含任务 SSE） | `modules/tasks_api.py` |
-| 回退客户端（web 内 stdio） | `modules/kimi_acp.py` |
+| 历史回退客户端（web 内 stdio，已停用） | `modules/kimi_acp.py` |
 | 客户端契约 / 事件契约 | `modules/contracts.py`（AcpClient / TaskEvent） |
 | 对拍护栏 | `tests/test_acp_parity.py` |
 
