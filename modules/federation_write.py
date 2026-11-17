@@ -2,7 +2,9 @@
 """联邦写能力的两条边界：根白名单 + 上传上限（不含转发逻辑）。
 
 只在成员端、只对联邦请求生效（``X-Deskport-From`` 存在）。本机文件页
-不走这里，仍保持全盘能力。空根 = 一律拒绝，不是"不校验"。
+不走这里，仍保持全盘能力。空根 = 一律拒绝，不是"不校验"；例外是
+``federationAllowAllWrite=true``（设置页的「完全文件访问」开关）：这时
+不看根白名单，只查路径合法性，等于把这台机器的文件写权限整体交给联邦。
 
 归一化要点（Windows）:
     - 先剥 ``\\\\?\\`` / ``\\\\?\\UNC\\`` 长路径前缀，防前缀绕过；
@@ -133,6 +135,29 @@ def roots():
     return out
 
 
+def allowAllWrite():
+    """一键放开: config.federationAllowAllWrite=true 时联邦写不再局限在
+    federationRoots（整台机器的文件都可被联邦成员读写）。
+
+    等价于「完全文件访问」——设置页一个开关，不必逐个目录加。缺省 False：
+    这是把本机文件系统的写权限交给另一台机器，不能是缺省行为。
+    路径合法性（绝对路径、非设备路径、非只读空路径）仍然照查。
+    """
+    return config.load().get('federationAllowAllWrite') is True
+
+
+def setAllowAllWrite(value):
+    """写回「完全文件访问」开关（config.py 有行数预算，键的读写放这里）。"""
+    cfg = config.load()
+    cfg['federationAllowAllWrite'] = bool(value)
+    config._save(cfg)      # noqa: PLC2701 同包复用配置写回
+
+
+def writeAllowed():
+    """写能力是否可用：完全访问，或至少配了一个根。"""
+    return allowAllWrite() or bool(roots())
+
+
 def uploadLimitMB():
     """成员端对联邦上传声明的单文件上限(MB)；缺省 2048，非法回退缺省。"""
     value = config.load().get('federationUploadMaxMB')
@@ -163,15 +188,18 @@ def checkPaths(paths):
     规则表为空 = 一律拒绝，文案与 403 结构和老实现逐字一致。
     """
     allowed = roots()
-    if not allowed:
+    allowAll = allowAllWrite()
+    if not allowed and not allowAll:
         return False, '成员端未配置 federationRoots（联邦写操作一律 403）'
     if not paths:
         return False, '缺少可校验的路径'
-    rules = _writeRules(allowed)
+    rules = _writeRules(allowed) if not allowAll else None
     for raw in paths:
         path = normalizePath(raw)
         if not path:
             return False, '路径不合法: %s' % (raw or '(空)')
+        if rules is None:
+            continue        # 完全访问：只查路径合法性，不查根
         verdict, _why = capability.decide(
             rules, ('remote', config.getBrandName()), 'file:write',
             'path:' + path)

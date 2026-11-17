@@ -456,6 +456,21 @@
                 <input type="checkbox" v-model="r.filesWrite" :disabled="!r.files"
                        :id="'fed-remote-' + r.id + '-write'"> 允许写它的文件（改 / 传 / 移入回收站）
             </label>
+            <label class="fed-check fed-check-strong">
+                <input type="checkbox" :checked="r.files && r.filesWrite"
+                       :id="'fed-remote-' + r.id + '-full'"
+                       @change="toggleFullAccess(r, $event.target.checked)">
+                完全访问（一次勾上「浏览 + 写入」）
+            </label>
+            <div class="fed-update-row">
+                <span class="settings-hint">对方那层（可写目录）也要放开，才真能写</span>
+                <button type="button" class="btn btn-secondary"
+                        :id="'fed-remote-' + r.id + '-grant'"
+                        :disabled="grantBusy[r.id]" @click="grantFullAccess(r)">
+                    {{ grantBusy[r.id] ? '处理中…' : '一键完全访问（含对方授权）' }}
+                </button>
+            </div>
+            <p class="settings-hint" v-if="grantMsg[r.id]">{{ grantMsg[r.id] }}</p>
             <p class="settings-hint" v-if="r.files && r.filesWrite">可写：写请求会转发到那台机器，还要它在自己的「联邦可写目录」里放行落点，否则 403。关闭后立刻退回只读。</p>
             <p class="settings-hint" v-else-if="r.files">只读：可以浏览、下载它的文件，写请求不转发。</p>
             <label class="field-label">接受它的外部应用（逗号分隔应用 id，<code>*</code> = 全部，留空 = 不接）</label>
@@ -504,6 +519,16 @@
         <div class="card-title">联邦可写目录</div>
         <p class="settings-note">本机作为成员时，别的电脑通过「多机联邦」写本机文件，落点必须真实落在这里的某个目录内（本地路径先 <code>realpath</code> 再比较，软链与 <code>..</code> 逃逸都算越界；UNC 只做文本归一，不触网）。<strong>空列表 = 带 <code>X-Deskport-From</code> 的联邦转发写一律 403</strong>；本机自己的文件操作和只读浏览都不受这里限制。保存后立即生效，无需重启。</p>
 
+        <label class="fed-check fed-check-strong" id="fed-allow-all">
+            <input type="checkbox" v-model="fedAllowAll" @change="saveAllowAll">
+            允许联邦成员<strong>完全访问本机文件</strong>（不限目录，勾选即生效）
+        </label>
+        <p class="settings-hint settings-warn" id="fed-allow-all-warn" v-if="fedAllowAll">
+            已放开：任何持有本机联邦令牌的机器都能读写本机任意位置（设备路径与相对路径仍拒绝）。
+            这就是「完全文件访问」，下面的目录列表从此不再生效。
+        </p>
+        <p class="settings-hint" v-else>没开完全访问时，写请求必须落在下面的「联邦可写目录」内；只读浏览不受这两处影响。</p>
+
         <div class="settings-dir" v-for="(p, i) in fedRoots" :key="p">
             <code>{{ prettyPath(p) }}</code>
             <button type="button" class="btn btn-ghost settings-dir-remove" @click="removeFedRoot(i)">移除</button>
@@ -516,9 +541,10 @@
         <p class="settings-hint settings-warn" id="fed-roots-empty" v-else-if="!fedRoots.length">
             当前可写目录为空：带 <code>X-Deskport-From</code> 的联邦转发写请求一律 403（这不是配错了）。本机自己的文件操作、不带该头的请求、以及只读浏览都不受影响。要允许别的机器写入，请添加目录并保存。
         </p>
+        <p class="settings-hint" id="fed-roots-count" v-else-if="fedAllowAll">已配置 {{ fedRoots.length }} 个目录，但完全访问开关开着，暂不生效（关掉开关即恢复）。</p>
         <p class="settings-hint" id="fed-roots-count" v-else>已配置 {{ fedRoots.length }} 个可写目录；落点不在这些目录内的联邦转发写请求一律 403。</p>
 
-        <div class="settings-dir-add">
+        <div class="settings-dir-add" v-if="!fedAllowAll">
             <input class="input" id="fed-root-input" v-model.trim="newFedRoot"
                    placeholder="如 E:\共享\给中枢" @keyup.enter="addFedRoot" spellcheck="false">
             <button type="button" class="btn btn-secondary" @click="addFedRoot">添加</button>
@@ -580,7 +606,7 @@
 <script src="/assets/js/settings-leads.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-capability.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-feedback.js?v=__BUILD__"></script>
-<script src="/assets/js/settings-update.js?v=__BUILD__"></script>
+<script src="/assets/js/settings-federation.js?v=__BUILD__"></script>
 <script src="/assets/js/settings.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-capture.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-panel.js?v=__BUILD__"></script>

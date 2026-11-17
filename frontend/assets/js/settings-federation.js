@@ -1,7 +1,7 @@
-// 设置页「联邦更新」卡片 — 本机开关/自拉源、远端构建号看板与「推送本机版本」。
-// 单独成文件是因为 settings.js 有 500 行预算；数据与方法经 mixin 挂进同一个
-// Vue 应用（mixin 在 settings.js 之前加载，见 settings.html 的 script 顺序）。
-// 服务端契约见 docs/federation-update.md。
+// 设置页「联邦」相关的可写目录 / 完全文件访问 / 联邦更新 — 卡片的数据与方法。
+// 单独成文件是因为 settings.js 有 500 行预算；经 mixin 挂进同一个 Vue 应用
+// （mixin 在 settings.js 之前加载，见 settings.html 的 script 顺序）。
+// 服务端契约见 docs/federation-files.md 与 docs/federation-update.md。
 (function () {
     'use strict';
 
@@ -9,6 +9,14 @@
         return {
             data() {
                 return {
+                    fedRoots: [],
+                    fedRootsState: 'loading',   // 空列表只有 ok 时才等于"确实为空"
+                    newFedRoot: '',
+                    rootsError: '',
+                    rootsOk: '',
+                    rootsBusy: false,
+                    fedAllowAll: false,
+                    allowAllBusy: false,
                     fedHubBuild: '',
                     fedBuilds: {},
                     fedUpdating: {},
@@ -24,6 +32,70 @@
                 this.loadUpdateStatus();
             },
             methods: {
+        addFedRoot() {
+            const path = this.newFedRoot.trim();
+            if (!path) { return; }
+            if (!this.fedRoots.includes(path)) { this.fedRoots.push(path); }
+            this.newFedRoot = '';
+        },
+        removeFedRoot(index) {
+            this.fedRoots.splice(index, 1);
+        },
+        async saveAllowAll() {
+            if (this.allowAllBusy) { return; }
+            this.allowAllBusy = true;
+            this.rootsError = '';
+            this.rootsOk = '';
+            try {
+                const r = await fetch('/api/settings/federation/roots', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ allowAll: this.fedAllowAll }),
+                });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+                this.fedAllowAll = data.allowAllWrite === true;
+                this.rootsOk = this.fedAllowAll
+                    ? '已开启完全文件访问（立即生效）'
+                    : '已关闭完全文件访问，写请求回到目录白名单';
+                setTimeout(() => { this.rootsOk = ''; }, 3000);
+            } catch (err) {
+                this.rootsError = '保存失败: ' + err.message;
+                this.fedAllowAll = !this.fedAllowAll;   // 回滚勾选状态
+            } finally {
+                this.allowAllBusy = false;
+            }
+        },
+        toggleFullAccess(r, on) {
+            r.files = !!on;
+            r.filesWrite = !!on;
+        },
+        async saveRoots() {
+            if (this.rootsBusy) { return; }
+            this.rootsError = '';
+            this.rootsOk = '';
+            this.rootsBusy = true;
+            try {
+                const r = await fetch('/api/settings/federation/roots', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ roots: this.fedRoots, allowAll: this.fedAllowAll }),
+                });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+                this.fedRoots = data.roots || [];
+                this.fedAllowAll = data.allowAllWrite === true;
+                this.fedRootsState = 'ok';
+                this.rootsOk = this.fedRoots.length
+                    ? ('已保存 ' + this.fedRoots.length + ' 个可写目录，立即生效（无需重启）')
+                    : '已清空：带 X-Deskport-From 的联邦转发写现在一律 403（本机自己的文件操作不受影响）';
+                setTimeout(() => { this.rootsOk = ''; }, 3000);
+            } catch (err) {
+                this.rootsError = err.message;
+            } finally {
+                this.rootsBusy = false;
+            }
+        },
             async loadUpdateInfo() {
                 try {
                     const r = await fetch('/api/federation/update/info');
@@ -125,5 +197,5 @@
         };
     }
 
-    window.WPSettingsUpdate = { mixin: mixin };
+    window.WPSettingsFederation = { mixin: mixin };
 })();

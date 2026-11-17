@@ -197,7 +197,9 @@ def _versionDenied(path, data):
 def federationInfo():
     """成员端向中枢声明能力（不给路径）：上传上限与写根是否已配置。"""
     return jsonify({'maxUploadMB': federation_write.uploadLimitMB(),
-                    'writeRootsConfigured': bool(federation_write.roots())})
+                    'writeRootsConfigured': federation_write.writeAllowed(),
+                    'allowAllWrite': federation_write.allowAllWrite(),
+                    'roots': len(federation_write.roots())})
 
 
 @blueprint.route('/api/files/read', methods=['POST'])

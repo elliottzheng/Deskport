@@ -28,12 +28,8 @@ const app = createApp({
             fedError: '',
             fedOk: '',
             fedBusy: false,
-            fedRoots: [],
-            fedRootsState: 'loading',   // loading | ok | error: 空列表只有 ok 时才等于"确实为空"
-            newFedRoot: '',
-            rootsError: '',
-            rootsOk: '',
-            rootsBusy: false,
+            grantBusy: {},
+            grantMsg: {},
             devices: [],
             deviceError: '',
             deviceOk: '',
@@ -175,6 +171,7 @@ const app = createApp({
                 this.fedToken = data.token || '';
                 this.fedRemotes = (data.remotes || []).map(x => this.toRemoteRow(x));
                 this.fedRoots = data.roots || [];
+                this.fedAllowAll = data.allowAllWrite === true;
                 this.fedRootsState = 'ok';
                 const seen = {};
                 (data.discoveredApps || []).forEach(function (a) {
@@ -285,38 +282,34 @@ const app = createApp({
                 this.fedBusy = false;
             }
         },
-        addFedRoot() {
-            const path = this.newFedRoot.trim();
-            if (!path) { return; }
-            if (!this.fedRoots.includes(path)) { this.fedRoots.push(path); }
-            this.newFedRoot = '';
-        },
-        removeFedRoot(index) {
-            this.fedRoots.splice(index, 1);
-        },
-        async saveRoots() {
-            if (this.rootsBusy) { return; }
-            this.rootsError = '';
-            this.rootsOk = '';
-            this.rootsBusy = true;
+        async grantFullAccess(r) {
+            if (!r.id || this.grantBusy[r.id]) { return; }
+            const name = r.name || r.id;
+            if (!confirm('把「' + name + '」设成完全文件访问？\n'
+                         + '这会同时：① 本机允许浏览+写入它的文件；② 那台机器打开「完全文件访问」，'
+                         + '它的所有联邦成员都能读写它整台机器。')) { return; }
+            this.grantBusy = Object.assign({}, this.grantBusy, { [r.id]: true });
+            this.grantMsg = Object.assign({}, this.grantMsg, { [r.id]: '处理中…' });
             try {
-                const r = await fetch('/api/settings/federation/roots', {
+                const resp = await fetch('/api/settings/federation/grant-full-access', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ roots: this.fedRoots }),
+                    body: JSON.stringify({ id: r.id }),
                 });
-                const data = await r.json().catch(() => ({}));
-                if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
-                this.fedRoots = data.roots || [];
-                this.fedRootsState = 'ok';
-                this.rootsOk = this.fedRoots.length
-                    ? ('已保存 ' + this.fedRoots.length + ' 个可写目录，立即生效（无需重启）')
-                    : '已清空：带 X-Deskport-From 的联邦转发写现在一律 403（本机自己的文件操作不受影响）';
-                setTimeout(() => { this.rootsOk = ''; }, 3000);
+                const d = await resp.json().catch(() => ({}));
+                if (!resp.ok) { throw new Error(d.error || ('HTTP ' + resp.status)); }
+                const m = d.member || {};
+                this.grantMsg = Object.assign({}, this.grantMsg, {
+                    [r.id]: m.allowAllWrite ? '已全部放开：本机可浏览+写入，对方也已完全访问'
+                                            : '本机已放开；对方回：' + (m.error || '未知状态'),
+                });
+                r.files = true;
+                r.filesWrite = true;
+                this.loadFederation();
             } catch (err) {
-                this.rootsError = err.message;
+                this.grantMsg = Object.assign({}, this.grantMsg, { [r.id]: '失败: ' + err.message });
             } finally {
-                this.rootsBusy = false;
+                this.grantBusy = Object.assign({}, this.grantBusy, { [r.id]: false });
             }
         },
         async loadDevices() {
@@ -496,5 +489,5 @@ const app = createApp({
         },
     },
 });
-app.mixin(WPSettingsCapability.mixin()); app.mixin(WPSettingsLeads.mixin()); app.mixin(WPSettingsFeedback.mixin()); app.mixin(WPSettingsUpdate.mixin());
+app.mixin(WPSettingsCapability.mixin()); app.mixin(WPSettingsLeads.mixin()); app.mixin(WPSettingsFeedback.mixin()); app.mixin(WPSettingsFederation.mixin());
 app.mount('#app');

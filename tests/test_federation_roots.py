@@ -12,7 +12,8 @@ from modules import events, federation_write as fw
 def cfg(monkeypatch):
     state = {'roots': []}
     monkeypatch.setattr(config, 'load',
-                        lambda: {'federationRoots': list(state['roots'])})
+                        lambda: {'federationRoots': list(state['roots']),
+                                 'federationAllowAllWrite': state.get('allowAll') is True})
     return state
 
 
@@ -39,6 +40,15 @@ def test_empty_roots_rejects_every_path(cfg, tmp_path):
     ok, why = fw.checkPaths([str(tmp_path / 'a.txt')])
     assert not ok and 'federationRoots' in why
     assert fw.roots() == []
+
+
+def test_allow_all_bypasses_roots_but_keeps_path_checks(cfg, tmp_path):
+    cfg['allowAll'] = True
+    assert fw.allowAllWrite() is True and fw.writeAllowed() is True
+    ok, why = fw.checkPaths([str(tmp_path / 'outside' / 'a.txt')])
+    assert ok, why
+    ok, why = fw.checkPaths(['relative.txt'])
+    assert not ok and '不合法' in why
 
 
 def test_paths_inside_and_outside_root(cfg, tmp_path):

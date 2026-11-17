@@ -3,6 +3,9 @@
 import os
 import re
 import secrets
+from urllib.parse import quote
+
+import requests
 
 from flask import Blueprint, jsonify, request
 
@@ -86,6 +89,8 @@ def federationSettings():
         # 成员端写根白名单: 归一化后的生效值 (空 = 联邦写一律拒绝)
         'roots': federation_write.roots(),
         'maxRoots': federation_write.MAX_ROOTS,
+        # 一键完全文件访问（不等同于空根：空根一律拒绝，这个是全放开）
+        'allowAllWrite': federation_write.allowAllWrite(),
     })
 
 
@@ -164,7 +169,12 @@ def setRemotes():
 def setFederationRoots():
     """成员端写根白名单：全量替换，逐项 normalizePath 校验（非法 400 且不落盘）。"""
     data = request.get_json(force=True, silent=True) or {}
+    allowAll = data.get('allowAll')
+    if allowAll is not None and not isinstance(allowAll, bool):
+        return jsonify({'error': 'allowAll 需为布尔'}), 400
     raw = data.get('roots')
+    if raw is None and allowAll is not None:
+        raw = config.load().get('federationRoots') or []      # 只改开关，不动列表
     if not isinstance(raw, list):
         return jsonify({'error': 'roots 必须是数组'}), 400
     if len(raw) > federation_write.MAX_ROOTS:
@@ -184,10 +194,62 @@ def setFederationRoots():
         if root not in cleaned:
             cleaned.append(root)
     config.setFederationRoots(cleaned)
+    if allowAll is not None:
+        federation_write.setAllowAllWrite(allowAll)
+    state = 'allowAll' if federation_write.allowAllWrite() else 'roots'
     events.log('settings.federationRoots', '', 'ok',
-               'roots=%d' % len(cleaned), request.remote_addr)
+               '%s roots=%d' % (state, len(cleaned)), request.remote_addr)
     return jsonify({'ok': True, 'roots': federation_write.roots(),
+                    'allowAllWrite': federation_write.allowAllWrite(),
                     'maxRoots': federation_write.MAX_ROOTS})
+
+
+@blueprint.route('/api/settings/federation/grant-full-access', methods=['POST'])
+def grantFullAccess():
+    """一键完全访问：本机侧开浏览+写，成员侧也打开它的「完全文件访问」。
+
+    主人 11-17 的原话是「联邦要可以一键开启完全文件访问权限」——只放开中枢
+    这一层没用（成员端空根仍 403），还要人跑到那台机器的设置页勾一次。这里
+    用成员令牌把两步一起做掉；成员的 allowAll 是**整机**口径，会对所有连它的
+    中枢生效，所以响应里如实回传成员侧状态，别让人以为只是这一对机器的事。
+    """
+    data = request.get_json(silent=True) or {}
+    mid = str(data.get('id') or '').strip()
+    remote = federation.findRemote(mid) if mid else None
+    if not remote:
+        return jsonify({'error': '联邦成员不存在: %s' % (mid or '(空)')}), 404
+    revoke = data.get('allow') is False
+
+    # 1) 本机侧: 该远端的 files / filesWrite（服务器直接落盘，不靠前端保存按钮）
+    remotes = [dict(r) for r in config.getRemotes()]
+    for r in remotes:
+        if r.get('id') == mid:
+            r['files'] = not revoke
+            r['filesWrite'] = not revoke
+    config.setRemotes(remotes)
+
+    # 2) 成员侧: 一键开关（令牌在 authGuard 里是全权身份）
+    try:
+        resp = requests.post(remote['base'] + '/api/settings/federation/roots',
+                             headers={'X-Deskport-Token': remote['token'],
+                                      'X-Deskport-From': quote(config.getBrandName(), safe='')},
+                             json={'allowAll': not revoke}, timeout=8)
+        member = resp.json() if resp.headers.get('Content-Type', '').startswith('application/json') else {}
+        code = resp.status_code
+    except (requests.RequestException, ValueError) as exc:
+        events.log('settings.federation.grant', remote['name'], 'fail',
+                   'grant %s: %s' % ('on' if not revoke else 'off', exc),
+                   request.remote_addr or '')
+        return jsonify({'error': '本机已放开，但成员不可达: %s' % exc,
+                        'local': not revoke, 'member': None}), 502
+    ok = code < 300
+    events.log('settings.federation.grant', remote['name'], 'ok' if ok else str(code),
+               'grant=%s member=%s' % (not revoke, member.get('allowAllWrite')),
+               request.remote_addr or '')
+    return jsonify({'ok': ok, 'allow': not revoke,
+                    'local': {'files': not revoke, 'filesWrite': not revoke},
+                    'member': member, 'memberCode': code,
+                    'error': None if ok else (member.get('error') or '成员拒绝')})
 
 
 # ---------------------------------------------------------------- 登录设备

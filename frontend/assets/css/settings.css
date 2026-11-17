@@ -58,6 +58,9 @@
 }
 .fed-mode-write { color: var(--ok); font-weight: 600; }
 .fed-check-off { color: var(--text-3); }
+/* 一键开关（完全文件访问 / 完全访问）比普通勾选重一档 */
+.fed-check-strong { font-weight: 600; }
+
 /* 联邦更新: 卡片里的构建号 + 推送按钮一行 */
 .fed-update-row {
     display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);

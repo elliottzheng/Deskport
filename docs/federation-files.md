@@ -12,6 +12,7 @@
 | 层 | 开关 | 缺省 | 作用 |
 | --- | --- | --- | --- |
 | 成员端 | `config.federationRoots` | `[]` | 联邦写请求的路径必须落在这根系下（本地路径 realpath，UNC 只做文本归一）；空数组 = 带 `X-Deskport-From` 的联邦转发写一律 403 |
+| 成员端 | `config.federationAllowAllWrite` | `false` | **一键完全文件访问**：为 true 时不看根白名单，本机任意路径都可被联邦写（路径合法性仍查）。设置页「联邦可写目录」卡片最上面的开关 |
 | 中枢端 | `remotes[].filesWrite` | `false` | 是否把写端点转发给该成员；`files: true` 仍然只是只读；`files=false` 时恒为 `false` |
 | App | 设备令牌 scope `upload_remote` | 未授 | 手机上传到远端需要；设备登录 `allowRemoteUpload: true` 才追加（见 §8） |
 
@@ -41,6 +42,19 @@
 2. 列表非空且落点在列表内 → 写请求放行；**清空列表 → 立刻恢复「联邦写一律
    拒绝」**，页面在该状态下有橙色提示，不是配置出错；
 3. 只读浏览不看这个列表（那由中枢的 `files` 控制）。
+
+嫌逐个加目录麻烦的，用「完全文件访问」一键放开：
+
+1. 设置页 →「联邦可写目录」→ 勾「允许联邦成员**完全访问本机文件**」→ 立即生效
+   （`config.federationAllowAllWrite=true`）；
+2. 这时目录列表不再生效（数据保留，关掉开关即恢复）；设备路径、相对路径、
+   盘符相对路径仍然拒绝；
+3. 等价 API：`POST /api/settings/federation/roots {"allowAll": true}`
+   （`roots` 可省 = 不动列表）。**它等于把整台机器的文件写权限交给联邦成员**，
+   令牌泄露即等于文件被改，确认再开。
+
+中枢侧同理有个「完全访问（一次勾上浏览 + 写入）」快捷勾：一次把 `files` 与
+`filesWrite` 都打上，省得点两下（保存远端列表后生效）。
 
 等价 API（都立即生效，无需重启）：
 
@@ -158,7 +172,8 @@ curl -s -b cookie.txt -H 'Content-Type: application/json' \
    `realpath` 实测 41 秒，而 `roots()` 每个设置页请求、每个联邦写请求都要跑一遍。
    代价是 UNC 共享内部的软链/junction 不解析，判界靠文本前缀 + 共享名边界；
 4. 比较用 `normcase` + `normpath`：Windows 盘符、UNC 共享名大小写不敏感；
-5. 拒绝相对路径、盘符相对路径（`C:foo`）、设备路径（`\\.\...`）；
+5. 拒绝相对路径、盘符相对路径（`C:foo`）、设备路径（`\\.\...`）——完全文件
+   访问也照查这一条；
 6. 每个写端点按"最终会落盘的路径"校验：`rename` 同时校验旧路径与新名，
    `new-folder` 校验父目录与结果，`paste` 校验全部源与目标，`upload` 在
    入口和最终文件名上各校验一次，`recycle-delete` 校验每个路径。
