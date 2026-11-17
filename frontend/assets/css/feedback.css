@@ -4,7 +4,9 @@
    批次 M4 #11：FAB 上移让出内容区——距右 / 距下 / 距底栏均 ≥16px，
    不再贴边压在目录行「移除」等右下角操作上。
    批次 FB-5：桌面面板放大到 min(1080px,96vw)/min(90vh,1000px)；画布视区支持
-   滚轮缩放与拖拽平移；FAB 桌面滚动时隐藏、静置探测压住可交互元素时上移/藏起。 */
+   滚轮缩放与拖拽平移；FAB 桌面滚动时隐藏、静置探测压住可交互元素时上移/藏起。
+   批次 fab-avoid：底部障碍开合由 MutationObserver 触发重排（终端回底钮等无
+   scroll/resize 事件的场景）；抬降加 bottom 过渡，不再瞬移。 */
 :root { --fb-bottom: 16px; }
 .fb-root { position: relative; z-index: 260; }
 
@@ -28,7 +30,7 @@
     line-height: 1;
     box-shadow: var(--shadow-float);
     cursor: pointer;
-    transition: transform .15s ease, color .15s ease, border-color .15s ease, opacity .15s ease;
+    transition: transform .15s ease, color .15s ease, border-color .15s ease, opacity .15s ease, bottom .18s ease;
 }
 .fb-fab:hover { color: var(--brand); border-color: var(--brand); transform: translateY(-1px); }
 .fb-fab-dot {
@@ -258,12 +260,15 @@
     .fb-body { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
     .fb-submit { margin-bottom: 2px; }
     .fb-message { min-height: 72px; font-size: 16px; }   /* 16px 以下 iOS 聚焦会放大页面 */
+    .fb-contact-input { font-size: 16px; }                /* 同上：联系方式框聚焦也别放大页面（主人 11-17「字体变大」） */
     .fb-submit { flex: 1 1 100%; padding: 12px 20px; }
     .fb-foot { gap: 10px; }
     body.fb-open { overflow: hidden; }                   /* 浮层开着时背景不跟着滚 */
 }
 
-body.fb-raise .fb-fab { bottom: calc(var(--fb-bottom) + 72px); }
+/* 抬升：桌面固定 72px（底部工具条单行）；移动端由 JS 按障碍实测算出 --fb-raise
+   （控制键条换行叠高、终端回底钮现身，见 feedback-fab.js applyMeasuredRaise） */
+body.fb-raise .fb-fab { bottom: calc(var(--fb-bottom) + var(--fb-raise, 72px)); }
 
 /* FB-5 桌面避让：滚动时隐藏（滚停复现）；探测到压住可交互元素时上移两档，
    还躲不开就藏起。移动端不参与（M4 口径），JS 侧也有宽度守卫 */
