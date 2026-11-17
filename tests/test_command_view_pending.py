@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
-from modules import command_view, events as eventsMod, leads_inbox, leads_store
+from modules import command_view, events as eventsMod, leads_inbox
 from modules import tasks_store as store
 from modules.tasks_store import TaskRepository
 

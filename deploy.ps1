@@ -162,10 +162,13 @@ function Send-Announce([string]$level, [string]$text) {
         return $false
     }
     try {
+        # PS 5.1 的 Invoke-RestMethod -Body <string> 会把中文编码成 `?`（静默失败），
+        # 公告文案是用户定稿的中文——必须传 UTF8 字节（批次 BD 验收退回项）。
+        $bodyJson = @{text = $text; level = $level} | ConvertTo-Json
         $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/agent/announce" -f $webPort) `
             -Method Post -TimeoutSec 15 `
             -Headers @{'X-Agent-Token' = $announceToken} `
-            -Body (@{text = $text; level = $level} | ConvertTo-Json) `
+            -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson)) `
             -ContentType 'application/json'
         Say ("公告已发送（" + $level + "）：通知 " + $r.count + " 位 active 主管")
         return $true
@@ -246,13 +249,13 @@ if (-not $NoDrain) {
     $drainUrl = "http://127.0.0.1:$webPort/api/system/drain"
     try {
         $probe = Invoke-RestMethod -Uri $drainUrl -Method Post -TimeoutSec 10 `
-            -Body (@{timeoutSec = 0} | ConvertTo-Json) -ContentType 'application/json'
+            -Body ([System.Text.Encoding]::UTF8.GetBytes((@{timeoutSec = 0} | ConvertTo-Json))) -ContentType 'application/json'
         $inflight = [int]$probe.count
         if ($inflight -gt 0) {
             Say ("等待 $inflight 个任务的当前一轮结束……（timeout $DrainTimeoutSec s；-NoDrain 可跳过）")
             $drain = Invoke-RestMethod -Uri $drainUrl -Method Post `
                 -TimeoutSec ($DrainTimeoutSec + 30) `
-                -Body (@{timeoutSec = $DrainTimeoutSec} | ConvertTo-Json) `
+                -Body ([System.Text.Encoding]::UTF8.GetBytes((@{timeoutSec = $DrainTimeoutSec} | ConvertTo-Json))) `
                 -ContentType 'application/json'
             if ($drain.drained) {
                 Say ("排空完成：$inflight 个任务的当前一轮全部结束（等待 $($drain.waitedSec)s）")
