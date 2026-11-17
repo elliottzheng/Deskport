@@ -241,7 +241,11 @@ class StreamingZipJob:
 
 @blueprint.route('/api/files/zip', methods=['POST'])
 def zipDownload():
-    paths = (request.json or {}).get('paths') or []
+    data = request.get_json(force=True, silent=True) or {}
+    # 表单编码也收：前端移动端打包走隐藏表单 POST（浏览器原生流式落盘），
+    # fetch+blob 整包缓冲在手机上扛不住大文件夹——11-17 主人报「下载文件夹
+    # zip 不起作用」，服务端实测 200，是客户端缓冲败了
+    paths = data.get('paths') or request.values.getlist('paths') or []
     paths = [p for p in paths if p and os.path.exists(p)]
     if not paths:
         return jsonify({'error': '没有有效的目标'}), 404
