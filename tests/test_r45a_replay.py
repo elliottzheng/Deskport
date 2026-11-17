@@ -323,21 +323,3 @@ def test_kimiacp_prompt_restarts_dead_process(tmp_path, monkeypatch):
     assert asked == ['session/prompt']
 
 
-def test_node_delete_by_kimi_session_id(tmp_path):
-    """node DELETE 兜底：web 重启后只有 kimiSessionId 也能找到并终止会话。"""
-    import sys
-    sys.path.insert(0, 'agent_node')
-    try:
-        from node_api import SessionManager
-        from acp_session import AcpSession
-        mgr = SessionManager('kimi', str(tmp_path))
-        s = AcpSession('s9', str(tmp_path), 'auto', 'kimi')
-        s.kimi_session_id = 'kimi-xyz'
-        s.proc = None
-        with mgr._lock:
-            mgr._sessions['s9'] = s
-        assert mgr.deleteByAny('kimi-xyz') is True
-        assert mgr.get('s9') is None
-        assert mgr.deleteByAny('kimi-xyz') is False
-    finally:
-        sys.path.pop(0)

@@ -153,7 +153,6 @@ config.py  modules/state.py  modules/internal_api.py  modules/events.py
 | 2026-11-12 | `config.py`（516） | 文件预算 | 配置 getter 平铺，每字段一个函数 | 按域拆分 |
 | 2026-11-12 | `agent_node/acp_session.py`（454） | 文件预算 | 远端 node「拷目录即跑」的零依赖单文件约束 | 与部署形态绑定，暂留 |
 | 2026-11-12 | `.agents/skills/deskport/deskport.py`（605） | 文件预算 | 技能包里的客户端：单文件、零依赖、可直接当 CLI 跑，拆开就没法「拷一个文件就能用」 | 与分发形态绑定，暂留 |
-| 2026-11-12 | `agent_node/node_api.py`（417） | 文件预算 | node HTTP 层（路由 + 会话存档 + 探测） | 同上 |
 | 2026-11-12 | `frontend/assets/css/files.css`（522） | CSS 预算 | 文件页样式内聚，按页计 | 拆出移动端部分 |
 | 2026-11-12 | `tests/test_tasks_api.py`（1539）、`tests/test_agent_api.py`（611）、`tests/test_r47_remote_adopt.py`（481） | 文件预算 | 测试按端点聚合，尚未按域拆分 | 随对应模块拆分时同步拆 |
 

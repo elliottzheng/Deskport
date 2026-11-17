@@ -7,58 +7,68 @@
 会拒绝启动。建议用 uv：`uv python install 3.13` 后以 `uv python find 3.13`
 给出的解释器路径启动。
 
+## 架构：front + per-session worker（批次 NODE-SPLIT）
+
+```
+hub ──HTTP(令牌)──► front（agent_node.py 默认模式：HTTP 面 + 注册表 + worker 管理）
+                        │ 回环 HTTP（<data>/workers/<sid>.port 定位）
+                        ├─ worker × N（一会话一进程，持有 kimi acp 子进程）
+                        └─ worker × N …
+```
+
+- **front 无会话态**：重启不杀 worker（detached 进程）——hub/web 重启不断
+  事件水位，node 上的在途会话全活；`/health` 额外回报 `workers` 汇总
+  （total/alive/codeStamps，可观测升级 drain 进度）。
+- **worker 一会话一进程**：崩溃只死该任务的一轮（hub 侧 L3 续接接管）；
+  空闲 45 分钟自退；SIGTERM clean shutdown。
+- **对 hub 的 HTTP 面与拆分前逐字节一致**（路径/方法/状态码/SSE 帧），
+  hub 零改动；本地 node、SSH 隧道后的远程 node、联邦成员的 node 跑同一份
+  代码（节点等价，设计见 `docs/plan/node-process-split.md`）。
+
+文件分工（共 8 个 py，拷贝整个目录即跑）：
+
+| 文件 | 职责 |
+|---|---|
+| `agent_node.py` | 入口：front（默认）/ `--worker`（内部）双模式，令牌链 |
+| `node_front.py` | front：会话注册表（sessions.json）+ worker spawn/探活/清理 |
+| `front_http.py` | front：HTTP 路由/认证/代理/SSE 行泵 |
+| `worker_main.py` | worker：端口文件、就绪协议、空闲自退、clean shutdown |
+| `acp_session.py` | ACP 会话托管核心（kimi 管道/turn/ring/权限闸门），worker 持有 |
+| `model_probe.py` / `node_platform.py` / `permission_paths.py` | 探测 / 平台自报 / 权限路径 |
+
 ## 部署
 
 ```bash
 # 1. 目标机需已安装并登录 kimi CLI（kimi --version 可用）
-# 2. 拷贝本目录（agent_node/，共 3 个 py 文件）到目标机任意目录
+# 2. 拷贝本目录（agent_node/）到目标机任意目录
 # 3. 建令牌文件（R4-6：令牌绝不进进程参数；也可用环境变量 AGENT_NODE_TOKEN）
-echo -n "<令牌>" > ~/.agent_node_token && chmod 600 ~/.agent_node_token
-# 4. 启动
-python3.11 agent_node.py --port 8622 --token-file ~/.agent_node_token \
+echo -n "<令牌>" > ~/.deskport-agent-node/token && chmod 600 ~/.deskport-agent-node/token
+# 4. 启动（默认即 front 模式；worker 由 front 按需拉起，无需手动管）
+python3.11 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token \
   --kimi ~/.kimi-code/bin/kimi
 ```
 
-### 在 ai-xmyz 上从 --token 切换到 token-file（≤10 行，人工执行）
+- 会话存档写在 `<data>/sessions.json`（`--data`，缺省 `~/.deskport-agent-node`）；
+  worker 的运行态在 `<data>/workers/`（port/spec 文件，front 重启后据此贴回）。
+- 日志自管（建议重定向）；front 的 SIGTERM 只退出自己，不牵连 worker。
 
-```bash
-# 1. 写令牌文件（内容与现用 --token 一致，无需换令牌）
-echo -n '2FKshjYnIsVBDr8LV44SMl6vqDN1nuAS' > ~/deskport-agent-node/token && chmod 600 ~/deskport-agent-node/token
-# 2. 记下现进程 PID 并杀掉
-pgrep -f '^python3 agent_node.py'   # 记下输出
-kill <PID>
-# 3. 用 token-file 重启（注意用 ~/py3.13/bin/python3，见上方版本要求）
-cd ~/deskport-agent-node && setsid nohup ~/py3.13/bin/python3 agent_node.py \
-  --port 8622 --token-file ~/deskport-agent-node/token \
-  --kimi ~/.kimi-code/bin/kimi >> node.log 2>&1 < /dev/null &
-# 4. 验证：健康正常，且参数里再无明文令牌
-curl -s http://127.0.0.1:8622/health
-ps -eo args | grep -c -- '--token '   # 期望 0
-```
+## 升级（无损语义）
 
-- 会话存档写在 `~/.deskport-agent-node/sessions.json`；日志自管（建议重定向）。
-- `--token-file <路径>`：从文件读令牌，文件不存在则以随机值原子创建——
-  Deskport 侧与本机 node 共享令牌就用这个（本机部署时 Deskport 读
-  `~/.deskport-agent-node/token`，见 `config.getAgentNodeToken`）。
+**升级 front 代码（常规路径，秒级、不掉会话）**：拷贝新代码 → 显式 PID 重启
+front（`kill $(pgrep -f 'agent_node.py --port')`，勿用 pkill 模糊匹配）→
+`/health` 的 `workers.codeStamps` 旧戳随旧 worker 跑完自然归零。
 
-### 升级远端 node（合并 token-file 切换，单次重启）
+**想让在途会话立刻用上新 worker 代码（停车回收，分钟级）**：
 
-```bash
-# 1) 同步代码（本机）：scp acp_session.py node_api.py agent_node.py 到部署目录
-# 2) 解释器：~/py3.13/bin/python3（≥3.11，tomllib 必需；新代码仅用 stdlib）
-# 3) token 保号：把当前 --token 明文写入 token 文件（Deskport 侧配置不变）
-echo "<当前token明文>" > ~/.deskport-agent-node/token
-# 4) 显式 PID 重启（勿用 pkill -f 模糊匹配，会误杀外层 shell）
-kill $(pgrep -f '^python3.*agent_node.py')
-cd <部署目录> && setsid nohup ~/py3.13/bin/python3 agent_node.py --port 8622   --token-file ~/.deskport-agent-node/token   --kimi ~/.kimi-code/bin/kimi >> node.log 2>&1 < /dev/null &
-# 5) 验证：/health 返回 models/defaultModel，/api/sessions 列表正常
-```
+1. 把目标任务切 `default` 模式（审批漏斗），等它撞 ask 规则挂起审批——
+   或直接 cancel 当前轮；`auto`/`yolo` 模式先 cancel 再切（运行中切模式 409）；
+2. 确认无执行（任务卡有挂起审批或 `waiting`）；
+3. 停该 worker：`DELETE /api/sessions/<sid>`（或整 front 重启，worker 全退）；
+4. resume：hub 侧发任意消息 → 新 worker（新代码）+ fork + session/load →
+   会话从持久化对话续上（旧审批在 load 回放中自动取消）。
 
-升级会终止 node 托管的 kimi 进程（打断运行中回合）；任务在下一条
-message 时自动 session/load 接续（R4-5 余项 B），选对方任务 waiting
-的时机执行可完全无损。
-
-## Deskport 侧接入
+**升级 kimi CLI 二进制**：同停车回收——运行中的 kimi 子进程随旧 worker 退出，
+新会话用新二进制；不需要专门挑窗口。
 
 ## Deskport 侧接入
 
@@ -77,12 +87,13 @@ message 时自动 session/load 接续（R4-5 余项 B），选对方任务 waiti
   direct-tcpip 隧道转发 HTTP，token 照常生效，无需改防火墙。
 - `localAgentNodePort`：本机 agent node 端口（>0 启用）。启用后 engine=acp
   的任务也由本机 node 托管——web 重启任务无感存活；置 0 回退 web 内托管。
-- Windows 本机部署：仓库根的 `start-agentnode.vbs` + watchdog（`anode` 检查项）
-  负责常驻与自愈。
+- Windows 本机部署：仓库根的 `start-agentnode.vbs` + watchdog（`anode` 检查项，
+  盯 front）负责常驻与自愈。
 
 ## 开机自启（Linux 无 sudo 时）
 
-追加到用户 crontab（`crontab -e`）：
+追加到用户 crontab（`crontab -e`）——注意解释器必须 ≥3.11、令牌走 token-file
+（历史事故：3.10 解释器 + 明文 `--token` 的组合让自启从未真正成功过）：
 
 ```
 @reboot sleep 10 && cd <部署目录> && <Python≥3.11 的绝对路径> agent_node.py \
@@ -96,10 +107,10 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`（R4-10 模型可用性） |
+| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`/`workers` |
 | POST | /api/probe-models | 手动触发模型探测 `{models?: [...]}`（缺省=全部声明模型），后台 ≤2 并发，结果缓存 24h |
 | GET | /api/sessions | 会话列表（含归档） |
-| POST | /api/sessions | 建会话 `{cwd, mode, sessionId?}`，带 sessionId 即 resume |
+| POST | /api/sessions | 建会话 `{cwd, mode, sessionId?, kimiSessionId?, fork?, mcpServers?}` |
 | GET | /api/sessions/<sid> | 会话元信息 |
 | POST | /api/sessions/<sid>/prompt | 派活 `{text}`，202 受理 |
 | GET | /api/sessions/<sid>/events?since=N | 增量事件快照（一次性返回） |
@@ -107,7 +118,7 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 | POST | /api/sessions/<sid>/permission | 权限决策 `{requestId, optionId}` |
 | POST | /api/sessions/<sid>/mode | 切换批准模式 `{mode}` |
 | POST | /api/sessions/<sid>/cancel | 中断当前回合 |
-| DELETE | /api/sessions/<sid> | 关闭并移除会话进程 |
+| DELETE | /api/sessions/<sid> | 关闭并移除会话（停 worker） |
 
 SSE 流格式：`data: {事件json}` 逐条推送；`: keepalive` 心跳行；
 `event: end` 表示进程已退出且事件推完（客户端可停止重连）。
@@ -115,8 +126,10 @@ SSE 流格式：`data: {事件json}` 逐条推送；`: keepalive` 心跳行；
 语义要点：
 
 - 事件 seq 单调递增，`replay: true` 标记 resume 重放的历史，调用方可跳过展示。
-- 同一 kimiSessionId 重复建会话时复用存活进程（多端接手同一会话）。
-- 空闲 45 分钟进程自动回收；kimiSessionId 已存档，随时可 resume 接续上下文。
-- 权限请求 900 秒无人决策自动取消。
+- 同一 kimiSessionId 重复建会话时复用存活 worker（多端接手同一会话）。
+- 空闲 45 分钟 worker 自退；kimiSessionId 已存档，随时可 resume 接续上下文。
+- 权限请求挂起不限时（由 Deskport 端按任务超时决断）；worker 被停时未决决策
+  按拒绝释放。
 - 协议实现与 Deskport 内置客户端（KimiAcp）由 `tests/test_acp_parity.py`
-  对拍测试保证语义一致。
+  对拍测试保证语义一致；拆分行为（front/worker）见 `tests/test_node_split.py`
+  与 `tests/test_node_front_http.py`。

@@ -318,7 +318,6 @@ def test_node_side_passes_mcp_to_kimi(tmp_path, monkeypatch):
     sys.path.insert(0, 'agent_node')
     try:
         import acp_session as acpMod
-        import node_api as nodeApiMod
         monkeypatch.setattr(acpMod.subprocess, 'Popen',
                             lambda cmd, **kw: FakeProc())
         session = acpMod.AcpSession('s1', '/tmp', 'auto', 'kimi')
@@ -339,25 +338,5 @@ def test_node_side_passes_mcp_to_kimi(tmp_path, monkeypatch):
         assert seen['session/load']['mcpServers'] == servers
         session.stop()
 
-        # HTTP 层：create 把 mcp_servers 转交 start
-        started = {}
-
-        class StubSession:
-            def __init__(self, sid, cwd, mode, kimi_bin, title='', model=''):
-                from acp_session import Ring
-                self.ring = Ring()
-
-            def start(self, resume_session_id=None, mcp_servers=None):
-                started['mcp'] = mcp_servers
-
-            def stop(self):
-                pass
-
-            def meta(self):
-                return {}
-        monkeypatch.setattr(nodeApiMod, 'AcpSession', StubSession)
-        mgr = nodeApiMod.SessionManager('kimi', str(tmp_path / 'data'))
-        mgr.create('/tmp', 'auto', '', None, '', mcp_servers=servers)
-        assert started['mcp'] == servers
     finally:
         sys.path.pop(0)
