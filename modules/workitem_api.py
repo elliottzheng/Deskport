@@ -2,9 +2,10 @@
 """工作项 API（批次 G2）：/api/workitems 与 /api/settings/projects。
 
 鉴权同任务（规格 §3）：网页会话全看；绑了主管的令牌只看自己的、只能决策/
-取消自己的。项目配置只认网页会话（/api/settings 前缀本就不放行令牌）。
-创建经 workitem_setup.create（平台建 worktree/分支/实施任务）；决策与取消
-经 workitem_actions（单一写者在流水线侧）。
+取消自己的。项目配置：GET 对持全权令牌的智能体只读开放（批次 G3，wi new
+的 --project 发现通道），增/改/删仍只认网页会话（/api/settings 写操作不
+放行令牌）。创建经 workitem_setup.create（平台建 worktree/分支/实施任务，
+含规格归属校验）；决策与取消经 workitem_actions（单一写者在流水线侧）。
 """
 import logging
 
@@ -114,6 +115,8 @@ def cancelWorkitem(wid):
 
 @blueprint.route('/api/settings/projects', methods=['GET'])
 def listProjects():
+    # 批次 G3：智能体令牌可只读发现项目（鉴权放行在 auth.py 的守卫）；
+    # 网页会话照旧全量返回
     return jsonify({'projects': workitem_projects.repo.list()})
 
 

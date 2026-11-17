@@ -199,6 +199,24 @@ def register(app):
                     leads_store.touch(g.agentLead)
                 return None
             # 没令牌 → 落到下方 /api/ 统一 401（与网页未登录一致）
+        # 批次 G3：项目登记对智能体令牌开只读（GET /api/settings/projects）——
+        # wi new 的 --project 帮助一直指向这个端点，令牌打过去却是 401，主管
+        # 只能盲猜项目 id（2026-11-17 拔尖人才反馈）。只读放行（全权 scope），
+        # 增/改/删仍是主人会话独有（/api/settings 写操作不走令牌通道）
+        if path == '/api/settings/projects' and request.method == 'GET':
+            from modules import agent_api as agentModule
+            agent = agentModule.agentFromRequest()
+            if agent is not None:
+                denied = agentModule.scopeDenied(agent, agentModule.SCOPE_FULL)
+                if denied is not None:
+                    return denied
+                g.agentTokenName = agent.get('name') or ''
+                g.agentOnBehalfOf = str(agent.get('onBehalfOf') or '')
+                g.agentLead = str(agent.get('lead') or '')
+                if g.agentLead:
+                    leads_store.touch(g.agentLead)
+                return None
+            # 没令牌 → 落到下方 /api/ 统一 401（与网页未登录一致）
         if path.startswith('/api/agent/') or path.startswith('/api/tasks') \
                 or path.startswith('/api/worklines') \
                 or path.startswith('/api/workitems') \
