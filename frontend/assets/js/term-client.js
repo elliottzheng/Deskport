@@ -228,10 +228,12 @@ window.TermClient = (function () {
                     if (!session.replayHold) { return; }
                     // 服务端回放帧丢失时的兜底: 解锁输入并显示已有内容
                     session.replayHold = false;
-                    var pending = session.replayBuffer.join('');
+                    session.el.classList.remove('is-replaying');
+                    // 已熔断脱离: 缓冲里是过时的洪水数据, 写回去只会埋掉提示行
+                    // 并再次染花终端——丢弃, 只保留解锁与布局校正
+                    var pending = session.flowTripped ? '' : session.replayBuffer.join('');
                     session.replayBuffer = [];
                     if (pending) { session.term.write(pending); }
-                    session.el.classList.remove('is-replaying');
                     fitSession(session);
                 }, 10000);
             } else {
@@ -270,10 +272,18 @@ window.TermClient = (function () {
                     if (flooding && !session.flowTripped) {
                         session.flowTripped = true;
                         session.manualClose = true;
+                        session.state = 'detached';   // 侧栏别再显示"已连接"
+                        // 回放中被熔断: 解除回放态(移动端 is-replaying 会整段
+                        // 隐藏终端, 提示行就看不见了), 兜底定时器见上(flowTripped
+                        // 时丢弃过时的洪水缓冲)
+                        session.el.classList.remove('is-replaying');
                         session.flowBuckets = [];
                         try { socket.close(); } catch (err) { /* ignore */ }
-                        session.term.write('\r\n\x1b[33m[该会话输出速率过大，已自动脱离。' +
-                            '点击侧栏会话可重新附着]\x1b[0m\r\n');
+                        // 洪水输出可能已把终端染花(OSC 10/11 调色板、SGR 单元格
+                        // 底色、DECAWM 关换行、光标隐藏), 断连不会自愈——直接写
+                        // 提示行会得到白屏/文字被裁的页面。恢复序列经 write 入队,
+                        // 排在未冲刷的洪水数据之后生效(同步 reset() 会被冲掉)
+                        session.term.write(TermEnv.detachRestore());
                         setStatus('会话输出过大，已自动脱离', 'err');
                         onChange();
                         return;
@@ -354,7 +364,11 @@ window.TermClient = (function () {
             };
 
             socket.onerror = function () {
-                if (session.ws === socket) { setStatus('连接出错', 'err'); }
+                if (session.ws !== socket) { return; }
+                // 熔断主动脱离时 close() 会顺带触发 onerror: 别把脱离提示
+                // 覆盖成"连接出错"(移动端顶栏只剩这一行状态, 覆盖了就看不到原因)
+                if (session.flowTripped) { return; }
+                setStatus('连接出错', 'err');
             };
         }
 

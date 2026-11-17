@@ -34,7 +34,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1
 
 ## 三、守护与日志
 
-- `watchdog.py`：每 30 秒检查 web/locald/sshd，连续 2 次失败用对应 vbs 拉起；文件锁保证单实例；日志 `watchdog.log`。
+- `watchdog.py`：每 30 秒检查 web/locald/sshd/anode（本机 agent node 的 front），连续 2 次失败用对应 vbs 拉起；文件锁保证单实例；日志 `watchdog.log`。
+- agent node 为 front/worker 拆分（批次 NODE-SPLIT）：front 无会话态，**重启不杀 worker**（detached 进程，node 上的在途会话与事件水位不受影响）；worker 一会话一进程，崩溃只死该任务的一轮，空闲 45 分钟自退。升级 node 代码 = 重启 front；想让在途会话立刻用上新 worker 代码走停车回收（审批挂起→停 worker→resume，见 `docs/plan/node-process-split.md` §7.1）。
 - `start-*.vbs` 在启动时把对应日志按 10MB 轮转为 `.1`（Windows 下运行中的日志不能改名，因此只在启动时轮转）。
 - 自启入口：启动文件夹快捷方式 → `start-hidden.vbs`。该脚本先拉起两个 sessiond 与 watchdog，再启动 web；每个脚本自带端口检查，重复调用无害。
 - 源码目录里的日志（`run.log`、`locald.log`、`sshd.log`、`watchdog.log`）均被 `.gitignore` 排除。

@@ -17,7 +17,6 @@ LEGACY = {
     '.agents/skills/deskport/deskport.py': 854,   # 单文件客户端（见上注）；2026-11-13 加 task/tasks/wait；2026-11-14 +34=技能包版本协商（自报 X-Deskport-Skill-Version、收 stale 标记并提醒重拉）；2026-11-15 合并批次 A/SR 与 D：+91=主管通信子命令 lead/inbox/report + close/approve（派活收件箱汇报之外，主管关下属与批审批也要在 A1-6 边界内，例 11 无人干预实测要用）+ 库方法（批次 A A2），+39=lead --register 自助成为外部主管与 register_lead 库方法（批次 SR，两侧 lead 子命令合一：不带参查看、--register 注册），+11=inboxAck 收件箱确认 + create_task/CLI 的 --title 标题字段（批次 D，服务端批次 T 起接收），+4=task --session 接回原会话继续干活（kimiSessionId + fork=false，返工/复验复用执行方），+8=answer 命令（L2 答复下属提问）
     '.agents/skills/deskport/driver.py': 597,     # 单文件驱动模板（见上注）；2026-11-14 +19=审批 409 分类处理（P0-3）；2026-11-15 +111=inbox 收件箱模式（外部主管长轮询+自动 ack）+ resume 暂停续接 + title.txt 作为 title 字段传给建任务（批次 D，不拼首行）
     'agent_node/acp_session.py': 454,             # ACP 会话单文件实现（见上注）
-    'agent_node/node_api.py': 417,                # 节点 API 单文件实现（见上注）
     'frontend/assets/css/files.css': 522,         # 文件页样式一体，选择器跨文件耦合，拆分暂缓
     'modules/agent_local.py': 491,                # 本机内置主机全等价实现（exec/sftp/读文件），拆分中
     'modules/agent_api.py': 412,                  # agent 家族门面：守卫/主机解析/入参归一都在这
@@ -34,7 +33,7 @@ LEGACY = {
     'tests/test_leads_inbox_store.py': 402, 'tests/test_tasks_api.py': 1620, 'tests/test_leads_escalation.py': 475, 'tests/test_task_policy.py': 506, 'tests/test_task_persist_restart.py': 450,  # inbox_store：11-15 合并 A 与 V 后 402，下次改先拆｜tasks_api：任务 API 回归集（面最大）；11-14 +15=P0-1 闸门、+12=wait 超时 leapfrog 修复回归（含三个存量测试改新契约）；+39=wait timeout 0/负数老契约回归（P3b 退回整改）｜leads_escalation：审批上交主管回归集，11-15 +58=escalation 落定（resolved 不计未读/L1 不提醒/grace 不上交 + inbox resolved 字段）｜task_policy：审批边界回归集，11-15 合并 main（拆出 task_policy_pipe/readonly）后 506：L5 按名字杀进程正反例（含 //IM 双斜杠与 Get-Process 管道返工用例）｜persist_restart：批 PS1 新建（378 行）；2026-11-15 +72=批 PS2：开句柄失败两例先关句柄再注入（长开句柄后 open 只在首写/句柄作废后发生）+ 新增 6c 写中途失败作废句柄、重试与恢复
 }
 
-SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp'}  # pytest basetemp：测试现造文件，非源码
+SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp', '.wt'}  # pytest basetemp：测试现造文件，非源码
 FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_sftp', 'agent_sftp_write',
             'agent_sessions', 'agent_share', 'agent_skill_files', 'agent_tunnel', 'command', 'command_view', 'control',
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',

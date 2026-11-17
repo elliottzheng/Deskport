@@ -64,6 +64,27 @@ def storePath():
     return config.statePath('workitem_projects.json')
 
 
+def specInsideProject(specPath, project):
+    """specPath 是否落在项目主仓内（只认绝对路径）。
+
+    2026-11-17 拔尖人才反馈：wi new 收相对 specPath（服务端 CWD 不可预期），
+    主管把 talent 仓库的规格派进 deskport 项目，实施方在错误仓库开工且无警告
+    （已人工 cancel）。派活前校验：规格必须属于被派工的仓库；相对路径与
+    仓库外路径一律拒（要传仓库外规格用 specText 全文）。
+    """
+    text = str(specPath or '').strip()
+    if not text or not os.path.isabs(text):
+        return False
+    repo = os.path.normcase(os.path.realpath(project.get('repoPath') or ''))
+    if not repo:
+        return False
+    try:
+        real = os.path.normcase(os.path.realpath(text))
+    except OSError:
+        return False
+    return real == repo or real.startswith(repo + os.sep)
+
+
 def _now():
     return time.time()
 

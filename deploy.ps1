@@ -285,7 +285,7 @@ if (Test-Path $stateDir) {
     Get-ChildItem $stateDir -File | Copy-Item -Destination $stateBackup
     Say 'state files backed up'
 }
-robocopy $dst (Join-Path $backup 'prod') /E /XD .venv .git logs __pycache__ .run .deploy-backup `
+robocopy $dst (Join-Path $backup 'prod') /E /XD .venv .git logs __pycache__ .run .deploy-backup .wt `
     /XF *.log /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 Say ("prod code backup exit=" + $LASTEXITCODE)
 
@@ -305,7 +305,7 @@ Say 'robocopy sync...'
 # 日志本来也不该从 dev 覆盖到 prod。重试限制在 2 次 × 2 秒，宁可报错也别静默卡死。
 robocopy $src $dst /E `
     /XF config.json .rc.cookies .rc.cookies.dev *.log `
-    /XD logs __pycache__ .venv .git .run .deploy-backup /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
+    /XD logs __pycache__ .venv .git .run .deploy-backup .wt /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 $rc = $LASTEXITCODE
 Say ("sync exit=" + $rc)
 if ($rc -ge 8) { Say 'sync failed'; exit 1 }
@@ -384,7 +384,7 @@ if (-not $smokeOk) {
     Say 'SMOKE FAILED -> rollback'
     $prodBackup = Join-Path $backup 'prod'
     if (Test-Path $prodBackup) {
-        robocopy $prodBackup $dst /E /XD .venv .git logs __pycache__ .run .deploy-backup `
+        robocopy $prodBackup $dst /E /XD .venv .git logs __pycache__ .run .deploy-backup .wt `
             /XF *.log /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
     }
     if (Test-Path (Join-Path $backup 'config.json')) {

@@ -15,10 +15,10 @@ from types import SimpleNamespace
 import config as configMod
 from modules import agent_nodes, events as eventsMod, leads_store
 from modules import task_result, tasks_store as store, tasks_api
-from modules import workitem_projects, workitem_setup, workitem_state
+from modules import workitem_projects, workitem_state
 from modules import workitem_store
 
-from test_workitem_engine import Stub, makeRepo, implDelivers, verdictOf
+from test_workitem_engine import Stub, makeRepo
 
 PASSWORD = 'pw-123456'
 
@@ -230,3 +230,68 @@ def test_engine_creates_task_without_request_context(env):
     stored = env.repo.get(task['id'])
     assert stored.get('workItemId') == 'wi-regres'
     assert stored.get('expects') == ''
+
+
+# ---------------------------------------------------------------- 规格归属（批次 G3）
+
+def test_create_rejects_spec_outside_project(env):
+    """11-17 拔尖人才反馈：相对 specPath + 缺省项目 → talent 规格被派进
+    deskport 仓库开工且无警告。现在：相对路径拒、仓库外绝对路径拒。"""
+    login(env.client)
+    repo = makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    (env.tmp / 'repo' / 'spec.md').write_text('仓库内规格\n', encoding='utf-8')
+    outside = env.tmp / 'elsewhere.md'
+    outside.write_text('仓库外规格\n', encoding='utf-8')
+    base = {'projectId': 'p1', 'implModel': 'm1', 'verifyModel': 'm2',
+            'footprint': ['*.py']}
+    # 仓库内绝对路径：放行（201 由桩接管，不断言任务细节）
+    ok = call(env, 'post', '/api/workitems',
+              dict(base, title='ok', specPath=str(env.tmp / 'repo' / 'spec.md')))
+    assert ok.status_code == 201, ok.get_json()
+    # 仓库外绝对路径：400，报错点名项目与仓库
+    bad = call(env, 'post', '/api/workitems',
+               dict(base, title='bad', specPath=str(outside)))
+    assert bad.status_code == 400, bad.get_json()
+    assert 'specPath' in bad.get_json()['error']
+    assert str(repo) in bad.get_json()['error']
+    # 相对路径：400（服务端 CWD 不可预期，正是误派的形态）
+    rel = call(env, 'post', '/api/workitems',
+               dict(base, title='rel', specPath='spec.md'))
+    assert rel.status_code == 400, rel.get_json()
+    assert 'specPath' in rel.get_json()['error']
+    # specText 不受影响（全文内联，无归属问题）
+    text = call(env, 'post', '/api/workitems',
+                dict(base, title='text', specText='全文规格'))
+    assert text.status_code == 201, text.get_json()
+
+
+def test_create_unknown_project_lists_available(env):
+    """项目 404 带回可用清单：主管不再盲猜 id（G3 发现通道）。"""
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'nope', 'specText': 'x', 'implModel': 'm1',
+        'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert resp.status_code == 404, resp.get_json()
+    body = resp.get_json()
+    assert 'nope' in body['error']
+    avail = {p['id']: p for p in body['availableProjects']}
+    assert 'p1' in avail
+    assert all(p['name'] and p['repoPath'] for p in avail.values())
+
+
+def test_projects_readable_by_agent_token(env):
+    """G3：GET /api/settings/projects 对持全权令牌的智能体只读开放
+    （wi new --project 的发现通道）；写操作仍归网页会话。"""
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    token, _lead = newLeadToken(env)
+    got = call(env, 'get', '/api/settings/projects', token=token)
+    assert got.status_code == 200, got.get_json()
+    assert 'p1' in [p['id'] for p in got.get_json()['projects']]
+    # 无令牌仍 401；令牌写仍 401
+    assert env.fresh.get('/api/settings/projects').status_code == 401
+    posted = call(env, 'post', '/api/settings/projects',
+                  {'id': 'x', 'name': 'x', 'repoPath': str(env.tmp),
+                   'worktreeRoot': str(env.tmp / 'wtx')}, token=token)
+    assert posted.status_code == 401, posted.get_json()

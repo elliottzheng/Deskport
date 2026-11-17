@@ -27,7 +27,22 @@ def create(data):
         return {'error': '工作项参数不符合要求', 'fields': errors}, 400
     project = workitem_projects.repo.get(str((data or {}).get('projectId') or ''))
     if project is None:
-        return {'error': '项目不存在: %s' % (data or {}).get('projectId')}, 404
+        # 404 带回可用项目：wi new 的 --project 说明一直指向 GET
+        # /api/settings/projects，但主管猜不中 id 时没有任何发现通道
+        # （2026-11-17 拔尖人才反馈）——这里直接把清单给出来
+        available = [{'id': p.get('id') or '', 'name': p.get('name') or '',
+                      'repoPath': p.get('repoPath') or ''}
+                     for p in workitem_projects.repo.list()]
+        return {'error': '项目不存在: %s' % (data or {}).get('projectId'),
+                'availableProjects': available}, 404
+    # 规格归属：绝对路径且必须在项目仓库内——否则实施方会在错误仓库里
+    # 对着不相干的规格开工（相对路径的服务端 CWD 不可预期，正是 11-17
+    # 那次误派的形态）。仓库外规格走 specText 传全文
+    if clean['specPath'] and not workitem_projects.specInsideProject(
+            clean['specPath'], project):
+        return {'error': 'specPath 不在项目 %s 的仓库内（%s）：规格必须'
+                '属于被派工的仓库；请用绝对路径，仓库外规格改用 specText '
+                '传全文' % (project.get('id'), project.get('repoPath'))}, 400
     lead = str((data or {}).get('lead') or '').strip()
     if lead and not _leadExists(lead):
         return {'error': '主管不存在: %s' % lead}, 400
