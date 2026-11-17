@@ -296,6 +296,7 @@ def _forward(remote, path):
     headers['X-Deskport-Actor'] = quote(request.remote_addr or 'unknown', safe='')
 
     data = None
+    files = None
     if request.method in ('POST', 'PUT'):
         ctype = (request.headers.get('Content-Type') or '').lower()
         if 'json' in ctype:
@@ -304,16 +305,32 @@ def _forward(remote, path):
             body.pop('machine', None)
             data = json.dumps(body, ensure_ascii=False).encode('utf-8')
             headers.pop('Content-Length', None)
-        elif 'multipart/form-data' in ctype or 'application/x-www-form-urlencoded' in ctype:
-            # 上传体可能很大: 流式转发, Content-Length/Content-Type 原样保留
-            data = request.stream
+        elif 'multipart/form-data' in ctype:
+            # 不能原样透传 request.stream: requests 拿到的流没有长度, 会改用
+            # chunked 发出, 而成员端 Werkzeug 按 chunked 解析就撞在 multipart
+            # 的 boundary 上（实测 OSError: Invalid chunk header '----...'）。
+            # Werkzeug 已把上传体解析好（大文件落在临时文件里）, 这里照它重放:
+            # requests 重新算 Content-Length 与 boundary, 内存只过表单字段。
+            files = [(field, (storage.filename, storage.stream,
+                              storage.mimetype or 'application/octet-stream'))
+                     for field, storage in request.files.items(multi=True)]
+            data = request.form.to_dict(flat=False) if request.form else None
+            if isinstance(data, dict):
+                data.pop('machine', None)
+                data = {k: (v[0] if len(v) == 1 else v) for k, v in data.items()}
+            headers.pop('Content-Length', None)
+            headers.pop('Content-Type', None)     # 由 requests 按新 boundary 重建
+        elif 'application/x-www-form-urlencoded' in ctype:
+            data = request.form.to_dict(flat=True)
+            headers.pop('Content-Length', None)
+            headers.pop('Content-Type', None)
         else:
-            data = request.stream
+            data = request.get_data()
 
     name = remote['name']
     try:
         upstream = _session().request(request.method, target, headers=headers,
-                                      data=data, stream=True,
+                                      data=data, files=files, stream=True,
                                       allow_redirects=False, timeout=(5, None))
     except requests.RequestException as exc:
         _log.warning('成员 %s 不可达: %s', name, exc)
