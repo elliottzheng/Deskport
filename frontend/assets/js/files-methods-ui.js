@@ -175,10 +175,10 @@ window.FilesMethodsUi = {
             this.previewFullscreen = !!document.fullscreenElement;
         },
         async savePreview() {
-            if (this.machine) { this.toastMsg('成员文件只读，不能保存'); return; }
+            if (!this.writable) { this.toastMsg('成员未开写权限，不能保存'); return; }
             if (this.previewLossy) { this.toastMsg('二进制文件只读，不能保存'); return; }
             try {
-                const r = await fetch('/api/files/write', {
+                const r = await fetch(this.fmUrl('/api/files/write'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ path: this.previewTarget.path, content: this.previewContent,

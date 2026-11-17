@@ -33,10 +33,10 @@
             </div>
         </div>
 
-        <!-- 联邦成员模式常驻横幅: 只读, 醒目, 防止误以为在看本机 -->
+        <!-- 联邦成员模式常驻横幅: 醒目, 防止误以为在看本机; 只读/可写随中枢策略 -->
         <div class="fm-remote-banner" v-if="machine">
             <span class="fm-remote-dot"></span>
-            <span>正在浏览：<strong>{{ machineName }}</strong> 的文件 · 只读</span>
+            <span>正在浏览：<strong>{{ machineName }}</strong> 的文件 · {{ writable ? '可写' : '只读' }}</span>
             <span v-if="machineOffline" class="fm-remote-offline">成员离线，操作稍后重试</span>
             <button type="button" class="fm-remote-exit" @click="machine = ''; onMachineChange()">回到本机</button>
         </div>
@@ -74,7 +74,7 @@
                     <button class="icon-btn fm-nav-toggle" title="快速访问" @click="toggleMobileNav">
                         <i data-icon="home"></i>
                     </button>
-                    <button class="btn btn-secondary" v-if="loc !== 'inbox' && !machine" @click="startNewFolder">
+                    <button class="btn btn-secondary" v-if="loc !== 'inbox' && writable" @click="startNewFolder">
                         <i data-icon="folderNew"></i>
                         <span class="btn-text">新建文件夹</span>
                     </button>
@@ -82,10 +82,10 @@
                         <i data-icon="star"></i>
                         <span class="btn-text">问 AI ({{ selCount }})</span>
                     </button>
-                    <button class="btn btn-secondary" v-if="clipboard && loc !== 'inbox' && !machine" @click="pasteClipboard">
+                    <button class="btn btn-secondary" v-if="clipboard && loc !== 'inbox' && writable" @click="pasteClipboard">
                         <span class="btn-text">粘贴到此处 ({{ clipboard.paths.length }})</span>
                     </button>
-                    <button class="btn btn-primary" v-if="loc !== 'inbox' && !machine" @click="pickLocalFile"
+                    <button class="btn btn-primary" v-if="loc !== 'inbox' && writable" @click="pickLocalFile"
                             :disabled="loading || !canUpload"
                             :title="canUpload ? '上传文件到当前目录' : '请先进入某个磁盘或文件夹再上传 (此电脑视图没有可保存的目录)'">
                         <i data-icon="upload"></i>
@@ -273,12 +273,12 @@
                 <button class="ctx-item" v-if="!machine" @click="ctxAction('ai')">问 AI</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('upload-host')">上传到服务器…</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('pin')">{{ isPinned(ctxMenu.entry.path) ? '取消固定' : '固定到快速访问' }}</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('copy')">复制</button>
-                <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('cut')">移动</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('copy')">复制</button>
+                <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && writable" @click="ctxAction('cut')">移动</button>
                 <button class="ctx-item" @click="ctxAction('copypath')">复制路径</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('rename')">重命名</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('rename')">重命名</button>
                 <button class="ctx-item" @click="ctxAction('props')">属性</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('delete')">删除</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('delete')">删除</button>
             </template>
             <template v-else>
                 <button class="ctx-item" v-if="isPreviewable(ctxMenu.entry)" @click="ctxAction('preview')">预览</button>
@@ -290,13 +290,13 @@
                 <button class="ctx-item" @click="ctxAction('download')">下载</button>
                 <button class="ctx-item" v-if="isArchiveEntry(ctxMenu.entry) && !machine" @click="ctxAction('extract')">解压到此处</button>
                 <button class="ctx-item" v-if="isExeFile(ctxMenu.entry) && !machine" @click="ctxAction('start')">运行</button>
-                <div class="ctx-sep" v-if="!machine"></div>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('copy')">复制</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('cut')">移动</button>
+                <div class="ctx-sep" v-if="writable"></div>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('copy')">复制</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('cut')">移动</button>
                 <button class="ctx-item" @click="ctxAction('copypath')">复制路径</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('rename')">重命名</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('rename')">重命名</button>
                 <button class="ctx-item" @click="ctxAction('props')">属性</button>
-                <button class="ctx-item" v-if="!machine" @click="ctxAction('delete')">删除</button>
+                <button class="ctx-item" v-if="writable" @click="ctxAction('delete')">删除</button>
             </template>
         </div>
 
@@ -316,16 +316,16 @@
                 <img v-if="previewMode === 'image'" class="preview-img" :src="previewShownSrc" alt="预览"
                      title="点击进入/退出全屏" @click="togglePreviewFullscreen">
                 <div v-else-if="previewMode === 'markdown'" class="preview-md" v-html="previewMdHtml"></div>
-                <textarea v-else class="preview-text" v-model="previewContent" :readonly="!!machine"
+                <textarea v-else class="preview-text" v-model="previewContent" :readonly="!writable"
                           spellcheck="false"></textarea>
                 <p class="load-error" v-if="previewError" style="margin-top:10px">{{ previewError }}</p>
                 <div class="modal-actions" style="margin-top:14px">
                     <button class="btn btn-ghost" @click="togglePreviewFullscreen">
                         {{ previewFullscreen ? '退出全屏' : '全屏' }}
                     </button>
-                    <button class="btn btn-ghost" v-if="previewMode === 'markdown' && !machine" @click="showMdSource">编辑源码</button>
-                    <button class="btn btn-ghost" v-else-if="previewIsMd && !machine" @click="showMdPreview">渲染预览</button>
-                    <button class="btn btn-primary" v-if="previewMode === 'text' && !machine" @click="savePreview">保存修改</button>
+                    <button class="btn btn-ghost" v-if="previewMode === 'markdown' && writable" @click="showMdSource">编辑源码</button>
+                    <button class="btn btn-ghost" v-else-if="previewIsMd && writable" @click="showMdPreview">渲染预览</button>
+                    <button class="btn btn-primary" v-if="previewMode === 'text' && writable" @click="savePreview">保存修改</button>
                     <button class="btn btn-ghost" @click="closePreview">关闭</button>
                     <span class="preview-saved" v-if="previewSaved">已保存</span>
                 </div>
@@ -339,8 +339,8 @@
                 <div class="modal-title">当前目录</div>
                 <div class="modal-meta" style="word-break:break-all">{{ currentPath }}</div>
                 <div class="modal-actions" style="flex-direction:column">
-                    <button class="ctx-item" v-if="!machine" @click="blankNewFolder">新建文件夹</button>
-                    <button class="ctx-item" v-if="clipboard && !machine" @click="blankPaste">粘贴 ({{ clipboard.paths.length }})</button>
+                    <button class="ctx-item" v-if="writable" @click="blankNewFolder">新建文件夹</button>
+                    <button class="ctx-item" v-if="clipboard && writable" @click="blankPaste">粘贴 ({{ clipboard.paths.length }})</button>
                     <button class="ctx-item" @click="blankSelectAll">全选</button>
                     <button class="ctx-item" @click="invertSelect(); blankSheet = false">反选</button>
                     <button class="ctx-item" @click="blankRefresh">刷新</button>
@@ -363,18 +363,18 @@
                     <button class="ctx-item" v-if="!machine" @click="openUploadHost([actionTarget.path]); actionTarget = null">上传到服务器…</button>
                     <div class="ctx-sep" v-if="!machine"></div>
                     <button class="ctx-item" @click="doDownloadOne(actionTarget.path)">下载</button>
-                    <button class="ctx-item" v-if="!machine" @click="clipboard = { mode: 'copy', paths: [actionTarget.path] }; actionTarget = null; toastMsg('已复制，去目标目录粘贴')">复制</button>
-                    <button class="ctx-item" v-if="!machine" @click="clipboard = { mode: 'move', paths: [actionTarget.path] }; actionTarget = null; toastMsg('已标记移动，请进入目标目录粘贴')">移动</button>
+                    <button class="ctx-item" v-if="writable" @click="clipboard = { mode: 'copy', paths: [actionTarget.path] }; actionTarget = null; toastMsg('已复制，去目标目录粘贴')">复制</button>
+                    <button class="ctx-item" v-if="writable" @click="clipboard = { mode: 'move', paths: [actionTarget.path] }; actionTarget = null; toastMsg('已标记移动，请进入目标目录粘贴')">移动</button>
                     <button class="ctx-item" @click="copyPath(actionTarget.path)">复制路径</button>
                     <div class="ctx-sep"></div>
                     <button class="ctx-item" @click="openEntryInTerminal(actionTarget); actionTarget = null">在终端中打开</button>
                     <button class="ctx-item" v-if="isArchiveEntry(actionTarget) && !machine" @click="extractEntry(actionTarget)">解压到此处</button>
                     <button class="ctx-item" v-if="actionTarget.type === 'file' && !machine" @click="doStart(actionTarget.path)">启动</button>
                     <div class="ctx-sep" v-if="!machine"></div>
-                    <button class="ctx-item" v-if="!machine" @click="startRenameFrom(actionTarget)">重命名</button>
+                    <button class="ctx-item" v-if="writable" @click="startRenameFrom(actionTarget)">重命名</button>
                     <button class="ctx-item" @click="propsTarget = actionTarget; actionTarget = null">属性</button>
                     <div class="ctx-sep" v-if="!machine"></div>
-                    <button class="ctx-item danger" v-if="!machine" @click="deletePaths([actionTarget.path])">删除 (移入回收站)</button>
+                    <button class="ctx-item danger" v-if="writable" @click="deletePaths([actionTarget.path])">删除 (移入回收站)</button>
                 </div>
                 <button class="modal-close" @click="actionTarget = null">&times;</button>
             </div>
@@ -395,19 +395,19 @@
             <button class="btn btn-secondary" v-if="!machine" @click="openUploadHost(selectedPaths)">
                 <span class="btn-text">传到服务器</span>
             </button>
-            <button class="btn btn-danger" v-if="!machine" @click="deleteSelected">
+            <button class="btn btn-danger" v-if="writable" @click="deleteSelected">
                 <span class="btn-text">删除</span>
             </button>
-            <button class="btn btn-secondary" v-if="!machine" @click="batchCopyMove('copy')">
+            <button class="btn btn-secondary" v-if="writable" @click="batchCopyMove('copy')">
                 <span class="btn-text">复制</span>
             </button>
-            <button class="btn btn-secondary" v-if="!machine" @click="batchCopyMove('move')">
+            <button class="btn btn-secondary" v-if="writable" @click="batchCopyMove('move')">
                 <span class="btn-text">移动</span>
             </button>
             <button class="btn btn-secondary" v-if="selCount === 1" @click="openSelectedInTerminal">
                 <span class="btn-text">在终端打开</span>
             </button>
-            <button class="btn btn-secondary" v-if="clipboard && !machine" @click="pasteClipboard">
+            <button class="btn btn-secondary" v-if="clipboard && writable" @click="pasteClipboard">
                 <span class="btn-text">粘贴 ({{ clipboard.paths.length }})</span>
             </button>
             <button class="btn btn-secondary" @click="selectAll">

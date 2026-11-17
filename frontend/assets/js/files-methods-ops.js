@@ -1,10 +1,10 @@
 // 自动拆分自 files.js：FilesMethodsOps
 window.FilesMethodsOps = {
         async deletePaths(paths) {
-            if (this.machine) { this.toastMsg('成员文件只读，暂不支持删除'); return; }
+            if (!this.writable) { this.toastMsg('成员未开写权限，暂不支持删除'); return; }
             if (!paths.length) { return; }
             try {
-                const r = await fetch('/api/files/recycle-delete', {
+                const r = await fetch(this.fmUrl('/api/files/recycle-delete'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ paths: paths }),
@@ -23,9 +23,16 @@ window.FilesMethodsOps = {
             return this.deletePaths(this.selectedPaths);
         },
         downloadPaths(paths) {
-            if (this.machine && paths.length > 1) {
-                // 多选拢 ZIP 要在成员机上写文件, 第一版只读不放行
-                this.toastMsg('成员模式暂只支持单个文件下载');
+            if (this.machine) {
+                // 打包 ZIP 要在那台机器上落临时文件, 联邦白名单不转 /api/files/zip;
+                // 成员模式只放单个文件下载
+                const one = paths.length === 1
+                    ? this.entries.find(e => e.path === paths[0]) : null;
+                if (!one || one.type !== 'file') {
+                    this.toastMsg('成员模式暂只支持单个文件下载');
+                    return;
+                }
+                this.doDownloadOne(paths[0]);
                 return;
             }
             if (paths.length === 1) {
@@ -100,7 +107,7 @@ window.FilesMethodsOps = {
             if (this.isMobile) { this.toastMsg('开始下载…'); }
         },
         async doStart(path) {
-            if (this.machine) { this.toastMsg('成员文件只读，暂不支持启动'); return; }
+            if (this.machine) { this.toastMsg('成员端不开放启动，请登到那台机器运行'); return; }
             try {
                 const r = await fetch('/api/files/start', {
                     method: 'POST',
@@ -120,7 +127,7 @@ window.FilesMethodsOps = {
             const files = Array.from(ev.target.files || []);
             ev.target.value = '';
             if (!files.length) { return; }
-            if (this.machine) { this.toastMsg('成员文件只读，暂不支持上传'); return; }
+            if (!this.writable) { this.toastMsg('成员未开写权限，暂不支持上传'); return; }
             // 「此电脑」根视图没有真实目录, 后端会 400; 这里提前说明, 别让用户
             // 选完文件才看到一句"无效的保存目录"
             if (!this.canUpload) {
@@ -129,6 +136,7 @@ window.FilesMethodsOps = {
             }
             const box = WPCommon.uploadBox, post = WPCommon.postProgress;
             const saveDir = this.useTempDir ? '' : this.currentPath;
+            const federated = this.isRemote;   // 联邦上传不接受临时目录/顺手上传后执行
             this.busy = true;
             box.open('上传文件');
             let okCount = 0;
@@ -142,10 +150,10 @@ window.FilesMethodsOps = {
                 try {
                     const fd = new FormData();
                     fd.append('file', file);
-                    fd.append('path', saveDir);
-                    fd.append('execute', this.executeAfter ? 'true' : 'false');
-                    fd.append('tempdir', this.useTempDir ? 'true' : 'false');
-                    const data = await post('/api/files/upload', fd, function (loaded, total) {
+                    fd.append('path', federated ? this.currentPath : saveDir);
+                    fd.append('execute', !federated && this.executeAfter ? 'true' : 'false');
+                    fd.append('tempdir', !federated && this.useTempDir ? 'true' : 'false');
+                    const data = await post(this.fmUrl('/api/files/upload'), fd, function (loaded, total) {
                         box.progress({ file: file.name, label: label,
                                        percent: Math.round(loaded / total * 100) });
                     });
@@ -179,7 +187,7 @@ window.FilesMethodsOps = {
         },
         async extractPaths(paths) {
             if (!paths.length) { return; }
-            if (this.machine) { this.toastMsg('成员文件只读，暂不支持解压'); return; }
+            if (this.machine) { this.toastMsg('成员端不开放解压，请登到那台机器操作'); return; }
             this.busy = true;
             try {
                 const r = await fetch('/api/files/extract', {
@@ -243,8 +251,8 @@ window.FilesMethodsOps = {
         this.dragOver = false;
         const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
         if (!files.length) { return; }
-        if (this.machine) {
-            this.toastMsg('成员文件只读，暂不支持上传');
+        if (!this.writable) {
+            this.toastMsg('成员未开写权限，暂不支持上传');
             return;
         }
         if (!this.canUpload) {
@@ -265,8 +273,8 @@ window.FilesMethodsOps = {
             try {
                 const fd = new FormData();
                 fd.append('file', file);
-                fd.append('path', this.useTempDir ? '' : this.currentPath);
-                const data = await post('/api/files/upload', fd, function (loaded, total) {
+                fd.append('path', this.useTempDir && !this.isRemote ? '' : this.currentPath);
+                const data = await post(this.fmUrl('/api/files/upload'), fd, function (loaded, total) {
                     box.progress({ file: file.name, label: label,
                                    percent: Math.round(loaded / total * 100) });
                 });

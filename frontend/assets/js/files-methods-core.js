@@ -372,7 +372,7 @@ window.FilesMethodsCore = {
             }
             try {
                 if (this.nameMode === 'rename') {
-                    const r = await fetch('/api/files/rename', {
+                    const r = await fetch(this.fmUrl('/api/files/rename'), {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ path: this.nameTarget, newName: name }),
@@ -390,7 +390,7 @@ window.FilesMethodsCore = {
                     if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
                     this.toastMsg('已压缩: ' + data.path);
                 } else {
-                    const r = await fetch('/api/files/new-folder', {
+                    const r = await fetch(this.fmUrl('/api/files/new-folder'), {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ path: this.nameTarget, name: name }),

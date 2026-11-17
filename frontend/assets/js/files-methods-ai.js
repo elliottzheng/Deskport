@@ -328,9 +328,9 @@ window.FilesMethodsAi = {
         async pasteClipboard() {
             const cb = this.clipboard;
             if (!cb || !cb.paths.length) { return; }
-            if (this.machine) { this.toastMsg('成员文件只读，暂不支持粘贴'); return; }
+            if (!this.writable) { this.toastMsg('成员未开写权限，暂不支持粘贴'); return; }
             try {
-                const r = await fetch('/api/files/paste', {
+                const r = await fetch(this.fmUrl('/api/files/paste'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ mode: cb.mode, paths: cb.paths, dest: this.currentPath }),

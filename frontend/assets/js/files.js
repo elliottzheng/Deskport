@@ -17,7 +17,8 @@ createApp({
             useTempDir: false,
             executeAfter: false,
 
-            // 联邦成员浏览: machine 为空串 = 本机; 只读, 切换即重置导航
+            // 联邦成员浏览: machine 为空串 = 本机; 写能力随中枢的
+            // filesWrite 走 (见 writable), 切换即重置导航
             machines: [],
             machine: _initialMachine(),
             machineOffline: false,
@@ -133,6 +134,13 @@ createApp({
         drives() { return this.drivesCache; },
         quickList() { return this.pins; },
         isRemote() { return !!this.machine; },
+        // 当前浏览位置能不能写: 本机恒可写; 成员看中枢开的 filesWrite
+        // (成员自己的 federationRoots 还会二次判定落点, 越界仍是 403)
+        writable() {
+            if (!this.machine) { return true; }
+            const m = this.machines.find(x => x.id === this.machine);
+            return !!(m && m.filesWrite);
+        },
         machineName() {
             const m = this.machines.find(x => x.id === this.machine);
             return m ? m.name : (this.machine || '本机');
