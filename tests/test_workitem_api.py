@@ -15,10 +15,10 @@ from types import SimpleNamespace
 import config as configMod
 from modules import agent_nodes, events as eventsMod, leads_store
 from modules import task_result, tasks_store as store, tasks_api
-from modules import workitem_projects, workitem_setup, workitem_state
+from modules import workitem_projects, workitem_state
 from modules import workitem_store
 
-from test_workitem_engine import Stub, makeRepo, implDelivers, verdictOf
+from test_workitem_engine import Stub, makeRepo
 
 PASSWORD = 'pw-123456'
 

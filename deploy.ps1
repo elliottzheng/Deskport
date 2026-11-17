@@ -251,7 +251,7 @@ Say 'robocopy sync...'
 # 日志本来也不该从 dev 覆盖到 prod。重试限制在 2 次 × 2 秒，宁可报错也别静默卡死。
 robocopy $src $dst /E `
     /XF config.json .rc.cookies .rc.cookies.dev *.log `
-    /XD logs __pycache__ .venv .git .run .deploy-backup /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
+    /XD logs __pycache__ .venv .git .run .deploy-backup .wt /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 $rc = $LASTEXITCODE
 Say ("sync exit=" + $rc)
 if ($rc -ge 8) { Say 'sync failed'; exit 1 }
