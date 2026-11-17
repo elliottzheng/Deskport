@@ -1,0 +1,41 @@
+/* 机群页 — 一台机器一张卡；离线整卡降对比度，别让人误读成在线 */
+.fleet-toolbar {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    margin: var(--sp-3) 0;
+}
+.fleet-hint, .fleet-foot, .fleet-empty { font-size: 12px; color: var(--text-3); }
+.fleet-foot { margin-top: var(--sp-4); }
+
+.fleet-grid {
+    display: grid; gap: var(--sp-3);
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+.fleet-card { display: flex; flex-direction: column; gap: 6px; }
+.fleet-off { opacity: .72; }
+
+.fleet-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fleet-id { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.fleet-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.fleet-dot.is-up { background: var(--ok, #2ea043); }
+.fleet-dot.is-down { background: var(--danger, #d1242f); }
+.fleet-alert {
+    font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: rgba(209, 36, 47, .12); color: var(--danger, #d1242f);
+}
+
+.fleet-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.fleet-label { font-size: 11px; color: var(--text-3); min-width: 32px; }
+.fleet-row em { font-style: normal; font-size: 11px; color: var(--text-3); }
+.fleet-row em.fleet-stale { color: var(--warn, #b26a00); font-weight: 600; }
+.fleet-sep { color: var(--text-3); }
+.fleet-meta { font-size: 11px; color: var(--text-3); }
+.fleet-err { color: var(--danger, #d1242f); word-break: break-all; }
+
+.fleet-svc {
+    font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: var(--bg-2); color: var(--text-2);
+}
+.fleet-svc.ok { color: var(--ok, #2ea043); }
+.fleet-svc.bad { color: var(--danger, #d1242f); font-weight: 600; }
+
+.fleet-actions { display: flex; gap: 8px; margin-top: 4px; }

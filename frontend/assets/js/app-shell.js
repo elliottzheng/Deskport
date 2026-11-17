@@ -42,7 +42,7 @@ window.AppShell = (function () {
         document.documentElement.classList.add('embed');
         document.body.classList.add('embed');
         var NAV_MAP = {
-            '/': 'home', '/files': 'files', '/terminal': 'terminal',
+            '/': 'home', '/files': 'files', '/fleet': 'fleet', '/terminal': 'terminal',
             '/ssh': 'ssh', '/screen': 'screen', '/command': 'command',
             '/settings': 'settings', '/logout': 'logout',
         };

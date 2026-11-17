@@ -13,6 +13,7 @@ window.WP_NAV = {
     views: {
         home: { href: '/', label: '控制台', icon: 'grid' },
         tasks: { href: '/tasks', label: '指挥台', icon: 'task' },
+        fleet: { href: '/fleet', label: '机群', icon: 'screen' },
         files: { href: '/files', label: '文件', icon: 'folder' },
         session: { label: '会话', icon: 'terminal' },
         screen: { href: '/screen', label: '屏幕', icon: 'screen' },
@@ -20,5 +21,5 @@ window.WP_NAV = {
         settings: { href: '/settings', label: '设置', icon: 'settings' },
     },
     primary: ['home', 'files', 'session'],
-    more: ['tasks', 'screen', 'command', 'settings'],
+    more: ['tasks', 'fleet', 'screen', 'command', 'settings'],
 };

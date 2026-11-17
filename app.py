@@ -69,6 +69,7 @@ from modules import external_proxy as externalProxyModule  # noqa: E402
 from modules import federation as federationModule  # noqa: E402
 from modules import files_federation as filesFederationModule  # noqa: E402
 from modules import fed_update as fedUpdateModule  # noqa: E402  联邦更新分发
+from modules import fleet as fleetModule  # noqa: E402  机群观测
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, 'frontend')
@@ -106,6 +107,7 @@ LEGACY_PAGES = {
     '/files': ('files.html', {'view': 'files'}),
     '/screen': ('screen.html', {'view': 'screen'}),
     '/command': ('command.html', {'view': 'command'}),
+    '/fleet': ('fleet.html', {'view': 'fleet'}),      # 机群观测（hub 单向拉取）
     '/settings': ('settings.html', {'view': 'settings'}),
 }
 
@@ -269,7 +271,8 @@ BLUEPRINT_MODULES = (filesModule, commandModule, screenModule, aiModule,
 # agent_sessions / agent_sftp / agent_upload / agent_share / share_web / agent_skill_files 与 agent_api 共用同一蓝图对象：
 # 上面的 import 已把路由挂到该蓝图，随 agentApiModule 一次注册，无需重复登记。
 REGISTER_MODULES = (systemModule, metaModule, tasksModule,
-                    worklinesModule, filesFederationModule, fedUpdateModule)
+                    worklinesModule, filesFederationModule, fedUpdateModule,
+                    fleetModule)
 
 
 def _registerModules(app, sock, pluginRoots=None, pluginNavDir=None):

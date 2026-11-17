@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
+<title>机群 — Deskport</title>
+<link rel="stylesheet" href="/assets/css/tokens.css?v=__BUILD__">
+<link rel="stylesheet" href="/assets/css/app.css?v=__BUILD__">
+<link rel="stylesheet" href="/assets/css/fleet.css?v=__BUILD__">
+<link rel="stylesheet" href="/assets/css/feedback.css?v=__BUILD__">
+</head>
+<body>
+<div id="app-shell"></div>
+
+    <main class="container" id="app" v-cloak>
+        <h1 class="page-title">机群</h1>
+        <p class="page-sub">
+            成员只是执行面：这里的配置只在 hub 一处，成员不需要知道 hub 的地址。
+            本机构建 <code>{{ hubBuild || '未知' }}</code>，每 {{ pollSeconds }} 秒按需探测一次。
+        </p>
+
+        <div class="fleet-toolbar">
+            <button class="btn btn-secondary" @click="refresh(true)" :disabled="busy">
+                {{ busy ? '探测中…' : '立即探测' }}
+            </button>
+            <span class="fleet-hint" v-if="polledAt">上次探测：{{ fmtTime(polledAt) }}</span>
+            <span class="load-error" v-if="error">{{ error }}</span>
+        </div>
+
+        <p class="fleet-empty" v-if="!machines.length && !busy">
+            还没有成员。到「设置 → 多机联邦」把另一台 Deskport 的地址与令牌加进来，它就会出现在这里。
+        </p>
+
+        <div class="fleet-grid">
+            <div class="card fleet-card" v-for="m in machines" :key="m.id"
+                 :class="{ 'fleet-off': !m.ok }">
+                <div class="fleet-head">
+                    <span class="fleet-dot" :class="m.ok ? 'is-up' : 'is-down'"></span>
+                    <strong>{{ m.name }}</strong>
+                    <span class="fleet-id">{{ m.id }}</span>
+                    <span class="fleet-alert" v-if="m.alert">连续 {{ m.fails }} 次拉不到</span>
+                </div>
+
+                <div class="fleet-row" v-if="m.ok">
+                    <span class="fleet-label">构建</span>
+                    <code>{{ m.summary.build || '未知' }}</code>
+                    <em :class="{ 'fleet-stale': m.summary.build !== hubBuild }"
+                        v-if="m.summary.build && m.summary.build !== hubBuild">与本机不一致</em>
+                    <em v-else-if="m.summary.build">与本机一致</em>
+                </div>
+
+                <div class="fleet-row" v-if="m.ok && m.summary.services">
+                    <span class="fleet-label">服务</span>
+                    <span class="fleet-svc" v-for="s in m.summary.services" :key="s.kind"
+                          :class="s.ok ? 'ok' : 'bad'" :title="s.ok ? ('pid ' + (s.pid || '?')) : '没起来'">
+                        {{ s.kind }}{{ s.ok ? '' : ' 挂了' }}
+                    </span>
+                </div>
+
+                <div class="fleet-row" v-if="m.ok">
+                    <span class="fleet-label">磁盘</span>
+                    <span>{{ freeText(m) }}</span>
+                    <span class="fleet-sep">·</span>
+                    <span>在跑任务 {{ m.summary.runningTasks || 0 }}</span>
+                </div>
+
+                <div class="fleet-row" v-if="!m.ok">
+                    <span class="fleet-label">状态</span>
+                    <span class="fleet-err">{{ m.error || '拉不到' }}</span>
+                </div>
+
+                <div class="fleet-row fleet-meta">
+                    <span>{{ m.ageSeconds === null ? '从未连上' : ('最后在线 ' + ageText(m.ageSeconds) + '前') }}</span>
+                    <span v-if="m.latencyMs">· {{ m.latencyMs }}ms</span>
+                    <span>· {{ m.base }}</span>
+                </div>
+
+                <div class="fleet-actions">
+                    <a class="btn btn-ghost" :href="'/files?machine=' + encodeURIComponent(m.id) + '&path=/'">浏览文件</a>
+                </div>
+            </div>
+        </div>
+
+        <p class="fleet-foot">
+            这里只做观测。更新成员、放开写权限都在「设置 → 多机联邦」里，一次作用于那一台。
+        </p>
+
+        <script src="/assets/js/icons.js?v=__BUILD__"></script>
+        <script src="/assets/js/messages.js?v=__BUILD__"></script>
+        <script src="/assets/js/common.js?v=__BUILD__"></script>
+        <script src="/assets/js/nav.js?v=__BUILD__"></script>
+        <script src="/assets/js/app-shell.js?v=__BUILD__"></script>
+        <script src="/assets/vendor/vue.global.prod.js?v=__BUILD__"></script>
+        <script src="/assets/js/fleet.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-capture.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-panel.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-fab.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-shot.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-canvas.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback-mine.js?v=__BUILD__"></script>
+        <script src="/assets/js/feedback.js?v=__BUILD__"></script>
+    </main>
+</body>
+</html>

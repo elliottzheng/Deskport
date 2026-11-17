@@ -21,7 +21,7 @@ window.AppShellV2 = (function () {
         NAV.push(key);
     });
     var PLUGIN_EXTERNAL = PLUGIN_NAV.filter(function (p) { return p.external; });
-    var MORE_VIEWS = ['tasks', 'screen', 'command', 'settings'].concat(
+    var MORE_VIEWS = ['tasks', 'fleet', 'screen', 'command', 'settings'].concat(
         PLUGIN_NAV.filter(function (p) { return !p.external; }).map(function (p) {
             return 'plugin:' + p.id;
         }));
