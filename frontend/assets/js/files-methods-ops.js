@@ -22,7 +22,7 @@ window.FilesMethodsOps = {
             if (!this.selCount) { return; }
             return this.deletePaths(this.selectedPaths);
         },
-        async downloadPaths(paths) {
+        downloadPaths(paths) {
             if (this.machine && paths.length > 1) {
                 // 多选拢 ZIP 要在成员机上写文件, 第一版只读不放行
                 this.toastMsg('成员模式暂只支持单个文件下载');
@@ -36,28 +36,56 @@ window.FilesMethodsOps = {
                     return;
                 }
             }
+            // 大文件夹打包走隐藏表单 POST：浏览器原生流式落盘。
+            // 旧实现 fetch 后 r.blob() 整包缓冲——1.3GB 的文件夹在手机上先把
+            // 内存撑爆才弹下载，主人 11-17 报「下载文件夹 zip 不起作用」
+            // （服务端日志同时刻 200，是客户端缓冲败）。表单提交不占内存，
+            // Content-Disposition 的文件名也自动生效
             this.busyZip = true;
-            try {
-                const r = await fetch('/api/files/zip', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ paths: paths }),
-                });
-                if (!r.ok) {
-                    const data = await r.json().catch(() => ({}));
-                    throw new Error(data.error || ('HTTP ' + r.status));
-                }
-                const blob = await r.blob();
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = 'files.zip';
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-            } catch (err) {
-                this.toastMsg('打包下载失败: ' + err.message);
-            } finally {
-                this.busyZip = false;
+            this.toastMsg('打包中…大文件夹可能要几分钟，开始下载前请勿离开本页');
+            let frame = document.getElementById('zip-download-frame');
+            if (!frame) {
+                frame = document.createElement('iframe');
+                frame.id = 'zip-download-frame';
+                frame.name = 'zip-download-frame';
+                frame.hidden = true;
+                document.body.appendChild(frame);
             }
+            let form = document.getElementById('zip-download-form');
+            if (!form) {
+                form = document.createElement('form');
+                form.id = 'zip-download-form';
+                form.method = 'POST';
+                form.action = '/api/files/zip';
+                form.target = 'zip-download-frame';
+                form.style.display = 'none';
+                document.body.appendChild(form);
+            }
+            form.innerHTML = '';
+            paths.forEach(p => {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'paths';
+                input.value = p;
+                form.appendChild(input);
+            });
+            // 错误处理：失败时服务端回 JSON，iframe 导航到它（同源可读，
+            // body 以 { 开头即解析出 error toast）；成功是附件下载，iframe
+            // 不导航——首建时的 about:blank load 就是"提交被接受"信号，
+            // 顺手把 busyZip 复位（完成时刻只有浏览器知道）
+            frame.onload = () => {
+                let errText = '';
+                try {
+                    const doc = frame.contentDocument;
+                    const text = doc && doc.body ? (doc.body.innerText || '') : '';
+                    if (text.trim().slice(0, 1) === '{') {
+                        errText = (JSON.parse(text).error) || '服务端拒绝打包';
+                    }
+                } catch (e) { /* 读不到：附件下载没导航 iframe，按成功 */ }
+                this.busyZip = false;
+                if (errText) { this.toastMsg('打包下载失败: ' + errText); }
+            };
+            form.submit();
         },
         downloadSelected() {
             if (this.selCount) { return this.downloadPaths(this.selectedPaths); }

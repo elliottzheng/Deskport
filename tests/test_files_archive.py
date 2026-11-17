@@ -59,3 +59,30 @@ def test_streaming_zip_job(tmp_path):
     target.write_bytes(data)
     with zipfile.ZipFile(target) as zf:
         assert zf.read('b.txt') == b'world'
+
+
+def test_zip_endpoint_accepts_form_encoded(tmp_path):
+    """移动端打包下载走隐藏表单 POST（urlencoded）——paths 也要能从表单读。
+
+    旧实现 fetch + r.blob() 整包缓冲，1.3GB 文件夹在手机上先把内存撑爆
+    （11-17 主人报「下载文件夹 zip 不起作用」，服务端同时刻 200）。改表单
+    提交后浏览器原生流式落盘，本用例守住表单编码这条入口。
+    """
+    from app import create_app
+    app, _sock = create_app(pluginRoots=[], pluginNavDir=str(tmp_path / 'nav'))
+    app.config.update(TESTING=True)
+    src = tmp_path / 'a.txt'
+    src.write_text('hello', encoding='utf-8')
+    with app.test_client() as c:
+        with c.session_transaction() as sess:
+            sess['authenticated'] = True
+        # 表单编码（隐藏表单 POST 的真实形态）
+        resp = c.post('/api/files/zip', data={'paths': [str(src)]})
+        assert resp.status_code == 200, resp.data[:200]
+        assert resp.data[:2] == b'PK'
+        assert 'attachment' in resp.headers.get('Content-Disposition', '')
+        # JSON 入口照旧（技能包/既有调用方）
+        resp2 = c.post('/api/files/zip', json={'paths': [str(src)]})
+        assert resp2.status_code == 200 and resp2.data[:2] == b'PK'
+        # 空目标仍 404
+        assert c.post('/api/files/zip', data={'paths': ['']}).status_code == 404
