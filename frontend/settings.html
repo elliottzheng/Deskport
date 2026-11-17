@@ -464,12 +464,39 @@
                 它当前广播: {{ fedDiscovered[r.id].join('、') }}
             </p>
             <p class="settings-hint" v-else>它当前没有广播外部应用（或按白名单全部被拒）。</p>
+            <div class="fed-update-row">
+                <span class="fed-update-build">构建：<code>{{ remoteBuild(r) || '未知' }}</code>
+                    <em v-if="remoteUpdateHint(r)">{{ remoteUpdateHint(r) }}</em></span>
+                <button type="button" class="btn btn-secondary"
+                        :id="'fed-remote-' + r.id + '-update'"
+                        :disabled="fedUpdating[r.id] || !remoteBuild(r) || remoteUpdateHint(r) === '对方没开联邦更新（那台机器的设置页里打开）'"
+                        @click="pushUpdate(r)">
+                    {{ fedUpdating[r.id] ? '推送中…' : '推送本机版本' }}
+                </button>
+            </div>
+            <p class="settings-hint" v-if="fedUpdateMsg[r.id]">{{ fedUpdateMsg[r.id] }}</p>
         </div>
         <button type="button" class="btn btn-secondary settings-submit" @click="addRemote">添加一台机器</button>
         <p v-if="fedError" class="load-error" style="margin-top:12px">{{ fedError }}</p>
         <p v-if="fedOk" class="settings-ok">{{ fedOk }}</p>
         <button class="btn btn-primary settings-submit" @click="saveRemotes" :disabled="fedBusy">
             {{ fedBusy ? '保存中…' : '保存远端列表' }}
+        </button>
+    </div>
+
+    <div class="card settings-card" id="fed-update-card">
+        <div class="card-title">联邦更新</div>
+        <p class="settings-note">本机作为成员时，允许别的 Deskport 把它<b>当前那一版代码</b>推过来并重启：先备份再覆盖，起不来自动回滚；<code>config.json</code>、<code>.venv</code>、日志与状态目录永不进包。缺省关闭——默认收包等于默认被远程改代码。</p>
+        <label class="fed-check">
+            <input type="checkbox" v-model="updEnabled" id="fed-update-enabled"> 接受联邦推送更新并重启
+        </label>
+        <label class="field-label">自拉源（可选，zip 直链；GitHub zipball 也行）</label>
+        <input class="input" v-model.trim="updSource" placeholder="https://…/archive/refs/heads/main.zip"
+               spellcheck="false" id="fed-update-source">
+        <p class="settings-hint">本机构建：<code>{{ fedHubBuild || '未知' }}</code>。自拉源留空 = 只收中枢推送；填了也不会自动定时拉，需中枢或你自己触发（下一步再做定时）。</p>
+        <p v-if="updMsg" class="settings-ok">{{ updMsg }}</p>
+        <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
+            {{ updBusy ? '保存中…' : '保存联邦更新设置' }}
         </button>
     </div>
 
@@ -553,6 +580,7 @@
 <script src="/assets/js/settings-leads.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-capability.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-feedback.js?v=__BUILD__"></script>
+<script src="/assets/js/settings-update.js?v=__BUILD__"></script>
 <script src="/assets/js/settings.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-capture.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-panel.js?v=__BUILD__"></script>

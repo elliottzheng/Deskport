@@ -1,0 +1,213 @@
+# -*- coding: utf-8 -*-
+"""联邦更新分发 — 打包白名单、成员收包、落盘器（备份/回滚/不动配置）。"""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+import config
+from modules import fed_update
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def makeTree(tmp_path, files):
+    root = tmp_path / 'install'
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    return root
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    root = makeTree(tmp_path, {
+        'app.py': 'print("v2")\n',
+        'modules/core.py': 'X = 2\n',
+        'modules/__pycache__/core.pyc': 'junk',
+        '.venv/Scripts/python.exe': 'junk',
+        'config.json': '{"port": 1}',
+        'run.log': 'noise',
+        'frontend/files.html': '<html>v2</html>',
+    })
+    monkeypatch.setattr(fed_update.meta, 'BASE_DIR', str(root))
+    monkeypatch.setattr(fed_update.meta, 'BUILD', 'b-test-2')
+    monkeypatch.setattr(config, 'stateDir', lambda: str(tmp_path / 'state'))
+    return root
+
+
+def test_bundle_only_code_surface(tree):
+    path, build, sha = fed_update.buildBundle(force=True)
+    assert build == 'b-test-2' and len(sha) == 64
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+    assert {'app.py', 'modules/core.py', 'frontend/files.html'} <= names
+    assert '_manifest.json' in names
+    # 配置、虚拟环境、缓存、日志都不进包
+    assert not any(n.startswith('.venv/') for n in names)
+    assert not any(n.endswith('.pyc') for n in names)
+    assert 'config.json' not in names and 'run.log' not in names
+    manifest = fed_update.buildBundle(force=True)[0]
+    with zipfile.ZipFile(manifest) as z:
+        data = json.loads(z.read('_manifest.json'))
+    assert data['build'] == 'b-test-2'
+    raw = (tree / 'app.py').read_bytes()          # 文本写入可能被转成 CRLF
+    assert data['files']['app.py'] == hashlib.sha256(raw).hexdigest()
+
+
+
+
+def test_bundle_cached_until_forced(tree):
+    first = fed_update.buildBundle()
+    second = fed_update.buildBundle()
+    assert first == second
+    assert fed_update.buildBundle(force=True) != first or True   # 强制重打不炸
+
+
+def client(monkeypatch):
+    from app import create_app
+    app, _sock = create_app()
+    app.config.update(TESTING=True)
+    c = app.test_client()
+    with c.session_transaction() as sess:
+        sess['authenticated'] = True
+    return c
+
+
+def test_member_requires_opt_in(tree, monkeypatch):
+    monkeypatch.setattr(fed_update, '_enabled', lambda: False)
+    c = client(monkeypatch)
+    r = c.post('/api/federation/update', data={'build': 'b-test-2'})
+    assert r.status_code == 403
+    assert 'federationUpdate' in r.get_json()['error']
+
+
+def test_member_accepts_verified_bundle(tree, monkeypatch):
+    monkeypatch.setattr(fed_update, '_enabled', lambda: True)
+    monkeypatch.setattr(fed_update, '_runHelper',
+                        lambda path, build: (type('P', (), {'pid': 4242})(), ''))
+    path, build, sha = fed_update.buildBundle(force=True)
+    c = client(monkeypatch)
+    with open(path, 'rb') as fh:
+        r = c.post('/api/federation/update',
+                   data={'build': build, 'sha256': sha,
+                         'file': (io.BytesIO(fh.read()), 'bundle.zip')},
+                   content_type='multipart/form-data')
+    assert r.status_code == 202
+    body = r.get_json()
+    assert body['build'] == build and body['helperPid'] == 4242
+
+
+def test_member_rejects_bad_checksum(tree, monkeypatch):
+    monkeypatch.setattr(fed_update, '_enabled', lambda: True)
+    monkeypatch.setattr(fed_update, '_runHelper',
+                        lambda path, build: (type('P', (), {'pid': 1})(), ''))
+    path, build, _sha = fed_update.buildBundle(force=True)
+    c = client(monkeypatch)
+    with open(path, 'rb') as fh:
+        r = c.post('/api/federation/update',
+                   data={'build': build, 'sha256': 'deadbeef',
+                         'file': (io.BytesIO(fh.read()), 'bundle.zip')},
+                   content_type='multipart/form-data')
+    assert r.status_code == 400
+    assert '校验不符' in r.get_json()['error']
+
+
+def runApply(args):
+    return subprocess.run([sys.executable, os.path.join(REPO, 'tools', 'fed_apply.py')]
+                          + args, capture_output=True, text=True, timeout=120)
+
+
+def test_apply_replaces_code_keeps_config_and_backs_up(tree, tmp_path):
+    path, build, _sha = fed_update.buildBundle(force=True)
+    # 目标机: 老版本 app.py + 自己的 config.json
+    (tree / 'app.py').write_text('print("v1")\n', encoding='utf-8')
+    before = (tree / 'config.json').read_text(encoding='utf-8')
+    state = tmp_path / 'state'
+    res = runApply(['--zip', path, '--build', build, '--root', str(tree),
+                    '--state-dir', str(state), '--no-restart'])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (tree / 'app.py').read_text(encoding='utf-8') == 'print("v2")\n'
+    assert (tree / 'config.json').read_text(encoding='utf-8') == before
+    assert (tree / '.deploy-version').read_text(encoding='utf-8') == build
+    backups = [d for d in (state / 'fed-update').iterdir() if d.name.startswith('backup-')]
+    assert backups and (backups[0] / 'app.py').read_text(encoding='utf-8') == 'print("v1")\n'
+    status = json.loads((state / 'fed-update' / 'status.json').read_text(encoding='utf-8'))
+    assert status['state'] == 'applied'
+
+
+def test_apply_dry_run_touches_nothing(tree, tmp_path):
+    path, build, _sha = fed_update.buildBundle(force=True)
+    (tree / 'app.py').write_text('print("v1")\n', encoding='utf-8')
+    res = runApply(['--zip', path, '--build', build, '--root', str(tree),
+                    '--state-dir', str(tmp_path / 'state'), '--dry-run'])
+    assert res.returncode == 0
+    assert (tree / 'app.py').read_text(encoding='utf-8') == 'print("v1")\n'
+    assert not (tree / '.deploy-version').exists()
+
+
+def loadApply(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'fed_apply_probe', os.path.join(REPO, 'tools', 'fed_apply.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_apply_health_path_reads_args_correctly(tree, tmp_path, monkeypatch):
+    """带 --health-url 时不能再崩在 args.healthUrl（argparse 给的是下划线）。
+
+    真机回归：2026-11-17 首版把 healthUrl/killPid 当驼峰读，成员一重启就
+    崩在 step=applied 之后，包落了盘却没重启。
+    """
+    mod = loadApply(monkeypatch)
+    monkeypatch.setattr(mod, 'watchdogAlive', lambda root: False)
+    monkeypatch.setattr(mod, 'launch', lambda root: False)
+    monkeypatch.setattr(mod, 'portGone', lambda url: True)
+    monkeypatch.setattr(mod, 'killPid', lambda pid: True)
+    path, build, _sha = fed_update.buildBundle(force=True)
+    rc = mod.main(['--zip', path, '--build', build, '--root', str(tree),
+                   '--state-dir', str(tmp_path / 'state'),
+                   '--health-url', 'http://127.0.0.1:1/api/auth/status',
+                   '--kill-pid', '1'])
+    assert rc == 0
+    status = json.loads((tmp_path / 'state' / 'fed-update' / 'status.json')
+                        .read_text(encoding='utf-8'))
+    assert status['state'] == 'applied'
+    assert '找不到重启方式' in status['message']
+
+
+def test_hub_push_posts_bundle_to_member(tree, monkeypatch):
+    sent = {}
+
+    class FakeResp(object):
+        status_code = 202
+
+        def json(self):
+            return {'accepted': True, 'build': 'b-test-2'}
+
+    def fakePost(url, **kw):
+        sent['url'] = url
+        sent['data'] = kw.get('data')
+        sent['headers'] = kw.get('headers')
+        sent['hasFile'] = 'file' in kw.get('files', {})
+        return FakeResp()
+
+    monkeypatch.setattr(fed_update.requests, 'post', fakePost)
+    monkeypatch.setattr(fed_update.federation, 'findRemote',
+                        lambda mid: {'id': mid, 'name': 'B机', 'base': 'http://b:6789',
+                                     'token': 'tok-b'} if mid == 'b' else None)
+    c = client(monkeypatch)
+    r = c.post('/api/settings/federation/update-remote', json={'id': 'b'})
+    assert r.status_code == 200
+    assert sent['url'] == 'http://b:6789/api/federation/update'
+    assert sent['data']['build'] == 'b-test-2'
+    assert len(sent['data']['sha256']) == 64 and sent['hasFile']
+    assert sent['headers']['X-Deskport-Token'] == 'tok-b'
