@@ -9,17 +9,6 @@ from modules import state as stateModule  # noqa: F401  确认依赖可用
 import watchdog
 
 
-def test_lock_is_taken_at_offset_zero(tmp_path, monkeypatch):
-    """锁文件里有内容时（'a+' 的位置在末尾）也必须锁第 0 字节——
-    这是两实例并存的根因：各锁各的字节，谁也没挡住谁。"""
-    path = tmp_path / 'watchdog.lock'
-    path.write_text('x' * 40, encoding='utf-8')
-    monkeypatch.setattr(config, 'statePath', lambda name: str(path))
-    monkeypatch.setattr(watchdog, '_lockHandle', None)
-    watchdog._singleInstance()
-    assert watchdog._lockHandle.tell() == 0
-
-
 def test_second_instance_exits(tmp_path, monkeypatch):
     path = tmp_path / 'watchdog.lock'
     monkeypatch.setattr(config, 'statePath', lambda name: str(path))
@@ -30,3 +19,31 @@ def test_second_instance_exits(tmp_path, monkeypatch):
         raise AssertionError('第二个实例没有退出，单实例锁失效')
     except SystemExit:
         pass
+
+
+def test_concurrent_starts_survive_exactly_one(tmp_path):
+    """两个真子进程同时抢启动：必须恰好活一个（XMU 双 watchdog 的回归）。
+
+    旧的文件锁在并发启动时被绕过，XMU 上长出两套 watchdog + 全套服务。
+    互斥体随进程死亡自动释放，看门狗死了也能被计划任务重新拉起。
+    """
+    import os
+    import subprocess
+    import sys
+    import time
+    env = os.environ.copy()
+    env['APPDATA'] = str(tmp_path)
+    procs = [subprocess.Popen(
+        [sys.executable, '-c',
+         'import sys; sys.argv=["watchdog.py"];'
+         'import config, watchdog; watchdog._singleInstance();'
+         'import os, time; print(os.getpid(), flush=True); time.sleep(4)'],
+        env=env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+    try:
+        outs = [p.communicate(timeout=15)[0].strip() for p in procs]
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    survivors = [o for o in outs if o]
+    assert len(survivors) == 1, outs

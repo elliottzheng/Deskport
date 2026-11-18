@@ -5,6 +5,7 @@
 避免启动瞬间误判。日志写 watchdog.log (启动时按 10MB 轮转一次)。
 """
 import datetime
+import hashlib
 import msvcrt
 import os
 import subprocess
@@ -21,6 +22,7 @@ INTERVAL = 30
 FAIL_THRESHOLD = 2
 
 _lockHandle = None
+_mutexHandle = None
 
 CHECKS = [
     ('web', 'http://127.0.0.1:%d/api/auth/status', 'start-hidden.vbs'),
@@ -88,17 +90,34 @@ def launch(vbs):
 
 def _singleInstance():
     """同一状态目录只允许一个 watchdog 实例 (文件锁)。句柄保存在模块全局, 进程存活期间不释放。"""
-    global _lockHandle
-    handle = open(config.statePath('watchdog.lock'), 'a+')
-    # 'a+' 的读写位置在文件末尾：不同进程会各锁各的字节，等于没锁（实测长出了
-    # 两个 watchdog，进而把 web/sessiond/agent_node 都拉成两份）。锁第 0 字节。
-    handle.seek(0)
+    global _mutexHandle, _lockHandle
+    # Windows 用命名互斥体：文件锁在并发启动时曾被绕过（2026-11-18 XMU 实测
+    # 同一秒长出两个 watchdog，各自把整套服务拉成两份）。互斥体随进程死亡
+    # 自动释放，看门狗死了也会被计划任务重新拉起，语义正好。
+    if os.name == 'nt':
+        import ctypes
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        # 互斥体名字不能带 \ 与 :（嵌入状态目录路径会 PATH_NOT_FOUND，
+        # 错误码 3 → 检测不到已存在 → 两实例并存，XMU 2026-11-18 实测）。
+        # 用状态目录哈希做名字，同安装恒互斥，不同安装互不干扰。
+        digest = hashlib.sha256(
+            str(config.statePath('watchdog.lock')).encode('utf-8')).hexdigest()[:16]
+        name = r'Global\DeskportWatchdog-' + digest
+        _mutexHandle = k32.CreateMutexW(None, False, name)
+        # GetLastError 必须走 ctypes 自带快照：windll.kernel32.GetLastError
+        # 会被类型转换污染成 0，导致"检测不到已存在"（2026-11-18 实测）
+        if ctypes.get_last_error() == 183:                 # ERROR_ALREADY_EXISTS
+            sys.exit(0)
+        return
+    fd = os.open(config.statePath('watchdog.lock'),
+                 os.O_RDWR | os.O_CREAT, 0o666)
     try:
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
     except OSError:
-        handle.close()
+        os.close(fd)
         sys.exit(0)
-    _lockHandle = handle
+    _lockHandle = fd
 
 
 def main():
