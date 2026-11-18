@@ -109,7 +109,7 @@ def _saveOne(fs, destDir, limitMB):
     target = fsutil.uniquePath(destDir, name, start=2, sep='')
     digest = hashlib.sha256()
     size = 0
-    limitBytes = limitMB * 1024 * 1024
+    limitBytes = None if limitMB == 0 else limitMB * 1024 * 1024   # 0 = 不限制
     try:
         with open(target, 'wb') as out:
             while True:
@@ -117,13 +117,13 @@ def _saveOne(fs, destDir, limitMB):
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > limitBytes:
+                if limitBytes is not None and size > limitBytes:
                     break
                 digest.update(chunk)
                 out.write(chunk)
     except OSError as e:
         return None, ('写盘失败: %s' % e, 500)
-    if size > limitBytes:
+    if limitBytes is not None and size > limitBytes:
         try:
             os.remove(target)   # 删半成品，不留垃圾
         except OSError:

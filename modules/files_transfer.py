@@ -227,7 +227,8 @@ def upload():
             return jsonify({'error': '联邦写操作被拒绝: ' + why}), 403
     limitBytes = None
     if federated:
-        limitBytes = federation_write.uploadLimitMB() * 1024 * 1024
+        limitMB = federation_write.uploadLimitMB()
+        limitBytes = limitMB * 1024 * 1024 if limitMB > 0 else None   # 0 = 不限
     target, failure = _saveUpload(file, saveDir, limitBytes)
     if failure:
         return jsonify({'error': failure[0]}), failure[1]

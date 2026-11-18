@@ -159,12 +159,19 @@ def writeAllowed():
 
 
 def uploadLimitMB():
-    """成员端对联邦上传声明的单文件上限(MB)；缺省 2048，非法回退缺省。"""
+    """成员端对联邦上传声明的单文件上限(MB)。
+
+    **0 = 不限制**（主人 2026-11-18：「文件上传不要限制大小了」）；缺省 2048；
+    非法/负数回退缺省。上限两端取小（中枢与成员各自的声明），任一端为 0 时
+    以另一端为准，两端都 0 才是不限制。
+    """
     value = config.load().get('federationUploadMaxMB')
     try:
         value = int(value)
     except (TypeError, ValueError):
         return DEFAULT_UPLOAD_MAX_MB
+    if value == 0:
+        return 0
     return value if value > 0 else DEFAULT_UPLOAD_MAX_MB
 
 

@@ -253,7 +253,9 @@ def _memberUploadLimitMB(remote):
     except (requests.RequestException, ValueError, TypeError):
         pass
     localMB = federation_write.uploadLimitMB()
-    limit = min(localMB, memberMB) if memberMB > 0 else localMB
+    # 0 = 不限制：取小的时候忽略 0，两端都 0 才不限
+    caps = [mb for mb in (localMB, memberMB) if mb > 0]
+    limit = min(caps) if caps else 0
     with _limitLock:
         _limitCache[remote['id']] = (now + 300, limit)
     return limit
@@ -265,6 +267,8 @@ def _uploadTooLarge(remote):
     if not length:
         return None
     limit = _memberUploadLimitMB(remote) * _MB
+    if not limit:
+        return None                    # 两端都不限：不做长度预检
     if length > limit + 65536:
         events.log('files.federation', remote['name'], 'deny',
                    'upload 超过上限 %dMB' % (limit // _MB),
