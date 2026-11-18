@@ -17,6 +17,13 @@ import shlex
 MAX_OUT = 64 * 1024
 
 
+def _text(value):
+    """_execOnHost 给的是 bytes（stdout/stderr 原始字节），统一解成 str。"""
+    if isinstance(value, bytes):
+        return value.decode('utf-8', 'replace')
+    return value or ''
+
+
 def _host(node):
     from modules.agent_api import resolveHost       # noqa: PLC2701 见模块说明
     return resolveHost(node)
@@ -34,7 +41,7 @@ def run(node, command, timeout=30, cwd=''):
     if host is None:
         raise RuntimeError('执行点不存在: %s' % node)
     result = _execOnHost(host, command, timeout, cwd or '')
-    out = ((result.get('out') or '') + (result.get('err') or ''))[-MAX_OUT:]
+    out = (_text(result.get('out')) + _text(result.get('err')))[-MAX_OUT:]
     if result.get('timedOut'):
         return 'timeout', out
     return result.get('exit'), out

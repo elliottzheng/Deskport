@@ -116,3 +116,12 @@ def test_spec_inside_project_remote_uses_posix(monkeypatch):
         '/mnt/sda1/yinglin/talent/docs/spec.md', project) is True
     assert workitem_projects.specInsideProject(
         '/mnt/sda1/yinglin/other/x.md', project) is False
+
+
+def test_node_exec_decodes_bytes(ssh):
+    """_execOnHost 的 out/err 是 bytes：必须解码后再拼，否则 TypeError（线上 500）。"""
+    from modules import node_exec
+    calls, state = ssh
+    state['out'] = b'__repo_ok__\n'
+    ok, why = node_exec.probeRepo('ai-xmyz', '/mnt/sda1/yinglin/talent')
+    assert ok, why
