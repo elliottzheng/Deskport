@@ -158,12 +158,12 @@ def shareStage():
                                      % (item.filename or '')}), 400
         try:
             path = staging.saveStagedStream(
-                name, item.stream, share_core.MAX_FILE_MB * 1024 * 1024,
+                name, item.stream, share_core.uploadLimitMB() * 1024 * 1024,
                 tasks_store.taskRoot(), folder=batch)
         except ValueError:
             _removeDir(batch)
             return jsonify({'error': '单文件超过 %dMB 上限: %s'
-                                     % (share_core.MAX_FILE_MB, name)}), 413
+                                     % (share_core.uploadLimitMB(), name)}), 413
         except OSError as e:
             _removeDir(batch)
             return jsonify({'error': '写盘失败: %s' % e}), 500

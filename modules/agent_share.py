@@ -40,7 +40,7 @@ from modules.agent_api import (SCOPE_SHARE, SCOPE_UPLOAD_REMOTE,
 
 MAX_FILES = share_core.MAX_FILES
 MAX_PROMPT = share_core.MAX_PROMPT
-MAX_FILE_MB = share_core.MAX_FILE_MB      # 测试按本模块名打桩
+
 FILES_ONLY_PROMPT = share_core.FILES_ONLY_PROMPT
 
 
@@ -127,14 +127,14 @@ def shareSubmit():
                                      % (item.filename or '')}), 400
         try:
             stagedFiles.append(staging.saveStagedStream(
-                name, item.stream, MAX_FILE_MB * 1024 * 1024,
+                name, item.stream, share_core.uploadLimitMB() * 1024 * 1024,
                 tasks_store.taskRoot(), folder=stagedFolder or None))
         except ValueError:
             share_core._discard(stagedFiles, stagedFolder)
             share_core._audit('agent.share', taskId, 'fail',
-                              '文件超过 %dMB' % MAX_FILE_MB, who)
+                              '文件超过 %dMB' % share_core.uploadLimitMB(), who)
             return jsonify({'error': '单文件超过 %dMB 上限: %s'
-                                     % (MAX_FILE_MB, name)}), 413
+                                     % (share_core.uploadLimitMB(), name)}), 413
         except OSError as e:
             share_core._discard(stagedFiles, stagedFolder)
             share_core._audit('agent.share', taskId, 'fail', '写盘失败', who)

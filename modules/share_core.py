@@ -22,7 +22,15 @@ from modules import events, staging, task_inputs, task_node, task_title, tasks_a
 
 MAX_FILES = 10
 MAX_PROMPT = 4000
-MAX_FILE_MB = 20
+
+
+def uploadLimitMB():
+    """分享上传单文件上限(MB)：跟随 phoneUploadMaxMB，**0 = 不限制**。
+
+    缺省 2048（2026-11-18 前这里曾是硬编码 20MB，App 分享大文件必 413——
+    主人反馈「文件上传不要限制大小了」后并入统一的上限口径）。
+    """
+    return config.getPhoneUploadMaxMB()
 ORGANIZE_MODES = ('none', 'folder')
 MODES = ('default', 'auto')
 

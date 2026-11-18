@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
+from modules import share_core
 from modules import agent_share
 from modules import events as eventsMod
 from modules import tasks_api
@@ -234,7 +235,7 @@ def test_bad_filename_400(env):
 
 
 def test_file_over_limit_413_no_partial(env, monkeypatch):
-    monkeypatch.setattr(agent_share, 'MAX_FILE_MB', 1)
+    monkeypatch.setattr(share_core, 'uploadLimitMB', lambda: 1)
     resp = share(env, TOKEN_SHARE, files=[('big.bin', b'x' * (1024 * 1024 + 50))])
     assert resp.status_code == 413
     assert '超过' in resp.get_json()['error']
@@ -374,7 +375,7 @@ def test_append_with_folder_points_to_folder(env):
 
 
 def test_folder_over_limit_removes_folder(env, monkeypatch):
-    monkeypatch.setattr(agent_share, 'MAX_FILE_MB', 1)
+    monkeypatch.setattr(share_core, 'uploadLimitMB', lambda: 1)
     resp = share(env, TOKEN_SHARE, files=[('big.bin', b'x' * (1024 * 1024 + 10))],
                  organize='folder', folderName='big')
     assert resp.status_code == 413
