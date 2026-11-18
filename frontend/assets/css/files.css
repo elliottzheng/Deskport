@@ -477,3 +477,19 @@
     font-size: 12px;
 }
 .fm-remote-exit:hover { background: rgba(217, 119, 6, .15); }
+
+/* ====== 「发送到 / 从机器拉取」弹窗: 条目列表 ====== */
+.relay-dirs {
+    max-height: 240px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: var(--sp-2) 0;
+    border: 1px solid var(--border-ctrl);
+    border-radius: 8px;
+    padding: var(--sp-1);
+}
+.relay-dirs .ctx-item { display: flex; justify-content: space-between; gap: var(--sp-3); align-items: center; }
+.relay-dirs .ctx-item.is-sel { background: var(--brand-bg); color: var(--brand); }
+.relay-entry-type { color: var(--text-3); font-size: 12px; white-space: nowrap; }

@@ -41,8 +41,8 @@ window.FilesMethodsRelay = {
             this.relayDirs = [];
             this.relayListDirs();
         },
-        relayParentDir() {
-            const d = this.relayDir.replace(/\/+$/, '');
+        relayParentDir(dir) {
+            const d = (dir === undefined ? this.relayDir : dir).replace(/\/+$/, '');
             const i = d.lastIndexOf('/');
             if (i <= 0) { return d === '' ? '' : '/'; }
             return d.slice(0, i) || '/';
@@ -98,6 +98,113 @@ window.FilesMethodsRelay = {
                 this.relayError = '发送失败: ' + err.message;
             } finally {
                 this.relayBusy = false;
+            }
+        },
+
+        // ---- 从机器拉取…（反向发送; 后端同端点, 方向由 src/dest 决定）----
+
+        // destDir: 拉取落到哪个文件夹（工具栏传当前目录, 右键传所指文件夹）
+        openRelayPull(destDir) {
+            destDir = (destDir || '').trim();
+            if (!destDir || destDir === '/') {
+                this.toastMsg('请先进入一个具体文件夹再拉取');
+                return;
+            }
+            // 源机器默认用上次的; 若恰好是目标自己则换一台
+            let src = localStorage.getItem('fmRelayPullSrc') || '';
+            if ((src || 'local') === (this.machine || 'local')
+                || (src && !this.relayPullSrcOptions.some(m => m.id === src))) {
+                src = (this.relayPullSrcOptions[0] || {}).id || '';
+            }
+            this.relayPullMachine = src;
+            this.relayPullDestDir = destDir;
+            this.relayPullSel = '';
+            this.relayPullSelName = '';
+            this.relayPullError = '';
+            this.relayPullDir = localStorage.getItem('fmRelayPullDir:' + (src || 'local')) || '/';
+            this.relayPullOpen = true;
+            this.relayPullBrowse();
+        },
+        onRelayPullMachineChange() {
+            const src = this.relayPullMachine;
+            this.relayPullSel = '';
+            this.relayPullSelName = '';
+            this.relayPullDir = localStorage.getItem('fmRelayPullDir:' + (src || 'local')) || '/';
+            this.relayPullBrowse();
+        },
+        // 列源机器的目录内容; 目标机器可能不是当前浏览机器, machine 参数要显式给源
+        async relayPullBrowse() {
+            const dir = this.relayPullDir;
+            if (dir === '' || dir === null) { return; }
+            this.relayPullBusy = true;
+            try {
+                let url = '/api/files?path=' + encodeURIComponent(dir);
+                if (this.relayPullMachine) {
+                    url += '&machine=' + encodeURIComponent(this.relayPullMachine);
+                }
+                const r = await fetch(url);
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+                this.relayPullDir = data.currentPath || dir;
+                this.relayPullEntries = data.entries || [];
+                localStorage.setItem('fmRelayPullDir:' + (this.relayPullMachine || 'local'),
+                                     this.relayPullDir);
+            } catch (err) {
+                this.relayPullError = '读取源目录失败: ' + err.message;
+            } finally {
+                this.relayPullBusy = false;
+            }
+        },
+        relayPickEntry(e) {
+            if (e.type === 'folder' || e.type === 'drive') {
+                this.relayPullSel = '';
+                this.relayPullSelName = '';
+                this.relayPullDir = e.path;
+                this.relayPullBrowse();
+                return;
+            }
+            this.relayPullSel = e.path;
+            this.relayPullSelName = e.name;
+        },
+        async relayPullGo() {
+            const dest = this.relayPullDestMachine;
+            const src = this.relayPullMachine || 'local';
+            if (src === dest) {
+                this.relayPullError = '源与目标在同一台机器，请直接复制/粘贴';
+                return;
+            }
+            if (this.relayPullBusy || !this.relayPullSel) { return; }
+            this.relayPullBusy = true;
+            this.relayPullError = '';
+            try {
+                const r = await fetch('/api/files/relay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        srcMachine: src,
+                        srcPath: this.relayPullSel,
+                        destMachine: dest,
+                        destDir: this.relayPullDestDir || this.currentPath,
+                    }),
+                });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+                localStorage.setItem('fmRelayPullSrc', src);
+                localStorage.setItem('fmRelayPullDir:' + src, this.relayPullDir);
+                this.toastMsg('已从 ' + (src === 'local' ? '本机' : src)
+                              + ' 拉取「' + this.relayPullSelName + '」到 '
+                              + (dest === 'local' ? '本机' : dest) + ':' + this.relayPullDestDir);
+                this.relayPullOpen = false;
+                // 拉进来的正是当前在看的目录: 刷新让它现身
+                if (dest === (this.machine || 'local')
+                    && this.loc !== 'inbox'
+                    && this.relayPullDestDir === this.currentPath) {
+                    this.refresh();
+                }
+            } catch (err) {
+                this.relayPullError = '拉取失败: ' + err.message;
+            } finally {
+                this.relayPullBusy = false;
             }
         },
     },

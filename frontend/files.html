@@ -92,6 +92,11 @@
                         <span class="btn-text">本地上传</span>
                     </button>
                     <input type="file" ref="fileInput" style="display:none" @change="uploadLocal">
+                    <button class="btn btn-secondary" v-if="loc !== 'inbox' && machines.length && canUpload"
+                            @click="openRelayPull(currentPath)" title="从其他机器拉取文件到当前目录">
+                        <i data-icon="download"></i>
+                        <span class="btn-text">从机器拉取</span>
+                    </button>
                     <span class="sep"></span>
                     <button class="icon-btn" :title="viewMode === 'details' ? '切换到图标视图（图片显示缩略图）' : '切换到详细视图（名称/时间/类型/大小）'" @click="toggleView">
                         <i data-icon="grid" v-if="viewMode === 'details'"></i>
@@ -272,6 +277,7 @@
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="ctxAction('term', 'powershell')">在终端中打开 (powershell)</button>
                 <button class="ctx-item" v-if="!machine" @click="ctxAction('ai')">问 AI</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('upload-host')">上传到服务器…</button>
+                <button class="ctx-item" v-if="machines.length && writable" @click="openRelayPull(ctxMenu.entry.path)">从其他机器拉取到此文件夹…</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('pin')">{{ isPinned(ctxMenu.entry.path) ? '取消固定' : '固定到快速访问' }}</button>
                 <button class="ctx-item" v-if="writable" @click="ctxAction('copy')">复制</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && writable" @click="ctxAction('cut')">移动</button>
@@ -326,6 +332,43 @@
                     <button class="btn btn-ghost" @click="relayOpen = false">取消</button>
                     <button class="btn btn-primary" @click="relaySend" :disabled="relayBusy || !relayDir">
                         {{ relayBusy ? '发送中…' : '发送' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 从机器拉取…（跨机文件拉取，hub 中转；落点恒为当前浏览位置） -->
+        <div class="modal-mask" v-if="relayPullOpen" @click.self="relayPullOpen = false">
+            <div class="modal">
+                <div class="modal-title">从机器拉取…</div>
+                <div class="modal-meta relay-src">拉取到 {{ relayPullDestLabel }}:{{ relayPullDestDir }}</div>
+                <label class="field-label">源机器</label>
+                <select class="select" v-model="relayPullMachine" @change="onRelayPullMachineChange" id="relay-pull-machine">
+                    <option value="" v-if="relayPullDestMachine !== 'local'">本机（hub）</option>
+                    <option v-for="m in relayPullSrcOptions" :key="m.id" :value="m.id">{{ m.name }}</option>
+                </select>
+                <label class="field-label">源目录</label>
+                <input class="input" id="relay-pull-dir" v-model.trim="relayPullDir"
+                       spellcheck="false" placeholder="E:\资料 或 /mnt/sda1/yinglin" @keyup.enter="relayPullBrowse">
+                <div class="relay-dirs" id="relay-pull-list">
+                    <button class="ctx-item" v-if="relayPullDir && relayPullDir !== '/'"
+                            @click="relayPullDir = relayParentDir(relayPullDir); relayPullBrowse()">
+                        .. 上一级
+                    </button>
+                    <button class="ctx-item" v-for="e in relayPullEntries" :key="e.path"
+                            :class="{ 'is-sel': e.path === relayPullSel }"
+                            @click="relayPickEntry(e)">
+                        <span>{{ e.name }}</span>
+                        <span class="relay-entry-type" v-if="e.type === 'folder' || e.type === 'drive'">{{ e.type === 'drive' ? '磁盘' : '目录' }}</span>
+                        <span class="relay-entry-type" v-else>{{ fmtSize(e.size) }}</span>
+                    </button>
+                    <span v-if="!relayPullEntries.length && !relayPullBusy" class="settings-hint">（空目录或读取失败；可直接输入路径回车）</span>
+                </div>
+                <p class="load-error" v-if="relayPullError">{{ relayPullError }}</p>
+                <div class="modal-actions">
+                    <button class="btn btn-ghost" @click="relayPullOpen = false">取消</button>
+                    <button class="btn btn-primary" @click="relayPullGo" :disabled="relayPullBusy || !relayPullSel">
+                        {{ relayPullBusy ? '处理中…' : '拉取' }}
                     </button>
                 </div>
             </div>

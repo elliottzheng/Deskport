@@ -30,6 +30,16 @@ createApp({
             relayDirs: [],
             relayBusy: false,
             relayError: '',
+            // 「从机器拉取…」: 反向发送, dest 恒为当前浏览位置
+            relayPullOpen: false,
+            relayPullMachine: '',      // 源机器 (''=本机); 与当前机器相同会被拒
+            relayPullDestDir: '',      // 拉取落点 (打开时固定为当前/所指文件夹)
+            relayPullDir: '',          // 正在浏览的源目录
+            relayPullEntries: [],
+            relayPullSel: '',          // 选中的源文件路径
+            relayPullSelName: '',
+            relayPullBusy: false,
+            relayPullError: '',
             machineOffline: false,
           searchActive: false,   // L2: 搜索结果模式
         searchTruncated: false,
@@ -235,6 +245,12 @@ createApp({
         canExtract() {
             if (this.selCount !== 1) { return false; }
             return this.isArchivePath(this.selectedPaths[0]);
+        },
+        // 拉取: dest 恒为当前浏览位置
+        relayPullDestMachine() { return this.machine || 'local'; },
+        relayPullDestLabel() { return this.machine ? this.machineName : '本机'; },
+        relayPullSrcOptions() {
+            return this.machines.filter(m => m.id !== this.relayPullDestMachine);
         },
         searchMode() { return this.searchActive; },   // L2
         aiDestPreview() {
