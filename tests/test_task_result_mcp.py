@@ -169,3 +169,21 @@ def test_verify_flow_via_mcp(env):
     assert out['result'].get('isError') in (None, False)
     assert env.repo.get(tid)['result']['verdict'] == 'rework'
     assert env.repo.get(tid)['result']['mustFix'] == ['少一个字段']
+
+
+def test_session_token_registered_for_redaction():
+    """会话令牌签发即进敏感值注册表：任务日志出现时脱敏（83cb8c7a）。"""
+    import requests
+    from modules import sensitive_values, task_result_mcp
+    try:
+        token = task_result_mcp.issueToken('task-redact', 'impl')
+        assert len(token) >= 12
+        redacted = sensitive_values.redactText(
+            'worker spec 含 X-Deskport-Session-Token: ' + token)
+        assert token not in redacted
+        assert 'X-Deskport-Session-Token' in redacted
+        # 换发新令牌 → 旧的注销
+        task_result_mcp.issueToken('task-redact', 'impl')
+        assert sensitive_values.redactText(token) == token   # 旧令牌已注销
+    finally:
+        task_result_mcp.revokeTask('task-redact')

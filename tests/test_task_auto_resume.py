@@ -141,6 +141,7 @@ def test_auto_resume_after_startup_delay_once(env):
     with env.repo.lock:
         task = env.repo.get(tid)
         task['sessionId'] = 'session_' + 'b' * 36
+        task['expects'] = 'impl'          # 有交付方式的任务，续接文案带边界
         task['status'] = 'running'
         env.repo.save()
     repo2 = _restart(env)
@@ -150,7 +151,10 @@ def test_auto_resume_after_startup_delay_once(env):
     env.monkeypatch.setattr(task_health, '_startedAt', time.time() - 61)
 
     task_health.tick(time.time())                      # 过 60s：续
-    assert resumed == [(tid, task_health.AUTO_RESUME_TEXT)]
+    # 续接文案以固定口径开头；带 expects 的任务附任务边界提醒（a1d035aa：防漂移）
+    assert resumed and resumed[0][0] == tid
+    assert resumed[0][1].startswith(task_health.AUTO_RESUME_TEXT)
+    assert 'submit_result' in resumed[0][1]
     assert repo2.get(tid)['pausedBy'] == ''            # 只续一次：标记已清
     entries, _last = leads_inbox.entriesAfter(leadId, 0, 'up')
     assert len(entries) == 1 and entries[0]['kind'] == 'notice'
@@ -278,3 +282,31 @@ def test_drain_timeout_mark_is_resumed_by_l3(env):
 
     task_health.tick(time.time())           # L3 接上 DR 的标记
     assert resumed == [tid]
+
+
+def test_delivered_task_is_not_auto_resumed(env):
+    """已交付的任务重启后不自动续接（a1d035aa：续接会让执行方在待命态
+    乱跑、去探平台内部件）；改发 notice 请主管验收。"""
+    import time
+    from modules import task_health
+    leadId, tid = _makeLeadTask(env)
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['sessionId'] = 'session_' + 'c' * 36
+        task['expects'] = 'impl'
+        task['status'] = 'running'
+        task['result'] = {'summary': '已交付'}
+        task['resultCount'] = 1
+        env.repo.save()
+    repo2 = _restart(env)
+    resumed = []
+    env.monkeypatch.setattr(runner, '_resumeWithMessage',
+                            lambda t, text: resumed.append((t['id'], text)))
+    env.monkeypatch.setattr(task_health, '_startedAt', time.time() - 61)
+
+    task_health.tick(time.time())
+    assert resumed == []                              # 已交付：不续接
+    assert repo2.get(tid)['pausedBy'] == ''           # 标记已清，不再重试
+    entries, _last = __import__('modules.leads_inbox', fromlist=['x']).entriesAfter(leadId, 0, 'up')
+    assert any('已交付' in e['text'] and '不自动续接' in e['text']
+               for e in entries if e['kind'] == 'notice')

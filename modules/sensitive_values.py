@@ -36,6 +36,9 @@ STAT_TTL_SEC = 1.0
 
 _lock = threading.Lock()
 _cache = {'key': None, 'pairs': ()}   # pairs: ((value, label), ...) 长值优先
+# 动态注册的敏感值（批次 2026-11-18 反馈 83cb8c7a：MCP 会话令牌写进
+# workers/<sid>.spec.json 与任务日志，会话令牌也是"能提交结果"的凭据）
+_dynamic = {}                          # value -> label
 _statLock = threading.Lock()
 _statCache = {'at': 0.0}              # 上次 stat 时刻（单调钟）
 
@@ -98,6 +101,7 @@ def _collectPairs():
     add(_readTokenFile(TOKEN_FILE), 'localNode.token')
     for path, label in _hostedTokenFiles():
         add(_readTokenFile(path), label)
+    pairs.update(_dynamic)                # 动态令牌（MCP 会话令牌等）
     # 长值优先：一个令牌是另一个的子串时，先替换长的才不会留下残段
     return tuple(sorted(pairs.items(), key=lambda kv: -len(kv[0])))
 
@@ -141,6 +145,23 @@ def refresh():
     with _lock:
         _cache['key'] = key
         _cache['pairs'] = pairs
+
+
+def registerDynamic(value, label):
+    """登记运行期生成的敏感值（如 X-Deskport-Session-Token），即时生效；
+    太短（<MIN_LEN）不收：误伤正常文本的代价大于泄露价值。"""
+    value = str(value or '').strip()
+    if len(value) < MIN_LEN:
+        return
+    with _lock:
+        _dynamic[value] = label
+    invalidate()                           # 冲掉 1s TTL：签发后立即生效
+
+
+def unregisterDynamic(value):
+    with _lock:
+        _dynamic.pop(str(value or '').strip(), None)
+    invalidate()                           # 注销同样立即生效
 
 
 def invalidate():

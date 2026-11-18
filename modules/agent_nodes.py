@@ -468,7 +468,9 @@ def remoteClientFactory(task):
     """按任务生成与 KimiAcp 同签名的客户端工厂（cwd 换成远端目录）。"""
     node = task.get('node') or ''
     remoteCwd = task_node.cwdOf(task)
-    taskModel = task.get('model') or ''
+    taskModel = (task.get('model') or task.get('modelEffective') or '')
+    # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
+    # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     kimiSessionId = task.get('kimiSessionId') or ''
     kimiSessionFork = bool(task.get('kimiSessionFork', True))
 
@@ -502,7 +504,9 @@ def clientFactoryFor(task):
     退回 web 进程内跑会话会让重启 web 打断任务（2026-11-17 教训）。
     """
     nodeName = task_node.of(task)
-    taskModel = task.get('model') or ''
+    taskModel = (task.get('model') or task.get('modelEffective') or '')
+    # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
+    # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     if not task_node.isLocal(nodeName):
         if findFederationMember(nodeName) is not None:
             from modules.tasks_federation import FederationTaskClient

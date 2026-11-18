@@ -20,7 +20,7 @@ import threading
 import time
 
 import config
-from modules import leads_inbox
+from modules import leads_inbox, task_result
 from modules import tasks_runner as runner
 from modules import tasks_store as store
 
@@ -81,9 +81,29 @@ def _autoResume(now):
             task['pausedBy'] = ''
             task['autoResumedAt'] = now
             store.repo.save()
+        # 已交付的任务不自动续接（2026-11-18 拔尖人才反馈 a1d035aa：续接后
+        # 执行方在待命态乱跑、去探平台内部件）。交付过的等验收就好。
+        if int(task.get('resultCount') or 0) > 0:   # 已交付过结果 = 等验收
+            leads_inbox.emit(task, 'notice',
+                             '任务 %s 已交付，重启后不自动续接（等待验收；'
+                             '需要返工请手动派活）' % task['id'][:8])
+            log.info('skip auto resume (delivered): %s', task['id'])
+            continue
+        # 续接文案带上任务边界（2026-11-18 反馈 a1d035aa：执行方漂移，
+        # 续接时要把边界和交付方式说清楚）
+        resumeText = AUTO_RESUME_TEXT
+        bounds = []
+        if task.get('footprint'):
+            bounds.append('只动声明过的足迹 %s' % ', '.join(
+                str(x) for x in task.get('footprint')[:4]))
+        if task.get('expects'):
+            bounds.append('完成后用 submit_result 提交（%s）后待命'
+                          % task.get('expects'))
+        if bounds:
+            resumeText += '任务边界提醒：' + '；'.join(bounds) + '。'
         log.info('auto resume after restart: %s', task['id'])
         try:
-            runner._resumeWithMessage(task, AUTO_RESUME_TEXT)
+            runner._resumeWithMessage(task, resumeText)
         except Exception as e:
             # 发起失败也只算一次（标记已清）：任务回 paused 由唤醒看门狗兜底
             log.warning('auto resume %s failed: %s', task['id'], e)

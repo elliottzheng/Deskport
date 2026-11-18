@@ -51,15 +51,13 @@ def taskRoute(fn):
 
 
 def _agentOnBehalfOf():
-    """on_behalf_of 关键字（批次 H）：authGuard 放行令牌时记下它代表谁；
-    没有就不传——events.log 缺省空串，老日志解析不受影响。"""
+    """on_behalf_of：令牌代表谁；没有就不传（events.log 缺省空串）。"""
     who = str(getattr(g, 'agentOnBehalfOf', '') or '').strip()
     return {'on_behalf_of': who} if who else {}
 
 
 def _remoteAddr():
-    """调用方可能在后台线程（批次 G2：平台流水线建任务只有 app 上下文）——
-    没有请求上下文时返回 ''，别让审计调用炸掉建卡主链路。"""
+    """后台线程（批次 G2 流水线）没有请求上下文 → 返回 ''，审计不炸主链路。"""
     try:
         return request.remote_addr or ''
     except RuntimeError:
@@ -845,15 +843,20 @@ def closeTaskCore(task):
                           'interrupted'):
                 break
             time.sleep(0.2)
-        # 兜底（2026-11-13 实测）：cancel 只是请求停这一轮，若代理正卡在一个
-        # 工具调用里（例如跑全量测试），会话不会回结果，托管线程也就永远等不到
-        # 终态——任务停在 running，名额一直不释放，close 还回 ok 骗调用方。
-        # 这里升级为硬停：先 close() 终止客户端进程（KimiAcp 会 terminate→kill），
-        # 仍不落地就强制置 CANCELLED，并在响应里标明 forced，别再说"关掉了"。
+        # 兜底（2026-11-13 实测）：cancel 停不下卡在工具调用里的回合——任务
+        # 停在 running、名额不释放。硬停：close() 终止客户端进程（ terminate→kill），
+        # 仍不落地就强制置 CANCELLED，响应标明 forced。
         with store.repo.lock:
             stillRunning = (task.get('status') or '') in ('running', 'queued')
         if stillRunning:
             forced = True
+            if client is not None and hasattr(client, 'shutdown'):
+                # 用户明确 close：node 侧 worker 一并回收（反馈 d248ed6c：
+                # close 后 worker 继续烧 CPU）
+                try:
+                    client.shutdown()
+                except Exception:
+                    pass
             if client is not None and hasattr(client, 'close'):
                 try:
                     client.close()
@@ -875,15 +878,12 @@ def closeTaskCore(task):
         task_state.transition(task, task_state.TaskState.CLOSED)
         task['endedAt'] = store._now()
         store.repo.append_event(task, 'status', text='会话已结束')
-    # 批次 DR：close 必须确保节点侧持锁的 kimi 进程退出。原实现只在"强制
-    # 终止"分支里杀——正常路径靠会话线程 finally 的 client.shutdown()，线程
-    # 卡住/状态从 failed 侧落定时锁会残留，接回即 "in use"（fork 与直接
-    # 接管都认这把锁）。终态落地后按 sessionId 补一次：幂等（节点已删则
-    # 404），本机 stdio 无节点时安全空转。
+    # 批次 DR：终态落地后按 sessionId 补杀节点侧持锁 kimi（幂等；否则锁
+    # 残留，接回即 "in use"——fork 与直接接管都认这把锁）。
     if task.get('sessionId'):
         from modules.agent_nodes import shutdownNodeSession
         shutdownNodeSession(task.get('node') or 'local', task['sessionId'])
-    # close 语义：返回的就是终态（已 cancel 的任务保持 cancelled，不会改判）
+    # close 语义：返回终态（已 cancel 的保持 cancelled）
     payload = {'ok': True, 'status': task.get('status')}
     if forced:
         payload['forced'] = True

@@ -128,12 +128,19 @@ _tokensLock = threading.Lock()
 
 
 def issueToken(taskId, expects):
-    """发（换）发本任务的会话令牌：旧令牌立即作废，返回新令牌。"""
+    """发（换）发本任务的会话令牌：旧令牌立即作废，返回新令牌。
+
+    令牌同时注册进敏感值注册表：任务日志里出现时统一脱敏
+    （2026-11-18 反馈 83cb8c7a：会话令牌也是"能提交结果"的凭据）。
+    """
+    from modules import sensitive_values
     token = secrets.token_urlsafe(32)
     with _tokensLock:
         old = _byTask.pop(taskId, None)
         if old:
             _tokens.pop(old, None)
+            sensitive_values.unregisterDynamic(old)
+        sensitive_values.registerDynamic(token, TOKEN_HEADER)
         _tokens[token] = {'taskId': taskId, 'expects': expects,
                           'at': time.time()}
         _byTask[taskId] = token
@@ -148,16 +155,21 @@ def tokenTask(token):
 
 
 def revokeTask(taskId):
-    """吊销本任务的会话令牌（任务关闭 / 会话线程退出）。"""
+    """吊销本任务的会话令牌（任务关闭 / 会话线程退出）。脱敏同步注销。"""
+    from modules import sensitive_values
     with _tokensLock:
         old = _byTask.pop(taskId, None)
         if old:
+            sensitive_values.unregisterDynamic(old)
             _tokens.pop(old, None)
 
 
 def revokeAll():
-    """进程退出：全部作废（测试隔离用）。"""
+    """进程退出：全部作废（测试隔离用）。脱敏注册同步清空。"""
+    from modules import sensitive_values
     with _tokensLock:
+        for tok in _tokens:
+            sensitive_values.unregisterDynamic(tok)
         _tokens.clear()
         _byTask.clear()
 
