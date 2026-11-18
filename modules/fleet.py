@@ -166,11 +166,17 @@ def poll(force=False):
 
 
 def machines():
-    """给页面用的一行一台（状态与配置合并）。"""
+    """给页面用的一行一台（状态与配置合并）。第一行是 hub 自己——
+    控制面自身的服务状态同样要被看见，不能只列成员。"""
     state = poll(force=False)
     entries = state.get('machines') or {}
     now = time.time()
-    rows = []
+    rows = [{
+        'id': '', 'name': config.getBrandName() or 'hub', 'base': 'local',
+        'ok': True, 'self': True, 'build': meta.BUILD,
+        'summary': summary(), 'error': '', 'latencyMs': 0,
+        'ageSeconds': 0, 'fails': 0, 'alert': False,
+    }]
     for remote in (federation.remotes() or [])[:MAX_MACHINES]:
         mid = str(remote.get('id') or '')
         if mid:

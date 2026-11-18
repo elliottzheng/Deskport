@@ -48,10 +48,12 @@ def test_fleet_view_merges_config_and_state(state, monkeypatch):
     monkeypatch.setattr(fleet, '_probe',
                         lambda r: (True, {'build': 'x1', 'services': [], 'disk': {}}, '', 12))
     state_data = fleet.machines()
-    assert state_data['machines'][0]['name'] == 'B机'
-    assert state_data['machines'][0]['ok'] is True
-    assert state_data['machines'][0]['summary']['build'] == 'x1'
-    assert state_data['machines'][0]['latencyMs'] == 12
+    # 第一行是 hub 自己（控制面自身的服务状态同样要被看见）
+    assert state_data['machines'][0]['id'] == ''
+    assert state_data['machines'][0]['self'] is True
+    row_b = [m for m in state_data['machines'] if m['id'] == 'b'][0]
+    assert row_b['name'] == 'B机' and row_b['ok'] is True
+    assert row_b['summary']['build'] == 'x1' and row_b['latencyMs'] == 12
     # 落到状态文件，下次页面不用重新探（60 秒节流）
     saved = json.loads((state / 'fleet.json').read_text(encoding='utf-8'))
     assert 'b' in saved['machines']
@@ -62,11 +64,11 @@ def test_offline_counts_then_alerts(state, monkeypatch):
     monkeypatch.setattr(fleet, '_probe', lambda r: (False, {}, 'timed out', 0))
     for _ in range(fleet.ALERT_AFTER - 1):
         fleet.poll(force=True)
-    row = fleet.machines()['machines'][0]
+    row = [m for m in fleet.machines()['machines'] if m['id'] == 'b'][0]
     assert row['ok'] is False and row['fails'] == fleet.ALERT_AFTER - 1
     assert row['alert'] is False
     fleet.poll(force=True)
-    row = fleet.machines()['machines'][0]
+    row = [m for m in fleet.machines()['machines'] if m['id'] == 'b'][0]
     assert row['fails'] == fleet.ALERT_AFTER and row['alert'] is True
     assert row['error'] == 'timed out'
 
@@ -79,7 +81,7 @@ def test_back_online_clears_alert(state, monkeypatch):
     monkeypatch.setattr(fleet, '_probe',
                         lambda r: (True, {'build': 'ok-1', 'services': []}, '', 5))
     fleet.poll(force=True)
-    row = fleet.machines()['machines'][0]
+    row = [m for m in fleet.machines()['machines'] if m['id'] == 'b'][0]
     assert row['ok'] is True and row['fails'] == 0 and row['alert'] is False
     assert row['ageSeconds'] is not None and row['ageSeconds'] >= 0
 
@@ -104,7 +106,9 @@ def test_removed_remote_disappears(state, monkeypatch):
     fleet.poll(force=True)
     monkeypatch.setattr(fleet.federation, 'remotes', lambda: [])
     fleet.poll(force=True)
-    assert fleet.machines()['machines'] == []
+    # hub 行恒在；成员行随 remotes 删除而消失
+    members = [m for m in fleet.machines()['machines'] if m['id']]
+    assert members == []
     saved = json.loads((state / 'fleet.json').read_text(encoding='utf-8'))
     assert saved['machines'] == {}
 
@@ -116,5 +120,5 @@ def test_fleet_page_and_api_routes(client, monkeypatch):
     assert client.get('/fleet').status_code == 302
     assert client.get('/fleet?embed=1').status_code == 200
     data = client.get('/api/fleet').get_json()
-    assert data['machines'][0]['id'] == 'b'
+    assert [m['id'] for m in data['machines'] if m['id'] == 'b']
     assert client.post('/api/fleet/refresh').status_code == 200
