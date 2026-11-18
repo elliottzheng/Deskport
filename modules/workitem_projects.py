@@ -11,6 +11,7 @@
 """
 import logging
 import os
+import posixpath
 import re
 import threading
 import time
@@ -73,7 +74,18 @@ def specInsideProject(specPath, project):
     仓库外路径一律拒（要传仓库外规格用 specText 全文）。
     """
     text = str(specPath or '').strip()
-    if not text or not os.path.isabs(text):
+    if not text:
+        return False
+    if str(project.get('node') or 'local') != 'local':
+        # 远端是 POSIX 路径：Windows 的 os.path.isabs 会把 /mnt/... 判成相对
+        if not text.startswith('/'):
+            return False
+        repo = posixpath.normpath(str(project.get('repoPath') or '')).rstrip('/')
+        if not repo:
+            return False
+        target = posixpath.normpath(text)
+        return target == repo or target.startswith(repo + '/')
+    if not os.path.isabs(text):
         return False
     repo = os.path.normcase(os.path.realpath(project.get('repoPath') or ''))
     if not repo:
@@ -120,12 +132,34 @@ def _cleanStrList(value, cap, length, label, errors, key):
     return out
 
 
+def remoteHost(node):
+    """执行点名字 → SSH 主机条目；local 返回 (None, '')，不可用返回 (None, 原因)。"""
+    text = str(node or '').strip()
+    if not text or text == 'local':
+        return None, ''
+    try:
+        from modules import node_exec
+        entry = node_exec.hostOf(text)
+    except Exception as e:                        # paramiko/主机配置异常都不该 500
+        return None, '解析执行点失败: %s' % e
+    if entry is None:
+        return None, ('执行点不存在: %s（agentNodes 与 SSH 主机里都没有）' % text)
+    return entry, ''
+
+
+def probeRemoteRepo(node, repoPath):
+    """远端仓库探活：目录存在且是 git 仓库。返回 (ok, 说明)。"""
+    from modules import node_exec
+    return node_exec.probeRepo(node, repoPath)
+
+
 def validate(data, isNew=True):
     """项目入参校验。返回 (clean, errors)；errors 为空才收。
 
-    node 只支持本机执行点：平台直接在工作节点上跑 git（v1 不经智能体），
-    远端仓库要等 SSH 执行通道进平台作业（下批）——这里明确拒绝，别让
-    工作项建到一半才发现跑不了 git。
+    node 可以是 local，也可以是一个**有 SSH 通道的执行点**（config.agentNodes
+    里的名字，例如 ai-xmyz）。远端项目的 repoPath 是那台机器上的路径，平台
+    经 SSH 跑 git / 门禁 / 测试（批次 REMOTE）；校验时真去探一次目录与 .git，
+    免得工作项建到一半才发现仓库不存在。
     """
     errors = {}
     data = data if isinstance(data, dict) else {}
@@ -138,14 +172,23 @@ def validate(data, isNew=True):
     if not name or len(name) > NAME_MAX:
         errors['name'] = 'name 需为 1-%d 个字符' % NAME_MAX
     node = str(data.get('node') or 'local').strip() or 'local'
+    remote = False
     if node != 'local':
-        errors['node'] = 'node 暂只支持 local（平台直接执行 git；远端仓库下批）'
+        _host, why = remoteHost(node)
+        if _host is None:
+            errors['node'] = why
+        else:
+            remote = True
     repoPath = str(data.get('repoPath') or '').strip()
     if not repoPath or len(repoPath) > 500:
         errors['repoPath'] = 'repoPath 必填（主仓绝对路径，≤500 字符）'
-    elif not os.path.isdir(repoPath):
+    elif remote:
+        ok, why = probeRemoteRepo(node, repoPath)
+        if not ok:
+            errors['repoPath'] = why
+    elif node == 'local' and not os.path.isdir(repoPath):
         errors['repoPath'] = 'repoPath 不是已存在的目录: %s' % repoPath
-    elif not os.path.isdir(os.path.join(repoPath, '.git')):
+    elif node == 'local' and not os.path.isdir(os.path.join(repoPath, '.git')):
         errors['repoPath'] = 'repoPath 不是 git 仓库（无 .git）: %s' % repoPath
     worktreeRoot = str(data.get('worktreeRoot') or '').strip()
     if not worktreeRoot or len(worktreeRoot) > 500:

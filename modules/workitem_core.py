@@ -76,10 +76,26 @@ def _specInTree(worktree):
     return os.path.join(worktree, workitem_prompts.SPEC_IN_TREE).replace('\\', '/')
 
 
+def _writeSpecRemote(worktree, text):
+    """远端执行点：规格与 git exclude 都在那台机器上落（node_exec 写文件）。"""
+    from modules import node_exec
+    node = workitem_git.currentNode()
+    spec = worktree.rstrip('/') + '/' + workitem_prompts.SPEC_IN_TREE
+    code, out = node_exec.writeText(node, spec, text)
+    if code != 0:
+        raise workitem_git.GitError(['spec'], code, (out or '')[:400])
+    gcode, gitDir = workitem_git.run(worktree, ['rev-parse', '--git-dir'], check=False)
+    if gcode == 0 and gitDir.strip():
+        node_exec.appendLine(node, gitDir.strip().rstrip('/') + '/info/exclude',
+                             '/' + workitem_prompts.SPEC_IN_TREE)
+
+
 def _writeSpecCopy(worktree, specPath, specText):
     """规格全文落一份到 worktree（.wi-spec.md）：执行方相对 cwd 就能读，
     不依赖外部路径；并挡掉误提交（per-worktree 的 git exclude）。"""
     text = specText
+    if workitem_git.currentNode() != 'local':
+        return _writeSpecRemote(worktree, text or specPath or '')
     if not text and specPath:
         try:
             with open(specPath, encoding='utf-8') as f:

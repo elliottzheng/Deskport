@@ -205,6 +205,7 @@ PRIVATE_SEAM_ALLOWED = {
     ('aihandoff', 'inbox_scan'): {'_under', '_sha256', '_dedupe'},  # 收件箱家族的遍历/摘要/去重助手
     ('control', 'control_base'): {'_audit', '_readAudit'},     # control 家族共享底座的审计读写
     ('control_input', 'control_base'): {'_audit'},             # 同上
+    ('node_exec', 'agent_api'): {'_execOnHost', 'resolveHost'},  # 平台作业在远端执行点跑 git/门禁的 SSH 通道
     ('files_federation', 'external_proxy'): {'_dropHopHeaders'},  # 出站代理剥 hop 头的内部助手, 仅文件转发一处调用
     ('model_availability', 'agent_nodes'): {'_healthModelsCached'},  # 读节点注册表的模型健康缓存
     ('model_availability', 'tasks_federation'): {'_memberCall'},     # 同 agent_nodes: 成员 RPC 内部机制

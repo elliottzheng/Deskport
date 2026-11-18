@@ -57,12 +57,30 @@ def _runShell(cmd, cwd, timeout):
     return ('ok' if proc.returncode == 0 else 'fail'), out
 
 
-def _step(wid, name, cmd, cwd, timeout, tmp):
-    """跑一段并记日志；返回 (status, out)。"""
+def _runOnNode(node, cmd, cwd, timeout):
+    """远端执行点：经 modules.node_exec（SSH 通道）跑项目命令。"""
+    from modules import node_exec
+    try:
+        code, out = node_exec.run(node, cmd, timeout, cwd or '')
+    except RuntimeError as e:
+        return 'fail', str(e)
+    if code == 'timeout':
+        return 'timeout', out
+    return ('ok' if code == 0 else 'fail'), out
+
+
+def _step(wid, name, cmd, cwd, timeout, tmp, project=None):
+    """跑一段并记日志；返回 (status, out)。项目 node 非 local 时走 SSH。"""
     resolved = resolveCmd(cmd, cwd, tmp)
-    workitem_store.appendLog(wid, '\n===== %s =====\n$ %s\n' % (name, resolved))
+    node = str((project or {}).get('node') or 'local')
+    where = '' if node == 'local' else (' @%s' % node)
+    workitem_store.appendLog(wid, '\n===== %s%s =====\n$ %s\n'
+                             % (name, where, resolved))
     started = time.monotonic()
-    status, out = _runShell(resolved, cwd, timeout)
+    if node == 'local':
+        status, out = _runShell(resolved, cwd, timeout)
+    else:
+        status, out = _runOnNode(node, resolved, cwd, timeout)
     workitem_store.appendLog(wid, (out or '(无输出)')[-workitem_git.MAX_OUT:])
     workitem_store.appendLog(wid, '----- %s: %s（%.1fs）'
                              % (name, status, time.monotonic() - started))
@@ -79,6 +97,12 @@ def start(wid, project, branch, done):
 
 
 def _job(wid, project, branch, done):
+    """作业入口：整段 git / 门禁 / 测试都在项目的执行点上下文里跑。"""
+    with workitem_git.useNode(project.get('node')):
+        return _jobBody(wid, project, branch, done)
+
+
+def _jobBody(wid, project, branch, done):
     repo = project.get('repoPath') or ''
     lock = projectLock(project.get('id') or '')
     acquired = lock.acquire(timeout=6 * 3600)
@@ -102,13 +126,13 @@ def _job(wid, project, branch, done):
             return
         tmp = tempfile.mkdtemp(prefix='wi-integrate-')
         status, out = _step(wid, 'gates', project.get('gatesCmd') or 'true',
-                            repo, GATES_TIMEOUT, tmp)
+                            repo, GATES_TIMEOUT, tmp, project)
         if status != 'ok':
             workitem_git.mergeAbort(repo)
             done(wid, 'rework', {'step': 'gates', 'out': out[-REWORK_OUT_MAX:]})
             return
         status, out = _step(wid, 'tests', project.get('testCmd') or 'true',
-                            repo, TEST_TIMEOUT, tmp)
+                            repo, TEST_TIMEOUT, tmp, project)
         if status != 'ok':
             workitem_git.mergeAbort(repo)
             done(wid, 'rework', {'step': 'tests', 'out': out[-REWORK_OUT_MAX:]})

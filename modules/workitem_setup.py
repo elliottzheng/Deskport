@@ -43,20 +43,32 @@ def create(data):
         return {'error': 'specPath 不在项目 %s 的仓库内（%s）：规格必须'
                 '属于被派工的仓库；请用绝对路径，仓库外规格改用 specText '
                 '传全文' % (project.get('id'), project.get('repoPath'))}, 400
+    if str(project.get('node') or 'local') != 'local' and clean['specPath']:
+        # 远端项目的 repo 在节点上：规格全文由服务端经 SSH 写入 worktree，
+        # 不收本机相对文件引用（本机 specPath 在远端没有对应物）
+        return {'error': '远端项目（node=%s）请用 specText 传规格全文，'
+                '不支持本机 specPath 引用' % project.get('node')}, 400
     lead = str((data or {}).get('lead') or '').strip()
     if lead and not _leadExists(lead):
         return {'error': '主管不存在: %s' % lead}, 400
     wid = workitem_store.newId()
-    worktree = os.path.join(project.get('worktreeRoot') or '', wid)
+    node = str(project.get('node') or 'local')
+    if node == 'local':
+        worktree = os.path.join(project.get('worktreeRoot') or '', wid)
+    else:
+        # 远端是 POSIX 路径：不能用 os.path.join（Windows 会拼成反斜杠）
+        worktree = (project.get('worktreeRoot') or '').rstrip('/') + '/' + wid
     branch = 'wi/%s' % wid
     repo = project.get('repoPath') or ''
     with core._lock:
         try:
-            workitem_git.worktreeAdd(repo, worktree, branch,
-                                     project.get('mainBranch') or 'main')
-            core._writeSpecCopy(worktree, clean['specPath'], clean['specText'])
+            with workitem_git.useNode(project.get('node')):
+                workitem_git.worktreeAdd(repo, worktree, branch,
+                                         project.get('mainBranch') or 'main')
+                core._writeSpecCopy(worktree, clean['specPath'], clean['specText'])
         except workitem_git.GitError as e:
-            workitem_git.worktreeRemove(repo, worktree)
+            with workitem_git.useNode(project.get('node')):
+                workitem_git.worktreeRemove(repo, worktree)
             return {'error': '建 worktree 失败：%s' % e}, 400
         except OSError as e:
             workitem_git.worktreeRemove(repo, worktree)

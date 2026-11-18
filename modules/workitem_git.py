@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """平台侧 git 执行（批次 G2）：worktree/分支/合并/差异，全部由平台跑，
-不经智能体（规格 §2）。本机执行点用子进程直跑 git（项目 node 暂只支持
-local，见 workitem_projects.validate）。
+不经智能体（规格 §2）。本机执行点用子进程直跑 git；**远端执行点**（项目
+node=agentNode，例如 ai-xmyz）经 SSH 通道执���同一条 git 命令——节点上要有
+git 与仓库路径（批次 REMOTE 起支持，见 workitem_projects.validate）。
 
 命令一律走 run()：argv 列表（不做 shell 拼接，避免引号地狱）、cwd 指向
 目标仓库、超时强杀（Windows 上 taskkill /T /F 按 PID 杀进程树——只杀自己
 起的这一棵）。输出按 (exit, text) 返回，截断到 MAX_OUT 防日志爆炸。
 """
+import contextlib
 import logging
 import os
 import subprocess
+import threading
 
 log = logging.getLogger('workitem-git')
 
@@ -33,9 +36,49 @@ class GitError(Exception):
                          % (' '.join(args[:3]), code, (out or '')[-400:]))
 
 
+_ctx = threading.local()
+
+
+@contextlib.contextmanager
+def useNode(node):
+    """在 with 块内把 git 命令发到指定执行点（线程内生效）。
+
+    调用方持有 project 的地方包一层：凡是在这个线程里跑的 workitem_git.run
+    都会走对应通道。默认 local，行为与以前一致。
+    """
+    prev = getattr(_ctx, 'node', 'local')
+    _ctx.node = str(node or 'local').strip() or 'local'
+    try:
+        yield _ctx.node
+    finally:
+        _ctx.node = prev
+
+
+def currentNode():
+    return getattr(_ctx, 'node', 'local')
+
+
+def _runOnNode(node, repo, args, timeout, check):
+    """远端执行点：`git -C <repo> ...` 交给 modules.node_exec（SSH 通道）。
+
+    参数经 node_exec 逐个 shlex.quote；退出码与输出语义和本机一致。
+    """
+    from modules import node_exec
+    try:
+        code, out = node_exec.git(node, repo, args, timeout)
+    except RuntimeError as e:
+        raise GitError(args, 'node', str(e)) from None
+    if check and (code != 0 or code == 'timeout'):
+        raise GitError(args, code, out)
+    return code, out
+
+
 def run(repo, args, timeout=DEFAULT_TIMEOUT, check=True):
     """在 repo 里跑一条 git 命令，返回 (exit, out)。check=True 时非零抛
     GitError（调用方多数场景失败即止损，少数场景自己看 exit）。"""
+    node = currentNode()
+    if node != 'local':
+        return _runOnNode(node, repo, args, timeout, check)
     try:
         proc = subprocess.run(['git'] + [str(a) for a in args], cwd=repo,
                               capture_output=True, text=True,

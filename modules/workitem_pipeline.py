@@ -27,6 +27,14 @@ def tick():
 
 
 def _tickOne(wi):
+    """单工作项一拍。整拍在项目的执行点上下文里跑：本机项目走本地 git，
+    远端项目（node=ai-xmyz 等）经 SSH，调用方不必各自处理。"""
+    project = core._project(wi) or {}
+    with workitem_git.useNode(project.get('node')):
+        return _tickOneBody(wi)
+
+
+def _tickOneBody(wi):
     state = wi.get('state') or ''
     if state in (workitem_state.INTEGRATED, workitem_state.FAILED,
                  workitem_state.CANCELLED):
