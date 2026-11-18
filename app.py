@@ -70,6 +70,7 @@ from modules import federation as federationModule  # noqa: E402
 from modules import files_federation as filesFederationModule  # noqa: E402
 from modules import fed_update as fedUpdateModule  # noqa: E402  联邦更新分发
 from modules import fleet as fleetModule  # noqa: E402  机群观测
+from modules import files_relay as filesRelayModule  # noqa: E402  发送到联邦
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, 'frontend')
@@ -272,7 +273,7 @@ BLUEPRINT_MODULES = (filesModule, commandModule, screenModule, aiModule,
 # 上面的 import 已把路由挂到该蓝图，随 agentApiModule 一次注册，无需重复登记。
 REGISTER_MODULES = (systemModule, metaModule, tasksModule,
                     worklinesModule, filesFederationModule, fedUpdateModule,
-                    fleetModule)
+                    fleetModule, filesRelayModule)
 
 
 def _registerModules(app, sock, pluginRoots=None, pluginNavDir=None):

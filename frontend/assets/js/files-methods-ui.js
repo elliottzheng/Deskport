@@ -27,6 +27,7 @@ window.FilesMethodsUi = {
             else if (action === 'text') { this.openAsText(entry); }          // FM-16 用记事本打开
             else if (action === 'download') { this.downloadPaths(batch); }   // 文件夹自动走 ZIP (FM-09)
             else if (action === 'compress') { this.startCompressPaths(batch); }
+            else if (action === 'sendto') { this.openRelaySend(entry); }
             else if (action === 'extract') { this.extractPaths([entry.path]); }
             else if (action === 'pin') { this.togglePin(entry); }
             else if (action === 'copy' || action === 'cut') {   // FM-14

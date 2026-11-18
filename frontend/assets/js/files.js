@@ -21,6 +21,15 @@ createApp({
             // filesWrite 走 (见 writable), 切换即重置导航
             machines: [],
             machine: _initialMachine(),
+            relayOpen: false,
+            relayName: '',
+            relaySrcPath: '',
+            relaySrcMachine: 'local',
+            relayDest: 'local',
+            relayDir: '',
+            relayDirs: [],
+            relayBusy: false,
+            relayError: '',
             machineOffline: false,
           searchActive: false,   // L2: 搜索结果模式
         searchTruncated: false,
@@ -253,7 +262,8 @@ createApp({
         window.FilesMethodsSelect,
         window.FilesMethodsOps,
         window.FilesMethodsUi,
-        window.FilesMethodsAi),
+        window.FilesMethodsAi,
+        window.FilesMethodsRelay.methods),
     mounted() {
         // 地址栏编辑失焦即提交 (enter 已绑定)
         if (this.loc === 'inbox') { this.openInbox(); } else { this.refresh(); }
