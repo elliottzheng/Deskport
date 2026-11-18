@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-"""文件「发送到…」— hub 中转的跨机文件发送（批次 SEND-TO）。
+"""文件「发送到…」— 跨机文件发送（批次 SEND-TO；RELAY-DIRECT 直连路由）。
 
-三个方向一个端点（POST /api/files/relay）：
+一个端点（POST /api/files/relay），方向由 src/dest 决定：
     本机 → 成员    hub 直推（联邦上传流式）
     成员 → hub     hub 拉取落本机（临时文件 + 原子改名）
-    成员 → 成员    hub 拉取落 hub 临时文件，再推给目标（两跳，均服务端流）
+    成员 → 成员    dest 看得见源（摘要 visiblePeers）→ hub 指挥 dest 用
+                   它自己持有的源令牌直连拉取，字节不过 hub；看不见 →
+                   hub 拉取落 hub 临时文件再推给目标（两跳，均服务端流）
 
-星星拓扑不变：成员之间、成员与 hub 之间不需要互相认识，所有传输都由
-hub 发起（主人 2026-11-18 拍板的方向）。门禁沿用现有两层：
-源读取要求成员开了 files；目标写入要求成员开了 filesWrite 且目录落在
-它的 federationRoots / allowAllWrite 内——违反即把成员的 403 原文带回。
+星星拓扑不变：成员之间、成员与 hub 之间不需要互相认识，发起永远在
+hub（主人 2026-11-18 拍板）。直连是 dest「本来就看得到源」时的搬运
+优化，可见性探测是能力判定不是权限——门禁沿用现有两层：源读取要求
+（hub 侧）files 开放 + dest 侧自己 re-check；目标写入要求 filesWrite
+且落在 federationRoots / allowAllWrite 内，违反即把成员的 403 原文带回。
+直连半路失败就报错原文，不悄悄改走中转（不兜底）。
 
 不做静默降级：任何一跳失败，任务失败并带回明确的错误文本；
 本地目标先写临时文件再 os.replace（不留半成品）；远端目标依赖
@@ -86,7 +90,10 @@ def _memberDownload(remote, path):
 
 
 def _memberUpload(remote, destDir, name, fileobj):
-    """推到成员的上传端点（multipart；成员负责重名 (2) 与原子落盘）。"""
+    """推到成员的上传端点（multipart；成员负责重名 (2) 与原子落盘）。
+
+    返回成员报告的落盘路径（重名 (2) 之后的真实路径；不报就空串）。
+    """
     files = {'file': (name, fileobj)}
     data = {'path': destDir, 'execute': 'false', 'tempdir': 'false'}
     resp = requests.post(_memberUrl(remote, 'upload', {}),
@@ -106,6 +113,10 @@ def _memberUpload(remote, destDir, name, fileobj):
         except ValueError:
             detail = resp.text[:300]
         raise RuntimeError('成员上传失败（HTTP %d）: %s' % (resp.status_code, detail))
+    try:
+        return str(resp.json().get('path') or '')
+    except ValueError:
+        return ''
 
 
 def _spoolMemberDownload(remote, path, spoolDir):
@@ -117,6 +128,66 @@ def _spoolMemberDownload(remote, path, spoolDir):
             if chunk:
                 out.write(chunk)
     return tmp
+
+
+def _destPeers(dest):
+    """问 dest 它看得见谁（[{id,name,base}]，成员摘要 visiblePeers）。
+
+    能力探测，不是权限：结果只决定路由（直连 vs hub 中转）。探测不到
+    或老版本成员没有该字段 = 空集 = 走中转 —— 那是确定性结果，不是兜底。
+    """
+    try:
+        resp = requests.get((dest.get('base') or '') + '/api/federation/summary',
+                            headers=_memberHeaders(dest), allow_redirects=False,
+                            timeout=(CONNECT_TIMEOUT, 10))
+        if resp.status_code != 200:
+            return []
+        return resp.json().get('visiblePeers') or []
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def _peerVisible(peers, src):
+    """源在 dest 的可见邻居里？base 是两机配置间的稳定锚点（名字可能
+    各配各的），id/名字作辅。"""
+    srcBase = str(src.get('base') or '').rstrip('/')
+    srcIds = {str(src.get('id') or ''), str(src.get('name') or '')} - {''}
+    for p in peers:
+        if not isinstance(p, dict):
+            continue
+        if str(p.get('base') or '').rstrip('/') and \
+                str(p.get('base') or '').rstrip('/') == srcBase:
+            return True
+        if str(p.get('id') or '') in srcIds or str(p.get('name') or '') in srcIds:
+            return True
+    return False
+
+
+def _memberDirectPull(dest, destMachine, src, srcPath, destDir):
+    """指挥 dest 用它自己持有的源令牌直接从源拉取（字节不过 hub）。
+
+    成员侧 /api/files/relay（批次 SEND-TO 已全联邦部署）本身就支持
+    「成员→本机」：dest 的 remotes 里配有源，可见即有权。失败把成员
+    报错原文带回 —— 拓扑说能直连却失败，是配置漂移或网络故障，要
+    暴露，绝不半路改走 hub 中转（不兜底）。
+    """
+    resp = requests.post(_memberUrl(dest, 'relay', {}),
+                         headers=_memberHeaders(dest),
+                         json={'srcMachine': str(src.get('id') or ''),
+                               'srcPath': srcPath,
+                               'destMachine': 'local',
+                               'destDir': destDir},
+                         allow_redirects=False,
+                         timeout=(CONNECT_TIMEOUT, RELAY_TIMEOUT))
+    if resp.status_code != 200:
+        try:
+            detail = (resp.json().get('error') or '')[:300]
+        except ValueError:
+            detail = resp.text[:300]
+        raise RuntimeError('直连拉取被 %s 拒绝（HTTP %d）: %s'
+                           % (dest.get('name') or destMachine,
+                              resp.status_code, detail))
+    return (resp.json() or {}).get('target')
 
 
 def _localUnique(dir_, name):
@@ -173,6 +244,7 @@ def relaySend():
     os.makedirs(spoolDir, exist_ok=True)
 
     srcStream = None
+    via = ''                     # 仅成员→成员标注 direct/relay；其他方向不标
     try:
         if src is None:
             if not os.path.isfile(srcPath):
@@ -180,17 +252,23 @@ def relaySend():
             srcStream = open(srcPath, 'rb')
 
         if src is not None and dest is not None:
-            # 成员 → 成员：两跳（hub 临时文件中转）
-            tmp = _spoolMemberDownload(src, srcPath, spoolDir)
-            try:
-                with open(tmp, 'rb') as fh:
-                    _memberUpload(dest, destDir, name, fh)
-            finally:
-                os.remove(tmp)
+            # 成员 → 成员：dest 看得见源就指挥 dest 直连拉取（字节不过
+            # hub，批次 RELAY-DIRECT）；看不见才走 hub 两跳中转
+            if _peerVisible(_destPeers(dest), src):
+                via = 'direct'
+                target = _memberDirectPull(dest, destMachine, src, srcPath, destDir)
+            else:
+                via = 'relay'
+                tmp = _spoolMemberDownload(src, srcPath, spoolDir)
+                try:
+                    with open(tmp, 'rb') as fh:
+                        target = _memberUpload(dest, destDir, name, fh)
+                finally:
+                    os.remove(tmp)
         elif dest is not None:
             # 本机 → 成员：本地文件直推（requests 自带 Content-Length）
             with open(srcPath, 'rb') as fh:
-                _memberUpload(dest, destDir, name, fh)
+                target = _memberUpload(dest, destDir, name, fh)
         elif src is not None:
             # 成员 → 本机：流式落盘 + 原子改名
             resp = _memberDownload(src, srcPath)
@@ -207,9 +285,9 @@ def relaySend():
                                      destDir, name)
 
         events.log('files.relay', name, 'ok',
-                   '%s → %s:%s' % (srcMachine, destMachine, destDir),
+                   '%s → %s:%s [%s]' % (srcMachine, destMachine, destDir, via),
                    request.remote_addr or '')
-        return jsonify({'ok': True, 'target': target})
+        return jsonify({'ok': True, 'target': target, 'via': via})
     except PermissionError as e:
         events.log('files.relay', name, 'fail', str(e)[:300],
                    request.remote_addr or '')

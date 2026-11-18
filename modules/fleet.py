@@ -59,11 +59,22 @@ def _saveState(state):
 
 
 def summary():
-    """成员自述：构建号、服务、磁盘、在跑任务数。只读，不带任何路径。"""
+    """成员自述：构建号、服务、磁盘、在跑任务数、可见邻居。只读，不带
+    任何文件路径；visiblePeers 是拓扑信息（id/名字/base），不含令牌——
+    hub 据此决定跨机传输走成员直连还是 hub 中转（批次 RELAY-DIRECT）。"""
     try:
         services = internal_api.services(timeout=1.0)
     except Exception:                       # 守护进程不在也不能让摘要整体挂
         services = []
+    peers = []
+    try:
+        for r in (federation.remotes() or [])[:MAX_MACHINES]:
+            pid = str(r.get('id') or r.get('name') or '').strip()
+            if pid:
+                peers.append({'id': pid, 'name': str(r.get('name') or pid),
+                              'base': str(r.get('base') or '').rstrip('/')})
+    except Exception:
+        peers = []
     disk = {}
     try:
         usage = shutil.disk_usage(meta.BASE_DIR)
@@ -89,6 +100,7 @@ def summary():
         'disk': disk,
         'runningTasks': running,
         'configStamp': configStamp,
+        'visiblePeers': peers,
     }
 
 

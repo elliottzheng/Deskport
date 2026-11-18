@@ -90,9 +90,11 @@ window.FilesMethodsRelay = {
                 if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
                 localStorage.setItem('fmRelayDest', this.relayDest);
                 localStorage.setItem('fmRelayDir:' + this.relayDest, this.relayDir);
+                const via = data.via === 'direct' ? '（直连）'
+                    : (data.via === 'relay' ? '（经 hub 中转）' : '');
                 this.toastMsg('已发送「' + this.relayName + '」到 '
                               + (this.relayDest === 'local' ? '本机' : this.relayDest)
-                              + ':' + this.relayDir);
+                              + ':' + this.relayDir + via);
                 this.relayOpen = false;
             } catch (err) {
                 this.relayError = '发送失败: ' + err.message;
@@ -191,9 +193,12 @@ window.FilesMethodsRelay = {
                 if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
                 localStorage.setItem('fmRelayPullSrc', src);
                 localStorage.setItem('fmRelayPullDir:' + src, this.relayPullDir);
+                const via = data.via === 'direct' ? '（直连）'
+                    : (data.via === 'relay' ? '（经 hub 中转）' : '');
                 this.toastMsg('已从 ' + (src === 'local' ? '本机' : src)
                               + ' 拉取「' + this.relayPullSelName + '」到 '
-                              + (dest === 'local' ? '本机' : dest) + ':' + this.relayPullDestDir);
+                              + (dest === 'local' ? '本机' : dest) + ':'
+                              + this.relayPullDestDir + via);
                 this.relayPullOpen = false;
                 // 拉进来的正是当前在看的目录: 刷新让它现身
                 if (dest === (this.machine || 'local')
