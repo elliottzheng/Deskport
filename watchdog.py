@@ -90,6 +90,9 @@ def _singleInstance():
     """同一状态目录只允许一个 watchdog 实例 (文件锁)。句柄保存在模块全局, 进程存活期间不释放。"""
     global _lockHandle
     handle = open(config.statePath('watchdog.lock'), 'a+')
+    # 'a+' 的读写位置在文件末尾：不同进程会各锁各的字节，等于没锁（实测长出了
+    # 两个 watchdog，进而把 web/sessiond/agent_node 都拉成两份）。锁第 0 字节。
+    handle.seek(0)
     try:
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
