@@ -289,9 +289,11 @@ def test_projects_readable_by_agent_token(env):
     got = call(env, 'get', '/api/settings/projects', token=token)
     assert got.status_code == 200, got.get_json()
     assert 'p1' in [p['id'] for p in got.get_json()['projects']]
-    # 无令牌仍 401；令牌写仍 401
+    # 无令牌仍 401；全权令牌可建/删（批次 REMOTE+，2026-11-18 主人拍板）
     assert env.fresh.get('/api/settings/projects').status_code == 401
     posted = call(env, 'post', '/api/settings/projects',
-                  {'id': 'x', 'name': 'x', 'repoPath': str(env.tmp),
+                  {'id': 'x', 'name': 'x', 'repoPath': str(env.tmp / 'repo'),
                    'worktreeRoot': str(env.tmp / 'wtx')}, token=token)
-    assert posted.status_code == 401, posted.get_json()
+    assert posted.status_code == 200, posted.get_json()
+    removed = call(env, 'delete', '/api/settings/projects/x', token=token)
+    assert removed.status_code == 200, removed.get_json()

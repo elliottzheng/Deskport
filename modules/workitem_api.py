@@ -132,8 +132,10 @@ def saveProject():
         clean['id'] = existing['id']
         clean['builtin'] = bool(existing.get('builtin'))
     project = workitem_projects.repo.put(clean)
+    by = getattr(g, 'agentTokenName', '') or 'owner'
     events.log('settings.workitemProjects', project['id'], 'ok',
-               'name=%s' % project['name'], request.remote_addr)
+               'name=%s by=%s' % (project['name'], by),
+               request.remote_addr, on_behalf_of=getattr(g, 'agentOnBehalfOf', '') or '')
     return jsonify({'ok': True, 'project': project})
 
 

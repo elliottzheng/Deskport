@@ -201,9 +201,13 @@ def register(app):
             # 没令牌 → 落到下方 /api/ 统一 401（与网页未登录一致）
         # 批次 G3：项目登记对智能体令牌开只读（GET /api/settings/projects）——
         # wi new 的 --project 帮助一直指向这个端点，令牌打过去却是 401，主管
-        # 只能盲猜项目 id（2026-11-17 拔尖人才反馈）。只读放行（全权 scope），
-        # 增/改/删仍是主人会话独有（/api/settings 写操作不走令牌通道）
-        if path == '/api/settings/projects' and request.method == 'GET':
+        # 只能盲猜项目 id（2026-11-17 拔尖人才反馈）。
+        # 批次 REMOTE+（2026-11-18 主人拍板）：全权令牌进一步放开**建/改/删**项目
+        # ——主管要能自己登记远端仓库（talent 反馈 a779181c：平台不支持远端
+        # 项目时主管只能违规直跑）。upload 等受限令牌依旧只读放行。
+        if (path == '/api/settings/projects'
+                or path.startswith('/api/settings/projects/')) and request.method in (
+                'GET', 'POST', 'DELETE'):
             from modules import agent_api as agentModule
             agent = agentModule.agentFromRequest()
             if agent is not None:
