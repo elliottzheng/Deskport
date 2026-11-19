@@ -61,15 +61,30 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/federation/update/info` | 成员自述：`{enabled, build, installDir, canApply, maxBundleMB}` |
-| GET | `/api/federation/update/status` | 成员最近一次落盘状态（含 `build`/`enabled`） |
-| POST | `/api/federation/update` | 收包（`file`+`build`+`sha256`）或自拉（`source`）→ 202 |
+| GET | `/api/federation/update/info` | 成员自述：`{enabled, build, installDir, canApply, maxBundleMB, applied, pending}` |
+| GET | `/api/federation/update/status` | 成员最近一次落盘状态（含 `build`/`enabled`/`state`/`pending`） |
+| POST | `/api/federation/update` | 收包（`file`+`build`+`sha256`+摘要字段）或自拉（`source`）→ 202（忙时 `deferred: true`） |
 | POST | `/api/settings/federation/update-config` | 本机开关与自拉源 |
-| GET | `/api/settings/federation/update-status[?id=]` | 中枢看板：`hubBuild` + 各成员构建号/开关/状态 |
-| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 成员 202 原样回传 |
+| GET | `/api/settings/federation/update-status[?id=]` | 中枢看板：`hubBuild` + `hubUpdate`（本机摘要）+ 各成员构建号/`applied`/开关/状态 |
+| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 成员 202 原样回传，响应带 `update`（本次摘要） |
 
 鉴权：中枢带成员令牌（`X-Deskport-Token`）+ `X-Deskport-From`；成员侧不需要
 网页登录态。审计：`settings.federation.update`、`files.federation.update`。
+
+## 5.1 更新摘要与轻重缓急（批次 UPDATE-NOTES）
+
+每次更新必须携带 `update-summary.json`（随包分发 + 推送表单字段），
+回答三件事——**缺什么**（`title`/`summary`/`changes`）、**多急**
+（`urgency`：`critical`/`normal`/`optional`）、**断什么**
+（`restart`：`web-only` 终端会话不断 / `full`）。`tools/check_update_summary.py`
+是部署门禁：摘要缺失或格式不对，deploy 直接失败——没有「这次更新是啥」
+的说明，就不许上线。
+
+**忙时缓应用**：成员有任务在跑（`runningCount > 0`）时，`urgency != critical`
+的更新只存包（`incoming.zip`）、状态记 `waiting-idle`，每 15s 看一眼、
+空闲后自动应用（最多等 6 小时，超时报失败不丢包）；web 中途重启由
+register 时 `resumeIfWaiting` 接回。`critical` 是唯一打断忙时任务的级别。
+设置页推送前显示摘要与急缓徽标，推送确认带说明——轻重缓急在决策点可见。
 
 ## 6. 已知边界
 

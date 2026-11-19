@@ -35,6 +35,9 @@ def tree(tmp_path, monkeypatch):
         'config.json': '{"port": 1}',
         'run.log': 'noise',
         'frontend/files.html': '<html>v2</html>',
+        'update-summary.json': json.dumps({
+            'title': '测试更新批次', 'urgency': 'normal', 'restart': 'web-only',
+            'summary': '这是测试用的更新摘要说明', 'changes': ['a']}, ensure_ascii=False),
     })
     monkeypatch.setattr(fed_update.meta, 'BASE_DIR', str(root))
     monkeypatch.setattr(fed_update.meta, 'BUILD', 'b-test-2')
@@ -49,6 +52,7 @@ def test_bundle_only_code_surface(tree):
         names = set(z.namelist())
     assert {'app.py', 'modules/core.py', 'frontend/files.html'} <= names
     assert '_manifest.json' in names
+    assert 'update-summary.json' in names     # 摘要随包分发（UPDATE-NOTES）
     # 配置、虚拟环境、缓存、日志都不进包
     assert not any(n.startswith('.venv/') for n in names)
     assert not any(n.endswith('.pyc') for n in names)
@@ -81,7 +85,8 @@ def client(monkeypatch):
 
 
 def test_member_requires_opt_in(tree, monkeypatch):
-    monkeypatch.setattr(fed_update, '_enabled', lambda: False)
+    from modules import update_notes
+    monkeypatch.setattr(update_notes, 'enabled', lambda: False)
     c = client(monkeypatch)
     r = c.post('/api/federation/update', data={'build': 'b-test-2'})
     assert r.status_code == 403
@@ -89,8 +94,9 @@ def test_member_requires_opt_in(tree, monkeypatch):
 
 
 def test_member_accepts_verified_bundle(tree, monkeypatch):
-    monkeypatch.setattr(fed_update, '_enabled', lambda: True)
-    monkeypatch.setattr(fed_update, '_runHelper',
+    from modules import update_notes
+    monkeypatch.setattr(update_notes, 'enabled', lambda: True)
+    monkeypatch.setattr(update_notes, 'runHelper',
                         lambda path, build: (type('P', (), {'pid': 4242})(), ''))
     path, build, sha = fed_update.buildBundle(force=True)
     c = client(monkeypatch)
@@ -105,8 +111,9 @@ def test_member_accepts_verified_bundle(tree, monkeypatch):
 
 
 def test_member_rejects_bad_checksum(tree, monkeypatch):
-    monkeypatch.setattr(fed_update, '_enabled', lambda: True)
-    monkeypatch.setattr(fed_update, '_runHelper',
+    from modules import update_notes
+    monkeypatch.setattr(update_notes, 'enabled', lambda: True)
+    monkeypatch.setattr(update_notes, 'runHelper',
                         lambda path, build: (type('P', (), {'pid': 1})(), ''))
     path, build, _sha = fed_update.buildBundle(force=True)
     c = client(monkeypatch)
@@ -210,4 +217,8 @@ def test_hub_push_posts_bundle_to_member(tree, monkeypatch):
     assert sent['url'] == 'http://b:6789/api/federation/update'
     assert sent['data']['build'] == 'b-test-2'
     assert len(sent['data']['sha256']) == 64 and sent['hasFile']
+    # 摘要字段随表单走（UPDATE-NOTES）：成员不收一个光秃秃的 build 号
+    assert sent['data']['title'] == '测试更新批次'
+    assert sent['data']['urgency'] == 'normal'
+    assert sent['data']['restart'] == 'web-only'
     assert sent['headers']['X-Deskport-Token'] == 'tok-b'

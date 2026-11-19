@@ -21,6 +21,7 @@
                     fedBuilds: {},
                     fedUpdating: {},
                     fedUpdateMsg: {},
+                    fedUpdateInfo: null,   // 本机当前版本的更新摘要（缺什么/多急/断什么）
                     updEnabled: false,
                     updSource: '',
                     updBusy: false,
@@ -111,6 +112,7 @@
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok) { return; }
                     this.fedHubBuild = d.hubBuild || this.fedHubBuild;
+                    this.fedUpdateInfo = d.hubUpdate && d.hubUpdate.title ? d.hubUpdate : null;
                     const map = {};
                     (d.members || []).forEach(m => { map[m.id] = m; });
                     this.fedBuilds = map;
@@ -147,10 +149,26 @@
                 if (m.build && this.fedHubBuild && m.build === this.fedHubBuild) { return '与本机一致'; }
                 return m.build ? '落后本机' : '';
             },
+            // 落后成员才显示「这次更新带给它什么」（本机当前版本的摘要）
+            remoteDelta(r) {
+                const m = this.fedBuilds[r.id];
+                if (!this.fedUpdateInfo || !m || !m.build) { return false; }
+                return m.build !== this.fedHubBuild;
+            },
+            urgencyLabel(u) {
+                const labels = { critical: '紧要', normal: '常规', optional: '可缓' };
+                return labels[u] || u || '';
+            },
             async pushUpdate(r) {
                 if (!r.id || this.fedUpdating[r.id]) { return; }
                 const name = r.name || r.id;
-                if (!confirm('把本机当前版本推给「' + name + '」并让它重启？\n更新期间那台机器网页会短暂中断，失败会自动回滚。')) { return; }
+                const what = this.fedUpdateInfo
+                    ? '\n本次更新：' + this.fedUpdateInfo.title
+                      + '（' + this.urgencyLabel(this.fedUpdateInfo.urgency)
+                      + '；对方忙时会等空闲，critical 才打断）'
+                    : '';
+                if (!confirm('把本机当前版本推给「' + name + '」？' + what
+                             + '\n应用时那台机器网页会短暂中断（终端会话不断），失败会自动回滚。')) { return; }
                 this.fedUpdating = Object.assign({}, this.fedUpdating, { [r.id]: true });
                 this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [r.id]: '推送中…' });
                 try {

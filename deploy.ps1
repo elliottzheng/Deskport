@@ -206,6 +206,10 @@ $pyFiles = @('app.py', 'sessiond.py', 'watchdog.py') + (Get-ChildItem (Join-Path
 & $py -m py_compile @pyFiles
 if ($LASTEXITCODE -ne 0) { Say 'py_compile failed'; exit 1 }
 
+Say 'update summary check...'
+& $py (Join-Path $src 'tools\check_update_summary.py') (Join-Path $src 'update-summary.json')
+if ($LASTEXITCODE -ne 0) { Say 'update summary check failed'; exit 1 }
+
 if (Get-Command node -ErrorAction SilentlyContinue) {
     Say 'node --check...'
     foreach ($js in Get-ChildItem (Join-Path $src 'frontend\assets\js\*.js')) {

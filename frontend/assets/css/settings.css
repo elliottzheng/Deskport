@@ -69,6 +69,10 @@
 .fed-update-build { font-size: 12px; color: var(--text-3); }
 .fed-update-build code { font-family: var(--mono); color: var(--text-2); }
 .fed-update-build em { font-style: normal; margin-left: 6px; color: var(--text-3); }
+.fed-urgency { margin-left: 8px; padding: 1px 8px; border-radius: 10px; font-size: 11px; }
+.fed-urgency.is-critical { background: var(--err-bg); color: var(--err); }
+.fed-urgency.is-normal { background: var(--brand-bg); color: var(--brand); }
+.fed-urgency.is-optional { background: var(--bg-2); color: var(--text-3); }
 .settings-warn {
     margin-top: var(--sp-2); padding: 10px 12px; border-radius: var(--radius-s);
     background: var(--bg-2); border-left: 3px solid var(--warn); color: var(--text-2);

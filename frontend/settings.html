@@ -489,6 +489,10 @@
                     {{ fedUpdating[r.id] ? '推送中…' : '推送本机版本' }}
                 </button>
             </div>
+            <p class="settings-hint fed-delta" v-if="remoteDelta(r)">
+                <b>这次更新带给它：</b>{{ fedUpdateInfo.title }}<code class="fed-urgency" :class="'is-' + fedUpdateInfo.urgency">{{ urgencyLabel(fedUpdateInfo.urgency) }}</code><br>
+                {{ fedUpdateInfo.summary }}
+            </p>
             <p class="settings-hint" v-if="fedUpdateMsg[r.id]">{{ fedUpdateMsg[r.id] }}</p>
         </div>
         <button type="button" class="btn btn-secondary settings-submit" @click="addRemote">添加一台机器</button>
