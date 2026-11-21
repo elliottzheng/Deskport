@@ -48,8 +48,19 @@ def pinsRoute():
     paths = pins.get('pins')
     if not isinstance(paths, list):
         return jsonify({'error': 'pins 应为列表'}), 400
-    clean = [{'path': p.get('path'), 'label': p.get('label') or os.path.basename(p.get('path') or '') or p.get('path')}
-             for p in paths if isinstance(p, dict) and p.get('path')]
+    # 联邦 pin: 条目可带 machine（联邦成员 id，空/缺 = 本机）。数据只存
+    # hub 本机，成员端不需要任何新端点；machine 仅在是非空字符串时保留，
+    # 其余形态（数字/空白）一律视作本机，与旧条目（无该字段）同型。
+    clean = []
+    for p in paths:
+        if not (isinstance(p, dict) and p.get('path')):
+            continue
+        entry = {'path': p.get('path'),
+                 'label': p.get('label') or os.path.basename(p.get('path') or '') or p.get('path')}
+        machine = p.get('machine')
+        if isinstance(machine, str) and machine.strip():
+            entry['machine'] = machine.strip()
+        clean.append(entry)
     _savePins(clean)
     return jsonify({'ok': True, 'pins': clean})
 

@@ -63,6 +63,7 @@ class DestStub(BaseHTTPRequestHandler):
     SRC_BASE = ''
     FETCHED = None          # 直连拉到的字节
     UPLOADED = False        # hub 是否对它做过中转上传
+    BROWSES = []            # 收到的目录浏览请求（A3 目标文件夹选择走 browse 转发）
 
     def do_GET(self):
         if self.headers.get('X-Deskport-Token') != DestStub.TOKEN:
@@ -72,6 +73,17 @@ class DestStub(BaseHTTPRequestHandler):
             if DestStub.VISIBLE is not None:
                 body['visiblePeers'] = DestStub.VISIBLE
             return self._json(body)
+        if self.path.startswith('/api/files?'):
+            # 目标机器的目录列表（「发送到…」对话框下拉浏览的就是这些）
+            DestStub.BROWSES.append(self.path)
+            return self._json({'currentPath': 'D:\\inbox', 'parentPath': 'D:\\',
+                               'entries': [
+                                   {'name': 'docs', 'path': 'D:\\inbox\\docs',
+                                    'type': 'folder', 'size': 0, 'mtime': 1700000000,
+                                    'hidden': False, 'system': False, 'readonly': False},
+                                   {'name': 'D:', 'path': 'D:\\', 'type': 'drive',
+                                    'size': 0, 'mtime': 0, 'hidden': False,
+                                    'system': False, 'readonly': False}]})
         return self._json({'error': 'not found'}, 404)
 
     def do_POST(self):
@@ -254,6 +266,30 @@ def test_local_to_member_push_succeeds(peers, monkeypatch, tmp_path):
     assert r.status_code == 200
     assert r.get_json()['via'] == ''          # 本机→成员不标中转
     assert DestStub.UPLOADED
+
+
+def test_relay_dest_folder_picker_browses_dest_machine(peers, monkeypatch):
+    """A3「发送到…」目标文件夹可选：对话框对目标机器 browse 目录走同一
+    联邦转发 — 成员令牌带上、machine 参数剥掉、folder/drive 条目可选。"""
+    srcBase, destBase = peers
+    from modules import federation
+    monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
+    monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
+    monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
+    monkeypatch.setattr(config, 'getFederationToken', lambda: FED_TOKEN)
+    app, _ = create_app()
+    app.config.update(TESTING=True)
+    DestStub.BROWSES = []
+    with app.test_client() as hub:
+        with hub.session_transaction() as sess:
+            sess['authenticated'] = True
+        r = hub.get('/api/files?path=D%3A%5Cinbox&machine=dest')
+    assert r.status_code == 200
+    data = r.get_json()
+    assert {e['type'] for e in data['entries']} == {'folder', 'drive'}
+    assert all({'name', 'path', 'type'} <= set(e) for e in data['entries'])
+    assert len(DestStub.BROWSES) == 1                      # 转发到的是目标机器
+    assert 'machine=' not in DestStub.BROWSES[0]           # machine 参数已剥
 
 
 def test_summary_reports_visible_peers_without_token(monkeypatch):
