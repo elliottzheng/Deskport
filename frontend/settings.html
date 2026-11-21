@@ -22,6 +22,20 @@
         </div>
     </div>
 
+    <div class="settings-layout">
+        <nav class="settings-nav" aria-label="设置分组">
+            <a class="settings-nav-link" href="#grp-general">常规</a>
+            <a class="settings-nav-link" href="#grp-inbox">收件箱</a>
+            <a class="settings-nav-link" href="#grp-fed">多机联邦</a>
+            <a class="settings-nav-link" href="#grp-update">联邦更新</a>
+            <a class="settings-nav-link" href="#grp-roots">可写目录</a>
+            <a class="settings-nav-link" href="#grp-feedback">反馈</a>
+            <a class="settings-nav-link" href="#grp-devices">设备与上传</a>
+            <a class="settings-nav-link" href="#grp-access">能力权限</a>
+        </nav>
+
+        <div class="settings-body">
+    <section class="settings-group" id="grp-general">
     <div class="card settings-card">
         <div class="card-title">修改访问密码</div>
         <p class="settings-note">修改后所有已登录设备（含当前这台）都需要用新密码重新登录。</p>
@@ -44,6 +58,34 @@
         </button>
     </div>
 
+    <div class="card settings-card">
+        <div class="card-title">品牌名称</div>
+        <p class="settings-note">显示在顶栏、登录页和 PWA 名称；保存后刷新页面生效。</p>
+        <input class="input" v-model.trim="brandName" maxlength="24" placeholder="Deskport" spellcheck="false">
+        <p v-if="brandError" class="load-error" style="margin-top:12px">{{ brandError }}</p>
+        <p v-if="brandOk" class="settings-ok">{{ brandOk }}</p>
+        <button class="btn btn-primary settings-submit" @click="saveBrand" :disabled="brandBusy">
+            {{ brandBusy ? '保存中…' : '保存品牌名称' }}
+        </button>
+    </div>
+
+    <div class="card settings-card">
+        <div class="card-title">备份</div>
+        <p class="settings-note">打包 config.json 与状态目录（SSH 主机、审计、令牌等），不含缩略图缓存。</p>
+        <a class="btn btn-secondary settings-submit settings-download" href="/api/backup">导出备份</a>
+    </div>
+
+    <div class="card settings-card">
+        <div class="card-title">说明</div>
+        <ul class="settings-list">
+            <li>密码保存在目标机的 <code>config.json</code> 里，不经过任何第三方服务。</li>
+            <li>修改成功后旧会话立即失效，页面会跳到登录页。</li>
+            <li>忘记密码时，需要在电脑上直接编辑 <code>config.json</code> 的 <code>password</code> 字段并重启服务。</li>
+        </ul>
+    </div>
+    </section>
+
+    <section class="settings-group" id="grp-inbox">
     <div class="card settings-card">
         <div class="card-title">收件箱扫描</div>
         <p class="settings-note">默认关闭。开启后「文件 → 收件箱」会扫描下列目录；目录留空则使用软件默认目录（下载/桌面/Documents 微信 QQ）。</p>
@@ -78,141 +120,193 @@
             {{ inboxBusy ? '保存中…' : '保存收件箱设置' }}
         </button>
     </div>
+    </section>
 
+    <section class="settings-group" id="grp-fed">
     <div class="card settings-card">
-        <div class="card-title">登录设备</div>
-        <p class="settings-note">手机 App 用访问密码登录后，会在这里留下设备令牌——它只能往手机上传目录传文件，不能远程执行。丢了设备就在这里吊销；同一设备名重新登录会替换旧令牌。令牌只在登录时返回一次，这里不会显示。</p>
+        <div class="card-title">多机联邦</div>
+        <p class="settings-note">把其他电脑上的同款实例加进来：终端页新建会话时可选在那台机器上开，它的会话也会出现在侧栏；它挂载的外部应用（如远窗）也会自动出现在本机导航里——接不接受哪台机器的终端/应用，由下面的开关和白名单决定。本机令牌用于被别的机器添加。</p>
 
-        <div class="settings-dir" v-for="d in devices" :key="d.id">
-            <div class="device-row">
-                <span class="device-name">{{ d.name }}</span>
-                <span class="device-meta">签发 {{ d.createdAt || '-' }} · 最后使用 {{ d.lastUsedAt || '从未' }} · IP {{ d.lastIp || '-' }} · 仅上传</span>
-            </div>
-            <button type="button" class="btn btn-ghost settings-dir-remove" @click="revokeDevice(d)">吊销</button>
+        <label class="field-label">本机联邦令牌</label>
+        <div class="fed-token-row">
+            <input class="input" v-model="fedToken" placeholder="留空 = 不允许被其他机器连接"
+                   spellcheck="false" autocomplete="off">
+            <button type="button" class="btn btn-secondary" @click="genToken">生成</button>
+            <button type="button" class="btn btn-secondary" @click="copyToken">复制</button>
         </div>
-        <p class="settings-hint" v-if="!devices.length">还没有设备登录过：手机 App 用访问密码登录后会出现在这里。</p>
-
-        <p v-if="deviceError" class="load-error" style="margin-top:12px">{{ deviceError }}</p>
-        <p v-if="deviceOk" class="settings-ok">{{ deviceOk }}</p>
-    </div>
-
-    <div class="card settings-card" id="agent-tokens-card">
-        <div class="card-title">智能体令牌</div>
-        <p class="settings-note">给外部智能体（AI 程序）用的长效令牌：持令牌即可按权限档位执行命令、读写文件、建任务。明文只在新建成功时显示一次，之后这里只看得到名称与权限——丢了就吊销重发，服务端只存 SHA-256 哈希。</p>
-
-        <div class="agent-token-row" v-for="t in agentTokens" :key="t.id" :id="'agent-token-' + t.id">
-            <span class="agent-token-name">{{ t.name }}</span>
-            <span class="agent-token-scope" :class="{ 'agent-token-full': !t.scopes || !t.scopes.length }">{{ scopeText(t) }}</span>
-            <span class="agent-token-meta">签发 {{ t.createdAt || '-' }}</span>
-            <button type="button" class="btn btn-ghost settings-dir-remove" @click="revokeAgentToken(t)">吊销</button>
-        </div>
-        <p class="settings-hint" id="agent-tokens-empty" v-if="!agentTokens.length">还没有智能体令牌，点下面新建。</p>
-
-        <div class="settings-subhead">新建</div>
-        <input class="input" id="agent-token-name" v-model.trim="newTokenName"
-               placeholder="名称，如 Kimi Code（1-24 字符，不可重名）" maxlength="24" spellcheck="false">
-        <label class="field-label">权限</label>
-        <select class="select" id="agent-token-scope" v-model="newTokenScope">
-            <option value="">全权（可执行命令、读写文件、建任务）</option>
-            <option value="upload+share">上传与派活（投文件、建任务，不能执行命令）</option>
-            <option value="share">仅派活（只能建任务/投附件）</option>
-        </select>
-        <p class="settings-hint settings-warn" id="agent-token-scope-warn" v-if="!newTokenScope">
-            全权令牌等同于把这台机器的完整控制权交给持有者：它能执行任意命令、读写任意文件。请只签发给自己的程序，并妥善保管明文。
-        </p>
-
-        <p v-if="agentTokenError" class="load-error" style="margin-top:12px">{{ agentTokenError }}</p>
-        <button type="button" class="btn btn-primary settings-submit" id="agent-token-create"
-                @click="createAgentToken" :disabled="agentTokenBusy">
-            {{ agentTokenBusy ? '签发中…' : '签发令牌' }}
+        <p class="settings-hint">对方设置页的「远端机器」里填这个令牌。它等同于本机 API 的完整控制权，别外传。</p>
+        <button class="btn btn-primary settings-submit" @click="saveToken" :disabled="fedBusy">
+            {{ fedBusy ? '保存中…' : '保存本机令牌' }}
         </button>
 
-        <div class="agent-token-plain settings-warn" id="agent-token-plain" v-if="plainToken">
-            <p class="agent-token-plain-title">新令牌「{{ plainToken.name }}」已签发，明文只显示这一次，关闭后不再显示：</p>
-            <div class="fed-token-row">
-                <input class="input" id="agent-token-plaintext" :value="plainToken.token" readonly
-                       spellcheck="false" autocomplete="off" @focus="$event.target.select()">
-                <button type="button" class="btn btn-secondary" id="agent-token-copy" @click="copyPlainToken">{{ plainCopied || '复制' }}</button>
+        <div class="settings-subhead">邀请加入（作为 hub）</div>
+        <p class="settings-hint">新机器在自己设置页「加入联邦」里填本机地址 + 邀请码即可入联，不用再手工抄地址抄令牌。邀请码 30 分钟有效、用一次即作废；重新生成会吊销旧码。成员地址由它的敲门连接自动确定（多网卡也选得对），本机必须能直接回连它——走公网隧道敲门的会被拒绝。</p>
+        <div class="fed-token-row" v-if="joinInvite">
+            <code class="join-code">{{ joinInvite.code }}</code>
+            <button type="button" class="btn btn-secondary" @click="copyInvite">复制邀请文本</button>
+            <button type="button" class="btn btn-ghost" @click="revokeInvite">作废</button>
+        </div>
+        <p class="settings-hint" v-if="joinInvite">剩余约 {{ inviteMinutes }} 分钟。请让成员用内网/组网地址敲门。</p>
+        <div class="fed-token-row" v-else>
+            <button type="button" class="btn btn-secondary" @click="genInvite" :disabled="joinBusy">{{ joinBusy ? '生成中…' : '生成邀请码' }}</button>
+        </div>
+        <p v-if="joinMsg" class="settings-ok">{{ joinMsg }}</p>
+
+        <div class="settings-subhead">远端机器</div>
+        <div class="fed-remote" v-for="(r, i) in fedRemotes" :key="r.id" :id="'fed-remote-' + r.id">
+            <div class="fed-remote-head">
+                <span class="fed-remote-idx">{{ i + 1 }} · {{ r.id }}</span>
+                <span class="fed-remote-actions">
+                    <span class="fed-mode" :id="'fed-remote-' + r.id + '-mode'"
+                          :class="!r.files ? 'fed-mode-none' : (r.filesWrite ? 'fed-mode-write' : 'fed-mode-read')">{{ remoteMode(r) }}</span>
+                    <button type="button" class="btn btn-ghost" @click="fedRemotes.splice(i, 1)">删除</button>
+                </span>
             </div>
-            <p class="settings-hint">服务端只保存了它的 SHA-256 哈希；泄露或遗失只能吊销重发，找不回来。</p>
-            <button type="button" class="btn btn-ghost settings-submit" id="agent-token-plain-close" @click="plainToken = null; plainCopied = ''">关闭，不再显示</button>
+            <input class="input" v-model.trim="r.name" placeholder="名称，如 B 机" maxlength="24" spellcheck="false">
+            <input class="input" v-model.trim="r.base" placeholder="地址，如 http://10.126.126.3:6789" spellcheck="false">
+            <input class="input" v-model.trim="r.token" placeholder="对方的本机联邦令牌" spellcheck="false">
+            <label class="fed-check">
+                <input type="checkbox" v-model="r.terminal"> 接受它的终端会话
+            </label>
+            <label class="fed-check">
+                <input type="checkbox" v-model="r.files" @change="syncFiles(r)"> 允许浏览它的文件
+            </label>
+            <label class="fed-check" :class="{ 'fed-check-off': !r.files }">
+                <input type="checkbox" v-model="r.filesWrite" :disabled="!r.files"
+                       :id="'fed-remote-' + r.id + '-write'"> 允许写它的文件（改 / 传 / 移入回收站）
+            </label>
+            <label class="fed-check fed-check-strong">
+                <input type="checkbox" :checked="r.files && r.filesWrite"
+                       :id="'fed-remote-' + r.id + '-full'"
+                       @change="toggleFullAccess(r, $event.target.checked)">
+                完全访问（一次勾上「浏览 + 写入」）
+            </label>
+            <div class="fed-update-row">
+                <span class="settings-hint">对方那层（可写目录）也要放开，才真能写</span>
+                <button type="button" class="btn btn-secondary"
+                        :id="'fed-remote-' + r.id + '-grant'"
+                        :disabled="grantBusy[r.id]" @click="grantFullAccess(r)">
+                    {{ grantBusy[r.id] ? '处理中…' : '一键完全访问（含对方授权）' }}
+                </button>
+            </div>
+            <p class="settings-hint" v-if="grantMsg[r.id]">{{ grantMsg[r.id] }}</p>
+            <p class="settings-hint" v-if="r.files && r.filesWrite">可写：写请求会转发到那台机器，还要它在自己的「联邦可写目录」里放行落点，否则 403。关闭后立刻退回只读。</p>
+            <p class="settings-hint" v-else-if="r.files">只读：可以浏览、下载它的文件，写请求不转发。</p>
+            <label class="field-label">接受它的外部应用（逗号分隔应用 id，<code>*</code> = 全部，留空 = 不接）</label>
+            <input class="input" v-model.trim="r.appsText" placeholder="如 yuanchuang；多个用逗号隔开" spellcheck="false">
+            <p class="settings-hint" v-if="fedDiscovered[r.id] && fedDiscovered[r.id].length">
+                它当前广播: {{ fedDiscovered[r.id].join('、') }}
+            </p>
+            <p class="settings-hint" v-else>它当前没有广播外部应用（或按白名单全部被拒）。</p>
+            <div class="fed-update-row">
+                <span class="fed-update-build">构建：<code>{{ remoteBuild(r) || '未知' }}</code>
+                    <em v-if="remoteUpdateHint(r)">{{ remoteUpdateHint(r) }}</em></span>
+                <button type="button" class="btn btn-secondary"
+                        :id="'fed-remote-' + r.id + '-update'"
+                        :disabled="fedUpdating[r.id] || !remoteBuild(r) || remoteUpdateHint(r) === '对方没开联邦更新（那台机器的设置页里打开）'"
+                        @click="pushUpdate(r)">
+                    {{ fedUpdating[r.id] ? '推送中…' : '推送本机版本' }}
+                </button>
+            </div>
+            <p class="settings-hint fed-delta" v-if="remoteDelta(r)">
+                <b>这次更新带给它：</b>{{ fedUpdateInfo.title }}<code class="fed-urgency" :class="'is-' + fedUpdateInfo.urgency">{{ urgencyLabel(fedUpdateInfo.urgency) }}</code><br>
+                {{ fedUpdateInfo.summary }}
+            </p>
+            <p class="settings-hint" v-if="fedUpdateMsg[r.id]">{{ fedUpdateMsg[r.id] }}</p>
+        </div>
+        <button type="button" class="btn btn-secondary settings-submit" @click="addRemote">添加一台机器</button>
+        <p v-if="fedError" class="load-error" style="margin-top:12px">{{ fedError }}</p>
+        <p v-if="fedOk" class="settings-ok">{{ fedOk }}</p>
+        <button class="btn btn-primary settings-submit" @click="saveRemotes" :disabled="fedBusy">
+            {{ fedBusy ? '保存中…' : '保存远端列表' }}
+        </button>
+    </div>
+
+    <div class="card settings-card" id="fed-join-card">
+        <div class="card-title">加入联邦（作为成员）</div>
+        <p class="settings-note">拿着另一台机器生成的邀请码，把本机挂进它的联邦：填对方的 hub 地址和邀请码即可，不用在那边手工填本机地址和令牌。加入后仍是它主动拉取本机，本机不记它的地址、不回连。缺省只接终端；文件/应用等消费策略由对方主人在它的设置页开启。本机联邦令牌空着时无法加入（先在上面生成本机令牌）。</p>
+        <label class="field-label">hub 地址</label>
+        <input class="input" v-model.trim="joinHub" placeholder="如 http://10.126.126.2:8000（用内网/组网地址，别用公网隧道）" spellcheck="false" id="fed-join-hub">
+        <label class="field-label">邀请码</label>
+        <input class="input" v-model.trim="joinCode" placeholder="hub 主人设置页生成的一次性邀请码" spellcheck="false" id="fed-join-code" autocomplete="off">
+        <label class="field-label">本机在对方那里的 id（小写字母/数字/-/_，≤20 位）</label>
+        <input class="input" v-model.trim="joinId" placeholder="如 win4710" spellcheck="false" id="fed-join-id">
+        <label class="field-label">显示名称（≤24 字符）</label>
+        <input class="input" v-model.trim="joinName" placeholder="如 i7-4710MQ" spellcheck="false" id="fed-join-name">
+        <button class="btn btn-primary settings-submit" @click="joinFederation"
+                :disabled="joinBusy || !joinFedTokenOk"
+                :title="joinFedTokenOk ? '' : '先在上面生成并保存本机联邦令牌'">
+            {{ joinBusy ? '敲门中…' : '加入对方联邦' }}
+        </button>
+        <p v-if="joinMsg" class="settings-ok" style="margin-top:12px">{{ joinMsg }}</p>
+        <p v-if="joinError" class="load-error" style="margin-top:12px">{{ joinError }}</p>
+    </div>
+    </section>
+
+    <section class="settings-group" id="grp-update">
+    <div class="card settings-card" id="fed-update-card">
+        <div class="card-title">联邦更新</div>
+        <p class="settings-note">本机作为成员时，允许别的 Deskport 把它<b>当前那一版代码</b>推过来并重启：先备份再覆盖，起不来自动回滚；<code>config.json</code>、<code>.venv</code>、日志与状态目录永不进包。缺省关闭——默认收包等于默认被远程改代码。</p>
+        <label class="fed-check">
+            <input type="checkbox" v-model="updEnabled" id="fed-update-enabled"> 接受联邦推送更新并重启
+        </label>
+        <label class="field-label">自拉源（可选，zip 直链；GitHub zipball 也行）</label>
+        <input class="input" v-model.trim="updSource" placeholder="https://…/archive/refs/heads/main.zip"
+               spellcheck="false" id="fed-update-source">
+        <p class="settings-hint">本机构建：<code>{{ fedHubBuild || '未知' }}</code>。自拉源留空 = 只收中枢推送；填了也不会自动定时拉，需中枢或你自己触发（下一步再做定时）。</p>
+        <p v-if="updMsg" class="settings-ok">{{ updMsg }}</p>
+        <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
+            {{ updBusy ? '保存中…' : '保存联邦更新设置' }}
+        </button>
+    </div>
+    </section>
+
+    <section class="settings-group" id="grp-roots">
+    <div class="card settings-card" id="fed-roots-card">
+        <div class="card-title">联邦可写目录</div>
+        <p class="settings-note">本机作为成员时，别的电脑通过「多机联邦」写本机文件，落点必须真实落在这里的某个目录内（本地路径先 <code>realpath</code> 再比较，软链与 <code>..</code> 逃逸都算越界；UNC 只做文本归一，不触网）。<strong>空列表 = 带 <code>X-Deskport-From</code> 的联邦转发写一律 403</strong>；本机自己的文件操作和只读浏览都不受这里限制。保存后立即生效，无需重启。</p>
+
+        <label class="fed-check fed-check-strong" id="fed-allow-all">
+            <input type="checkbox" v-model="fedAllowAll" @change="saveAllowAll">
+            允许联邦成员<strong>完全访问本机文件</strong>（不限目录，勾选即生效）
+        </label>
+        <p class="settings-hint settings-warn" id="fed-allow-all-warn" v-if="fedAllowAll">
+            已放开：任何持有本机联邦令牌的机器都能读写本机任意位置（设备路径与相对路径仍拒绝）。
+            这就是「完全文件访问」，下面的目录列表从此不再生效。
+        </p>
+        <p class="settings-hint" v-else>没开完全访问时，写请求必须落在下面的「联邦可写目录」内；只读浏览不受这两处影响。</p>
+
+        <div class="settings-dir" v-for="(p, i) in fedRoots" :key="p">
+            <code>{{ prettyPath(p) }}</code>
+            <button type="button" class="btn btn-ghost settings-dir-remove" @click="removeFedRoot(i)">移除</button>
         </div>
 
-        <p v-if="agentTokenOk" class="settings-ok">{{ agentTokenOk }}</p>
-    </div>
-
-    <div class="card settings-card" id="leads-card">
-        <div class="card-title">主管</div>
-        <p class="settings-note">主管是指挥链里的纵向节点：把一个令牌绑到主管上，用该令牌建的任务就记它的归属——审计分得清"谁派了谁"。停用主管只拦新建任务，已有任务不受影响。</p>
-
-        <p class="settings-hint" id="leads-loading" v-if="leadsState === 'loading'">正在加载主管列表…</p>
-        <p class="settings-hint settings-warn" id="leads-error" v-else-if="leadsState === 'error'">
-            主管列表没加载出来，暂时看不到已有主管——不要据此认为没有主管。请刷新页面重试。
+        <p class="settings-hint" id="fed-roots-loading" v-if="fedRootsState === 'loading'">正在加载可写目录…</p>
+        <p class="settings-hint settings-warn" id="fed-roots-error" v-else-if="fedRootsState === 'error'">
+            可写目录没加载出来，暂时无法判断是空还是非空——不要据此认为联邦写已经全拒或已经开启。此时保存会用空列表覆盖现有配置，所以保存按钮先禁用；请刷新页面重试。
         </p>
-        <template v-else-if="leadsState === 'ok'">
-            <p class="settings-hint" id="leads-empty" v-if="!leads.length">还没有主管。主管用来给令牌记归属：先在上面「智能体令牌」签发一个令牌，再在下面建主管把它绑上去。</p>
+        <p class="settings-hint settings-warn" id="fed-roots-empty" v-else-if="!fedRoots.length">
+            当前可写目录为空：带 <code>X-Deskport-From</code> 的联邦转发写请求一律 403（这不是配错了）。本机自己的文件操作、不带该头的请求、以及只读浏览都不受影响。要允许别的机器写入，请添加目录并保存。
+        </p>
+        <p class="settings-hint" id="fed-roots-count" v-else-if="fedAllowAll">已配置 {{ fedRoots.length }} 个目录，但完全访问开关开着，暂不生效（关掉开关即恢复）。</p>
+        <p class="settings-hint" id="fed-roots-count" v-else>已配置 {{ fedRoots.length }} 个可写目录；落点不在这些目录内的联邦转发写请求一律 403。</p>
 
-            <div class="leads-row" v-for="l in leads" :key="l.id" :id="'lead-' + l.id">
-                <div class="leads-row-head">
-                    <span class="leads-name">{{ l.name }}</span>
-                    <span class="agent-token-scope" :class="{ 'agent-token-full': l.status === 'active' }">{{ l.statusText }}</span>
-                    <span class="agent-token-meta">{{ l.kind }}</span>
-                </div>
-                <p class="settings-hint" v-if="l.project">项目：{{ l.project }}</p>
-                <p class="settings-hint" :id="'lead-meta-' + l.id">
-                    任务 {{ l.total }} · 在跑 {{ l.running }} · 等待 {{ l.waiting }} · {{ l.lastSeenText }}
-                </p>
-                <div class="leads-tokens" v-if="l.tokens.length">
-                    <span class="agent-token-scope" v-for="tn in l.tokens" :key="tn">{{ tn }}
-                        <button type="button" class="btn btn-ghost leads-action-btn" @click="unbindToken(l, tn)">解绑</button>
-                    </span>
-                </div>
-                <div class="leads-actions">
-                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status === 'active'" @click="setLeadStatus(l, 'paused')">暂停</button>
-                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status === 'paused'" @click="setLeadStatus(l, 'active')">恢复</button>
-                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status !== 'retired'" @click="setLeadStatus(l, 'retired')">停用</button>
-                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="!l.total && !l.tokens.length" @click="deleteLead(l)">删除</button>
-                </div>
-                <div class="settings-dir-add" v-if="bindable(agentTokens, l.id).length">
-                    <select class="select" v-model="leadBindChoice[l.id]" :id="'lead-bind-' + l.id">
-                        <option value="">选择要绑定的令牌…</option>
-                        <option v-for="t in bindable(agentTokens, l.id)" :key="t.id" :value="t.id">{{ t.name }}</option>
-                    </select>
-                    <button type="button" class="btn btn-secondary leads-action-btn" @click="bindToken(l)">绑定</button>
-                </div>
-                <div class="leads-inbox">
-                    <button type="button" class="btn btn-ghost leads-action-btn" @click="toggleInbox(l)">{{ l.inboxOpen ? '收起收件箱' : '收件箱' }}</button>
-                    <p class="settings-hint" v-if="l.inboxOpen && l.inboxState === 'loading'">正在加载收件箱…</p>
-                    <p class="settings-hint settings-warn" v-if="l.inboxOpen && l.inboxState === 'error'">{{ l.inboxError }}</p>
-                    <template v-if="l.inboxOpen && l.inboxState === 'ok'">
-                        <p class="settings-hint" v-if="!l.inbox.length">收件箱为空</p>
-                        <div class="leads-inbox-row" v-for="e in l.inbox" :key="e.seq">
-                            <span class="leads-inbox-badge" v-if="e.announce">系统公告</span>
-                            <span class="leads-inbox-kind">{{ e.kindText }}</span>
-                            <span class="leads-inbox-text">{{ e.text }}</span>
-                            <span class="leads-inbox-at">{{ e.atText }}</span>
-                        </div>
-                    </template>
-                </div>
-            </div>
+        <div class="settings-dir-add" v-if="!fedAllowAll">
+            <input class="input" id="fed-root-input" v-model.trim="newFedRoot"
+                   placeholder="如 E:\共享\给中枢" @keyup.enter="addFedRoot" spellcheck="false">
+            <button type="button" class="btn btn-secondary" @click="addFedRoot">添加</button>
+        </div>
 
-            <div class="settings-subhead">新建</div>
-            <input class="input" id="lead-name" v-model.trim="newLeadName"
-                   placeholder="名称，如 talent（1-24 字符，不可重名）" maxlength="24" spellcheck="false">
-            <input class="input" id="lead-project" v-model.trim="newLeadProject"
-                   placeholder="项目标签，可空（≤40 字符）" maxlength="40" spellcheck="false">
-            <p v-if="leadsError" class="load-error" style="margin-top:12px">{{ leadsError }}</p>
-            <button type="button" class="btn btn-primary settings-submit" id="lead-create"
-                    @click="createLead" :disabled="leadsBusy">
-                {{ leadsBusy ? '处理中…' : '建主管' }}
-            </button>
-            <p class="settings-hint" id="lead-howto">
-                建成后怎么用：① 在上面「智能体令牌」卡片签发一个令牌；② 回到本卡片，在这个主管行里选它、点「绑定」；③ 把接入手册地址和该令牌交给对方——它建的任务就会记在这个主管名下。类型暂为「外部接入」，一键建托管主管在后续批次。
-            </p>
-            <p v-if="leadsOk" class="settings-ok">{{ leadsOk }}</p>
-        </template>
+        <p v-if="rootsError" class="load-error" style="margin-top:12px">{{ rootsError }}</p>
+        <p v-if="rootsOk" class="settings-ok">{{ rootsOk }}</p>
+        <button class="btn btn-primary settings-submit" id="fed-roots-save" @click="saveRoots"
+                :disabled="rootsBusy || fedRootsState !== 'ok'">
+            {{ rootsBusy ? '保存中…' : '保存可写目录' }}
+        </button>
     </div>
+    </section>
 
+    <section class="settings-group" id="grp-feedback">
     <div class="card settings-card" id="feedback-card">
         <div class="card-title">反馈</div>
         <p class="settings-note">用户与智能体提的反馈都在这里处理：待受理优先，超过 24 小时没人受理会标红。详情里是提交时的整封信封（只读）、截图、操作轨迹与评论——处理者在这里受理、追问、流转，提交者在反馈面板的「我的反馈」里看进度。</p>
@@ -356,6 +450,184 @@
             </div>
         </template>
     </div>
+    </section>
+
+    <section class="settings-group" id="grp-devices">
+    <div class="card settings-card">
+        <div class="card-title">登录设备</div>
+        <p class="settings-note">手机 App 用访问密码登录后，会在这里留下设备令牌——它只能往手机上传目录传文件，不能远程执行。丢了设备就在这里吊销；同一设备名重新登录会替换旧令牌。令牌只在登录时返回一次，这里不会显示。</p>
+
+        <div class="settings-dir" v-for="d in devices" :key="d.id">
+            <div class="device-row">
+                <span class="device-name">{{ d.name }}</span>
+                <span class="device-meta">签发 {{ d.createdAt || '-' }} · 最后使用 {{ d.lastUsedAt || '从未' }} · IP {{ d.lastIp || '-' }} · 仅上传</span>
+            </div>
+            <button type="button" class="btn btn-ghost settings-dir-remove" @click="revokeDevice(d)">吊销</button>
+        </div>
+        <p class="settings-hint" v-if="!devices.length">还没有设备登录过：手机 App 用访问密码登录后会出现在这里。</p>
+
+        <p v-if="deviceError" class="load-error" style="margin-top:12px">{{ deviceError }}</p>
+        <p v-if="deviceOk" class="settings-ok">{{ deviceOk }}</p>
+    </div>
+
+    <div class="card settings-card">
+        <div class="card-title">上传目标</div>
+        <p class="settings-note">手机 App 上传时可选的落盘位置。内置「手机上传」指向手机上传目录，不能删除；自定义目标只会把名称下发给 App，目录本身不出这台电脑。</p>
+
+        <div class="settings-dir">
+            <div class="device-row">
+                <span class="device-name">手机上传（内置）</span>
+                <span class="device-meta" v-if="phonePath">{{ prettyPath(phonePath) }}</span>
+            </div>
+        </div>
+
+        <div class="fed-remote" v-for="(t, i) in uploadTargets" :key="t.id || i">
+            <div class="fed-remote-head">
+                <span class="fed-remote-idx">{{ i + 1 }}</span>
+                <button type="button" class="btn btn-ghost" @click="uploadTargets.splice(i, 1)">删除</button>
+            </div>
+            <input class="input" v-model.trim="t.name" placeholder="名称（App 里显示），如 教研资料" maxlength="24" spellcheck="false">
+            <input class="input" v-model.trim="t.path" placeholder="本机绝对目录，如 D:\资料" spellcheck="false">
+        </div>
+        <button type="button" class="btn btn-secondary settings-submit" @click="addUploadTarget">添加一个目标</button>
+
+        <p v-if="utError" class="load-error" style="margin-top:12px">{{ utError }}</p>
+        <p v-if="utOk" class="settings-ok">{{ utOk }}</p>
+        <button class="btn btn-primary settings-submit" @click="saveUploadTargets" :disabled="utBusy">
+            {{ utBusy ? '保存中…' : '保存上传目标' }}
+        </button>
+    </div>
+    </section>
+
+    <section class="settings-group" id="grp-access">
+    <div class="card settings-card" id="agent-tokens-card">
+        <div class="card-title">智能体令牌</div>
+        <p class="settings-note">给外部智能体（AI 程序）用的长效令牌：持令牌即可按权限档位执行命令、读写文件、建任务。明文只在新建成功时显示一次，之后这里只看得到名称与权限——丢了就吊销重发，服务端只存 SHA-256 哈希。</p>
+
+        <div class="agent-token-row" v-for="t in agentTokens" :key="t.id" :id="'agent-token-' + t.id">
+            <span class="agent-token-name">{{ t.name }}</span>
+            <span class="agent-token-scope" :class="{ 'agent-token-full': !t.scopes || !t.scopes.length }">{{ scopeText(t) }}</span>
+            <span class="agent-token-meta">签发 {{ t.createdAt || '-' }}</span>
+            <button type="button" class="btn btn-ghost settings-dir-remove" @click="revokeAgentToken(t)">吊销</button>
+        </div>
+        <p class="settings-hint" id="agent-tokens-empty" v-if="!agentTokens.length">还没有智能体令牌，点下面新建。</p>
+
+        <div class="settings-subhead">新建</div>
+        <input class="input" id="agent-token-name" v-model.trim="newTokenName"
+               placeholder="名称，如 Kimi Code（1-24 字符，不可重名）" maxlength="24" spellcheck="false">
+        <label class="field-label">权限</label>
+        <select class="select" id="agent-token-scope" v-model="newTokenScope">
+            <option value="">全权（可执行命令、读写文件、建任务）</option>
+            <option value="upload+share">上传与派活（投文件、建任务，不能执行命令）</option>
+            <option value="share">仅派活（只能建任务/投附件）</option>
+        </select>
+        <p class="settings-hint settings-warn" id="agent-token-scope-warn" v-if="!newTokenScope">
+            全权令牌等同于把这台机器的完整控制权交给持有者：它能执行任意命令、读写任意文件。请只签发给自己的程序，并妥善保管明文。
+        </p>
+
+        <p v-if="agentTokenError" class="load-error" style="margin-top:12px">{{ agentTokenError }}</p>
+        <button type="button" class="btn btn-primary settings-submit" id="agent-token-create"
+                @click="createAgentToken" :disabled="agentTokenBusy">
+            {{ agentTokenBusy ? '签发中…' : '签发令牌' }}
+        </button>
+
+        <div class="agent-token-plain settings-warn" id="agent-token-plain" v-if="plainToken">
+            <p class="agent-token-plain-title">新令牌「{{ plainToken.name }}」已签发，明文只显示这一次，关闭后不再显示：</p>
+            <div class="fed-token-row">
+                <input class="input" id="agent-token-plaintext" :value="plainToken.token" readonly
+                       spellcheck="false" autocomplete="off" @focus="$event.target.select()">
+                <button type="button" class="btn btn-secondary" id="agent-token-copy" @click="copyPlainToken">{{ plainCopied || '复制' }}</button>
+            </div>
+            <p class="settings-hint">服务端只保存了它的 SHA-256 哈希；泄露或遗失只能吊销重发，找不回来。</p>
+            <button type="button" class="btn btn-ghost settings-submit" id="agent-token-plain-close" @click="plainToken = null; plainCopied = ''">关闭，不再显示</button>
+        </div>
+
+        <p v-if="agentTokenOk" class="settings-ok">{{ agentTokenOk }}</p>
+    </div>
+
+    <div class="card settings-card" id="leads-card">
+        <div class="card-title">主管</div>
+        <p class="settings-note">主管是指挥链里的纵向节点：把一个令牌绑到主管上，用该令牌建的任务就记它的归属——审计分得清"谁派了谁"。停用主管只拦新建任务，已有任务不受影响。</p>
+
+        <p class="settings-hint" id="leads-loading" v-if="leadsState === 'loading'">正在加载主管列表…</p>
+        <p class="settings-hint settings-warn" id="leads-error" v-else-if="leadsState === 'error'">
+            主管列表没加载出来，暂时看不到已有主管——不要据此认为没有主管。请刷新页面重试。
+        </p>
+        <template v-else-if="leadsState === 'ok'">
+            <p class="settings-hint" id="leads-empty" v-if="!leads.length">还没有主管。主管用来给令牌记归属：先在上面「智能体令牌」签发一个令牌，再在下面建主管把它绑上去。</p>
+
+            <div class="leads-row" v-for="l in leads" :key="l.id" :id="'lead-' + l.id">
+                <div class="leads-row-head">
+                    <span class="leads-name">{{ l.name }}</span>
+                    <span class="agent-token-scope" :class="{ 'agent-token-full': l.status === 'active' }">{{ l.statusText }}</span>
+                    <span class="agent-token-meta">{{ l.kind }}</span>
+                </div>
+                <p class="settings-hint" v-if="l.project">项目：{{ l.project }}</p>
+                <p class="settings-hint" :id="'lead-meta-' + l.id">
+                    任务 {{ l.total }} · 在跑 {{ l.running }} · 等待 {{ l.waiting }} · {{ l.lastSeenText }}
+                </p>
+                <div class="leads-tokens" v-if="l.tokens.length">
+                    <span class="agent-token-scope" v-for="tn in l.tokens" :key="tn">{{ tn }}
+                        <button type="button" class="btn btn-ghost leads-action-btn" @click="unbindToken(l, tn)">解绑</button>
+                    </span>
+                </div>
+                <div class="leads-actions">
+                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status === 'active'" @click="setLeadStatus(l, 'paused')">暂停</button>
+                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status === 'paused'" @click="setLeadStatus(l, 'active')">恢复</button>
+                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="l.status !== 'retired'" @click="setLeadStatus(l, 'retired')">停用</button>
+                    <button type="button" class="btn btn-ghost leads-action-btn" v-if="!l.total && !l.tokens.length" @click="deleteLead(l)">删除</button>
+                </div>
+                <div class="settings-dir-add" v-if="bindable(agentTokens, l.id).length">
+                    <select class="select" v-model="leadBindChoice[l.id]" :id="'lead-bind-' + l.id">
+                        <option value="">选择要绑定的令牌…</option>
+                        <option v-for="t in bindable(agentTokens, l.id)" :key="t.id" :value="t.id">{{ t.name }}</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary leads-action-btn" @click="bindToken(l)">绑定</button>
+                </div>
+                <div class="leads-inbox">
+                    <button type="button" class="btn btn-ghost leads-action-btn" @click="toggleInbox(l)">{{ l.inboxOpen ? '收起收件箱' : '收件箱' }}</button>
+                    <p class="settings-hint" v-if="l.inboxOpen && l.inboxState === 'loading'">正在加载收件箱…</p>
+                    <p class="settings-hint settings-warn" v-if="l.inboxOpen && l.inboxState === 'error'">{{ l.inboxError }}</p>
+                    <template v-if="l.inboxOpen && l.inboxState === 'ok'">
+                        <p class="settings-hint" v-if="!l.inbox.length">收件箱为空</p>
+                        <div class="leads-inbox-row" v-for="e in l.inbox" :key="e.seq">
+                            <span class="leads-inbox-badge" v-if="e.announce">系统公告</span>
+                            <span class="leads-inbox-kind">{{ e.kindText }}</span>
+                            <span class="leads-inbox-text">{{ e.text }}</span>
+                            <span class="leads-inbox-at">{{ e.atText }}</span>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div class="settings-subhead">新建</div>
+            <input class="input" id="lead-name" v-model.trim="newLeadName"
+                   placeholder="名称，如 talent（1-24 字符，不可重名）" maxlength="24" spellcheck="false">
+            <input class="input" id="lead-project" v-model.trim="newLeadProject"
+                   placeholder="项目标签，可空（≤40 字符）" maxlength="40" spellcheck="false">
+            <p v-if="leadsError" class="load-error" style="margin-top:12px">{{ leadsError }}</p>
+            <button type="button" class="btn btn-primary settings-submit" id="lead-create"
+                    @click="createLead" :disabled="leadsBusy">
+                {{ leadsBusy ? '处理中…' : '建主管' }}
+            </button>
+            <p class="settings-hint" id="lead-howto">
+                建成后怎么用：① 在上面「智能体令牌」卡片签发一个令牌；② 回到本卡片，在这个主管行里选它、点「绑定」；③ 把接入手册地址和该令牌交给对方——它建的任务就会记在这个主管名下。类型暂为「外部接入」，一键建托管主管在后续批次。
+            </p>
+            <p v-if="leadsOk" class="settings-ok">{{ leadsOk }}</p>
+        </template>
+    </div>
+
+    <div class="card settings-card">
+        <div class="card-title">给外部智能体</div>
+        <p class="settings-note">把这条链接交给任意智能体：它用普通 HTTP 就能读到接入手册，不需要安装 CLI，也不需要是某个特定品牌的智能体。</p>
+        <div class="fed-token-row">
+            <input class="input" :value="handbookUrl" readonly spellcheck="false"
+                   @focus="$event.target.select()">
+            <button type="button" class="btn btn-secondary" @click="copyHandbook">复制</button>
+        </div>
+        <p class="settings-hint">手册地址是公开的，不含密钥；令牌另行发放。</p>
+        <p v-if="handbookOk" class="settings-ok">{{ handbookOk }}</p>
+    </div>
 
     <div class="card settings-card" id="capability-card">
         <div class="card-title">我的权限</div>
@@ -388,249 +660,8 @@
             </div>
         </template>
     </div>
-
-    <div class="card settings-card">
-        <div class="card-title">上传目标</div>
-        <p class="settings-note">手机 App 上传时可选的落盘位置。内置「手机上传」指向手机上传目录，不能删除；自定义目标只会把名称下发给 App，目录本身不出这台电脑。</p>
-
-        <div class="settings-dir">
-            <div class="device-row">
-                <span class="device-name">手机上传（内置）</span>
-                <span class="device-meta" v-if="phonePath">{{ prettyPath(phonePath) }}</span>
-            </div>
+    </section>
         </div>
-
-        <div class="fed-remote" v-for="(t, i) in uploadTargets" :key="t.id || i">
-            <div class="fed-remote-head">
-                <span class="fed-remote-idx">{{ i + 1 }}</span>
-                <button type="button" class="btn btn-ghost" @click="uploadTargets.splice(i, 1)">删除</button>
-            </div>
-            <input class="input" v-model.trim="t.name" placeholder="名称（App 里显示），如 教研资料" maxlength="24" spellcheck="false">
-            <input class="input" v-model.trim="t.path" placeholder="本机绝对目录，如 D:\资料" spellcheck="false">
-        </div>
-        <button type="button" class="btn btn-secondary settings-submit" @click="addUploadTarget">添加一个目标</button>
-
-        <p v-if="utError" class="load-error" style="margin-top:12px">{{ utError }}</p>
-        <p v-if="utOk" class="settings-ok">{{ utOk }}</p>
-        <button class="btn btn-primary settings-submit" @click="saveUploadTargets" :disabled="utBusy">
-            {{ utBusy ? '保存中…' : '保存上传目标' }}
-        </button>
-    </div>
-
-    <div class="card settings-card">
-        <div class="card-title">多机联邦</div>
-        <p class="settings-note">把其他电脑上的同款实例加进来：终端页新建会话时可选在那台机器上开，它的会话也会出现在侧栏；它挂载的外部应用（如远窗）也会自动出现在本机导航里——接不接受哪台机器的终端/应用，由下面的开关和白名单决定。本机令牌用于被别的机器添加。</p>
-
-        <label class="field-label">本机联邦令牌</label>
-        <div class="fed-token-row">
-            <input class="input" v-model="fedToken" placeholder="留空 = 不允许被其他机器连接"
-                   spellcheck="false" autocomplete="off">
-            <button type="button" class="btn btn-secondary" @click="genToken">生成</button>
-            <button type="button" class="btn btn-secondary" @click="copyToken">复制</button>
-        </div>
-        <p class="settings-hint">对方设置页的「远端机器」里填这个令牌。它等同于本机 API 的完整控制权，别外传。</p>
-        <button class="btn btn-primary settings-submit" @click="saveToken" :disabled="fedBusy">
-            {{ fedBusy ? '保存中…' : '保存本机令牌' }}
-        </button>
-
-        <div class="settings-subhead">邀请加入（作为 hub）</div>
-        <p class="settings-hint">新机器在自己设置页「加入联邦」里填本机地址 + 邀请码即可入联，不用再手工抄地址抄令牌。邀请码 30 分钟有效、用一次即作废；重新生成会吊销旧码。成员地址由它的敲门连接自动确定（多网卡也选得对），本机必须能直接回连它——走公网隧道敲门的会被拒绝。</p>
-        <div class="fed-token-row" v-if="joinInvite">
-            <code class="join-code">{{ joinInvite.code }}</code>
-            <button type="button" class="btn btn-secondary" @click="copyInvite">复制邀请文本</button>
-            <button type="button" class="btn btn-ghost" @click="revokeInvite">作废</button>
-        </div>
-        <p class="settings-hint" v-if="joinInvite">剩余约 {{ inviteMinutes }} 分钟。请让成员用内网/组网地址敲门。</p>
-        <div class="fed-token-row" v-else>
-            <button type="button" class="btn btn-secondary" @click="genInvite" :disabled="joinBusy">{{ joinBusy ? '生成中…' : '生成邀请码' }}</button>
-        </div>
-        <p v-if="joinMsg" class="settings-ok">{{ joinMsg }}</p>
-
-        <div class="settings-subhead">远端机器</div>
-        <div class="fed-remote" v-for="(r, i) in fedRemotes" :key="r.id" :id="'fed-remote-' + r.id">
-            <div class="fed-remote-head">
-                <span class="fed-remote-idx">{{ i + 1 }} · {{ r.id }}</span>
-                <span class="fed-remote-actions">
-                    <span class="fed-mode" :id="'fed-remote-' + r.id + '-mode'"
-                          :class="!r.files ? 'fed-mode-none' : (r.filesWrite ? 'fed-mode-write' : 'fed-mode-read')">{{ remoteMode(r) }}</span>
-                    <button type="button" class="btn btn-ghost" @click="fedRemotes.splice(i, 1)">删除</button>
-                </span>
-            </div>
-            <input class="input" v-model.trim="r.name" placeholder="名称，如 B 机" maxlength="24" spellcheck="false">
-            <input class="input" v-model.trim="r.base" placeholder="地址，如 http://10.126.126.3:6789" spellcheck="false">
-            <input class="input" v-model.trim="r.token" placeholder="对方的本机联邦令牌" spellcheck="false">
-            <label class="fed-check">
-                <input type="checkbox" v-model="r.terminal"> 接受它的终端会话
-            </label>
-            <label class="fed-check">
-                <input type="checkbox" v-model="r.files" @change="syncFiles(r)"> 允许浏览它的文件
-            </label>
-            <label class="fed-check" :class="{ 'fed-check-off': !r.files }">
-                <input type="checkbox" v-model="r.filesWrite" :disabled="!r.files"
-                       :id="'fed-remote-' + r.id + '-write'"> 允许写它的文件（改 / 传 / 移入回收站）
-            </label>
-            <label class="fed-check fed-check-strong">
-                <input type="checkbox" :checked="r.files && r.filesWrite"
-                       :id="'fed-remote-' + r.id + '-full'"
-                       @change="toggleFullAccess(r, $event.target.checked)">
-                完全访问（一次勾上「浏览 + 写入」）
-            </label>
-            <div class="fed-update-row">
-                <span class="settings-hint">对方那层（可写目录）也要放开，才真能写</span>
-                <button type="button" class="btn btn-secondary"
-                        :id="'fed-remote-' + r.id + '-grant'"
-                        :disabled="grantBusy[r.id]" @click="grantFullAccess(r)">
-                    {{ grantBusy[r.id] ? '处理中…' : '一键完全访问（含对方授权）' }}
-                </button>
-            </div>
-            <p class="settings-hint" v-if="grantMsg[r.id]">{{ grantMsg[r.id] }}</p>
-            <p class="settings-hint" v-if="r.files && r.filesWrite">可写：写请求会转发到那台机器，还要它在自己的「联邦可写目录」里放行落点，否则 403。关闭后立刻退回只读。</p>
-            <p class="settings-hint" v-else-if="r.files">只读：可以浏览、下载它的文件，写请求不转发。</p>
-            <label class="field-label">接受它的外部应用（逗号分隔应用 id，<code>*</code> = 全部，留空 = 不接）</label>
-            <input class="input" v-model.trim="r.appsText" placeholder="如 yuanchuang；多个用逗号隔开" spellcheck="false">
-            <p class="settings-hint" v-if="fedDiscovered[r.id] && fedDiscovered[r.id].length">
-                它当前广播: {{ fedDiscovered[r.id].join('、') }}
-            </p>
-            <p class="settings-hint" v-else>它当前没有广播外部应用（或按白名单全部被拒）。</p>
-            <div class="fed-update-row">
-                <span class="fed-update-build">构建：<code>{{ remoteBuild(r) || '未知' }}</code>
-                    <em v-if="remoteUpdateHint(r)">{{ remoteUpdateHint(r) }}</em></span>
-                <button type="button" class="btn btn-secondary"
-                        :id="'fed-remote-' + r.id + '-update'"
-                        :disabled="fedUpdating[r.id] || !remoteBuild(r) || remoteUpdateHint(r) === '对方没开联邦更新（那台机器的设置页里打开）'"
-                        @click="pushUpdate(r)">
-                    {{ fedUpdating[r.id] ? '推送中…' : '推送本机版本' }}
-                </button>
-            </div>
-            <p class="settings-hint fed-delta" v-if="remoteDelta(r)">
-                <b>这次更新带给它：</b>{{ fedUpdateInfo.title }}<code class="fed-urgency" :class="'is-' + fedUpdateInfo.urgency">{{ urgencyLabel(fedUpdateInfo.urgency) }}</code><br>
-                {{ fedUpdateInfo.summary }}
-            </p>
-            <p class="settings-hint" v-if="fedUpdateMsg[r.id]">{{ fedUpdateMsg[r.id] }}</p>
-        </div>
-        <button type="button" class="btn btn-secondary settings-submit" @click="addRemote">添加一台机器</button>
-        <p v-if="fedError" class="load-error" style="margin-top:12px">{{ fedError }}</p>
-        <p v-if="fedOk" class="settings-ok">{{ fedOk }}</p>
-        <button class="btn btn-primary settings-submit" @click="saveRemotes" :disabled="fedBusy">
-            {{ fedBusy ? '保存中…' : '保存远端列表' }}
-        </button>
-    </div>
-
-    <div class="card settings-card" id="fed-join-card">
-        <div class="card-title">加入联邦（作为成员）</div>
-        <p class="settings-note">拿着另一台机器生成的邀请码，把本机挂进它的联邦：填对方的 hub 地址和邀请码即可，不用在那边手工填本机地址和令牌。加入后仍是它主动拉取本机，本机不记它的地址、不回连。缺省只接终端；文件/应用等消费策略由对方主人在它的设置页开启。本机联邦令牌空着时无法加入（先在上面生成本机令牌）。</p>
-        <label class="field-label">hub 地址</label>
-        <input class="input" v-model.trim="joinHub" placeholder="如 http://10.126.126.2:8000（用内网/组网地址，别用公网隧道）" spellcheck="false" id="fed-join-hub">
-        <label class="field-label">邀请码</label>
-        <input class="input" v-model.trim="joinCode" placeholder="hub 主人设置页生成的一次性邀请码" spellcheck="false" id="fed-join-code" autocomplete="off">
-        <label class="field-label">本机在对方那里的 id（小写字母/数字/-/_，≤20 位）</label>
-        <input class="input" v-model.trim="joinId" placeholder="如 win4710" spellcheck="false" id="fed-join-id">
-        <label class="field-label">显示名称（≤24 字符）</label>
-        <input class="input" v-model.trim="joinName" placeholder="如 i7-4710MQ" spellcheck="false" id="fed-join-name">
-        <button class="btn btn-primary settings-submit" @click="joinFederation"
-                :disabled="joinBusy || !joinFedTokenOk"
-                :title="joinFedTokenOk ? '' : '先在上面生成并保存本机联邦令牌'">
-            {{ joinBusy ? '敲门中…' : '加入对方联邦' }}
-        </button>
-        <p v-if="joinMsg" class="settings-ok" style="margin-top:12px">{{ joinMsg }}</p>
-        <p v-if="joinError" class="load-error" style="margin-top:12px">{{ joinError }}</p>
-    </div>
-
-    <div class="card settings-card" id="fed-update-card">
-        <div class="card-title">联邦更新</div>
-        <p class="settings-note">本机作为成员时，允许别的 Deskport 把它<b>当前那一版代码</b>推过来并重启：先备份再覆盖，起不来自动回滚；<code>config.json</code>、<code>.venv</code>、日志与状态目录永不进包。缺省关闭——默认收包等于默认被远程改代码。</p>
-        <label class="fed-check">
-            <input type="checkbox" v-model="updEnabled" id="fed-update-enabled"> 接受联邦推送更新并重启
-        </label>
-        <label class="field-label">自拉源（可选，zip 直链；GitHub zipball 也行）</label>
-        <input class="input" v-model.trim="updSource" placeholder="https://…/archive/refs/heads/main.zip"
-               spellcheck="false" id="fed-update-source">
-        <p class="settings-hint">本机构建：<code>{{ fedHubBuild || '未知' }}</code>。自拉源留空 = 只收中枢推送；填了也不会自动定时拉，需中枢或你自己触发（下一步再做定时）。</p>
-        <p v-if="updMsg" class="settings-ok">{{ updMsg }}</p>
-        <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
-            {{ updBusy ? '保存中…' : '保存联邦更新设置' }}
-        </button>
-    </div>
-
-    <div class="card settings-card" id="fed-roots-card">
-        <div class="card-title">联邦可写目录</div>
-        <p class="settings-note">本机作为成员时，别的电脑通过「多机联邦」写本机文件，落点必须真实落在这里的某个目录内（本地路径先 <code>realpath</code> 再比较，软链与 <code>..</code> 逃逸都算越界；UNC 只做文本归一，不触网）。<strong>空列表 = 带 <code>X-Deskport-From</code> 的联邦转发写一律 403</strong>；本机自己的文件操作和只读浏览都不受这里限制。保存后立即生效，无需重启。</p>
-
-        <label class="fed-check fed-check-strong" id="fed-allow-all">
-            <input type="checkbox" v-model="fedAllowAll" @change="saveAllowAll">
-            允许联邦成员<strong>完全访问本机文件</strong>（不限目录，勾选即生效）
-        </label>
-        <p class="settings-hint settings-warn" id="fed-allow-all-warn" v-if="fedAllowAll">
-            已放开：任何持有本机联邦令牌的机器都能读写本机任意位置（设备路径与相对路径仍拒绝）。
-            这就是「完全文件访问」，下面的目录列表从此不再生效。
-        </p>
-        <p class="settings-hint" v-else>没开完全访问时，写请求必须落在下面的「联邦可写目录」内；只读浏览不受这两处影响。</p>
-
-        <div class="settings-dir" v-for="(p, i) in fedRoots" :key="p">
-            <code>{{ prettyPath(p) }}</code>
-            <button type="button" class="btn btn-ghost settings-dir-remove" @click="removeFedRoot(i)">移除</button>
-        </div>
-
-        <p class="settings-hint" id="fed-roots-loading" v-if="fedRootsState === 'loading'">正在加载可写目录…</p>
-        <p class="settings-hint settings-warn" id="fed-roots-error" v-else-if="fedRootsState === 'error'">
-            可写目录没加载出来，暂时无法判断是空还是非空——不要据此认为联邦写已经全拒或已经开启。此时保存会用空列表覆盖现有配置，所以保存按钮先禁用；请刷新页面重试。
-        </p>
-        <p class="settings-hint settings-warn" id="fed-roots-empty" v-else-if="!fedRoots.length">
-            当前可写目录为空：带 <code>X-Deskport-From</code> 的联邦转发写请求一律 403（这不是配错了）。本机自己的文件操作、不带该头的请求、以及只读浏览都不受影响。要允许别的机器写入，请添加目录并保存。
-        </p>
-        <p class="settings-hint" id="fed-roots-count" v-else-if="fedAllowAll">已配置 {{ fedRoots.length }} 个目录，但完全访问开关开着，暂不生效（关掉开关即恢复）。</p>
-        <p class="settings-hint" id="fed-roots-count" v-else>已配置 {{ fedRoots.length }} 个可写目录；落点不在这些目录内的联邦转发写请求一律 403。</p>
-
-        <div class="settings-dir-add" v-if="!fedAllowAll">
-            <input class="input" id="fed-root-input" v-model.trim="newFedRoot"
-                   placeholder="如 E:\共享\给中枢" @keyup.enter="addFedRoot" spellcheck="false">
-            <button type="button" class="btn btn-secondary" @click="addFedRoot">添加</button>
-        </div>
-
-        <p v-if="rootsError" class="load-error" style="margin-top:12px">{{ rootsError }}</p>
-        <p v-if="rootsOk" class="settings-ok">{{ rootsOk }}</p>
-        <button class="btn btn-primary settings-submit" id="fed-roots-save" @click="saveRoots"
-                :disabled="rootsBusy || fedRootsState !== 'ok'">
-            {{ rootsBusy ? '保存中…' : '保存可写目录' }}
-        </button>
-    </div>
-
-    <div class="card settings-card">
-        <div class="card-title">给外部智能体</div>
-        <p class="settings-note">把这条链接交给任意智能体：它用普通 HTTP 就能读到接入手册，不需要安装 CLI，也不需要是某个特定品牌的智能体。</p>
-        <div class="fed-token-row">
-            <input class="input" :value="handbookUrl" readonly spellcheck="false"
-                   @focus="$event.target.select()">
-            <button type="button" class="btn btn-secondary" @click="copyHandbook">复制</button>
-        </div>
-        <p class="settings-hint">手册地址是公开的，不含密钥；令牌另行发放。</p>
-        <p v-if="handbookOk" class="settings-ok">{{ handbookOk }}</p>
-    </div>
-
-    <div class="card settings-card">
-        <div class="card-title">品牌名称</div>
-        <p class="settings-note">显示在顶栏、登录页和 PWA 名称；保存后刷新页面生效。</p>
-        <input class="input" v-model.trim="brandName" maxlength="24" placeholder="Deskport" spellcheck="false">
-        <p v-if="brandError" class="load-error" style="margin-top:12px">{{ brandError }}</p>
-        <p v-if="brandOk" class="settings-ok">{{ brandOk }}</p>
-        <button class="btn btn-primary settings-submit" @click="saveBrand" :disabled="brandBusy">
-            {{ brandBusy ? '保存中…' : '保存品牌名称' }}
-        </button>
-    </div>
-
-    <div class="card settings-card">
-        <div class="card-title">备份</div>
-        <p class="settings-note">打包 config.json 与状态目录（SSH 主机、审计、令牌等），不含缩略图缓存。</p>
-        <a class="btn btn-secondary settings-submit settings-download" href="/api/backup">导出备份</a>
-    </div>
-
-    <div class="card settings-card">
-        <div class="card-title">说明</div>
-        <ul class="settings-list">
-            <li>密码保存在目标机的 <code>config.json</code> 里，不经过任何第三方服务。</li>
-            <li>修改成功后旧会话立即失效，页面会跳到登录页。</li>
-            <li>忘记密码时，需要在电脑上直接编辑 <code>config.json</code> 的 <code>password</code> 字段并重启服务。</li>
-        </ul>
     </div>
 </main>
 
