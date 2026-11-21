@@ -114,7 +114,8 @@ window.FilesMethodsCore = {
             } catch (err) { /* ignore */ }
             try {
                 parent.postMessage({ source: WP_MSG.SRC.EMBED, type: WP_MSG.EMBED.FILES_PATH,
-                                     loc: this.loc, path: this.currentPath }, '*');
+                                     loc: this.loc, path: this.currentPath,
+                                     machine: this.machine || '' }, '*');
             } catch (err) { /* ignore */ }
         },
         setInboxFilter(which, value) {

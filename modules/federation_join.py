@@ -1,0 +1,272 @@
+# -*- coding: utf-8 -*-
+"""联邦邀请接入（批次 JOIN）：成员主动敲门加入，hub 验码后写进 remotes[]。
+
+拓扑不变：加入只交换一次「成员地址 + 成员令牌」，之后仍是 hub 每 5 秒拉成员
+（federation.py），成员不记 hub 地址、没有回连通道。信任锚是一次性邀请码：
+- hub 主人在设置页生成（30 分钟、单次使用、重新生成即吊销旧码）；
+- 成员设置页填 hub 地址 + 邀请码，本机后端代为敲门。出站调用强制
+  trust_env=False 直连——吃 HTTP_PROXY 会让 hub 看到的来源变成代理地址；
+- hub 不让成员自己报 IP：成员地址 = 敲门连接的来源（request.remote_addr），
+  多网卡机器天然选对。落盘前先探测成员 /api/external-apps（带它提交的令牌），
+  探不通如实拒绝——走公网隧道敲门时来源是隧道地址，hub 回连不到成员，
+  明确报错不兜底；邀请码不销毁，改走正确地址后可重试。
+新成员缺省只接终端；文件/外部应用等消费策略仍由 hub 主人在设置页逐台开启。
+
+端点分两面：
+- hub 面（免登录，凭邀请码）：POST /api/federation/join —— 敲门验码与探测落盘；
+- 主人面（网页会话）：GET/POST /api/settings/federation/invite —— 生成/查看/吊销；
+  POST /api/settings/federation/join —— 成员侧「把本机加入对方联邦」。
+路由注册在 federation.bindApp（app.py 是存量超预算文件，不能加行）。
+"""
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+
+import requests
+from flask import jsonify, request
+
+import config
+from modules import events
+
+INVITE_TTL_SEC = 30 * 60
+MAX_REMOTES = 20                    # 与 settings.py 的远端上限一致
+REMOTE_ID_RE = re.compile(r'^[a-z0-9_-]{1,20}$')
+TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+BAD_NAME_CHARS = '<>"\'\r\n\t'
+PROBE_TIMEOUT = 4.0
+
+JOIN_MAX_FAILS = 5                  # 敲门失败限速（无鉴权端点，防暴力猜码）
+JOIN_FAIL_WINDOW = 60.0
+
+_lock = threading.Lock()
+_joinFails = {}                     # 来源地址 -> [失败时间, ...]
+
+
+# ---------------------------------------------------------------- 邀请码存取
+
+def _invitePath():
+    return config.statePath('federation-invite.json')
+
+
+def _loadInvite():
+    try:
+        with open(_invitePath(), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _saveInvite(data):
+    os.makedirs(config.stateDir(), exist_ok=True)
+    tmp = _invitePath() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, _invitePath())
+
+
+def _clearInvite():
+    try:
+        os.remove(_invitePath())
+    except OSError:
+        pass
+
+
+def _public(inv):
+    """脱去 issuedAt 后的可展示形态；过期视同不存在。"""
+    if not inv:
+        return None
+    left = int(float(inv.get('expiresAt') or 0) - time.time())
+    if left <= 0:
+        return None
+    return {'code': str(inv.get('code') or ''), 'hint': str(inv.get('hint') or ''),
+            'expiresInSec': left}
+
+
+# ---------------------------------------------------------------- 敲门限速
+
+def _rateLimited(addr):
+    now = time.time()
+    with _lock:
+        fails = [t for t in _joinFails.get(addr, []) if now - t < JOIN_FAIL_WINDOW]
+        _joinFails[addr] = fails
+        return len(fails) >= JOIN_MAX_FAILS
+
+
+def _recordFail(addr):
+    with _lock:
+        _joinFails.setdefault(addr, []).append(time.time())
+
+
+# ---------------------------------------------------------------- 出站/探测
+
+def _directSession():
+    session = requests.Session()
+    session.trust_env = False      # 不吃环境代理：来源地址与探测路径都必须直连
+    return session
+
+
+def _probe(base, token):
+    """用成员自报的令牌探它的 /api/external-apps。None=通过，字符串=失败原因。"""
+    try:
+        resp = _directSession().get(base + '/api/external-apps',
+                                    headers={'X-Deskport-Token': token},
+                                    timeout=PROBE_TIMEOUT)
+    except requests.RequestException as exc:
+        return ('探测 %s 不可达: %s —— hub 必须能直接回连成员；'
+                '若成员是经公网隧道敲的门，请让它改用 hub 的内网/组网地址加入'
+                % (base, exc))
+    if resp.status_code == 401:
+        return '成员返回 401：它提交的本机联邦令牌与它实际配置的不一致'
+    if resp.status_code != 200:
+        return '成员探测返回 HTTP %d' % resp.status_code
+    return None
+
+
+# ---------------------------------------------------------------- 端点
+
+def join():
+    """成员敲门（免登录，凭一次性邀请码）：验码 → 探测 → 并入 remotes[]。"""
+    data = request.get_json(force=True, silent=True) or {}
+    addr = request.remote_addr or ''
+    if not addr:
+        return jsonify({'error': '无法识别来源地址'}), 400
+    if _rateLimited(addr):
+        return jsonify({'error': '尝试次数过多，请稍后再试'}), 429
+
+    code = str(data.get('code') or '')
+    with _lock:
+        inv = _loadInvite()
+    if not inv or not code or not hmac.compare_digest(str(inv.get('code') or ''), code):
+        _recordFail(addr)
+        events.log('federation.join', addr, 'fail', '邀请码无效', addr)
+        return jsonify({'error': '邀请码无效'}), 403
+    if time.time() > float(inv.get('expiresAt') or 0):
+        _recordFail(addr)
+        events.log('federation.join', addr, 'fail', '邀请码已过期', addr)
+        return jsonify({'error': '邀请码已过期，请 hub 主人重新生成'}), 400
+
+    mid = str(data.get('id') or '').strip().lower()
+    name = str(data.get('name') or '').strip()
+    token = str(data.get('token') or '').strip()
+    try:
+        port = int(data.get('port'))
+    except (TypeError, ValueError):
+        port = 0
+    if not REMOTE_ID_RE.match(mid):
+        return jsonify({'error': '机器 id 需为 1-20 位小写字母/数字/-/_'}), 400
+    if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
+        return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
+    if not TOKEN_RE.match(token):
+        return jsonify({'error': '联邦令牌缺失或格式不对（成员先在自己的设置页设令牌）'}), 400
+    if not 0 < port < 65536:
+        return jsonify({'error': '端口不合法'}), 400
+    host = '[%s]' % addr if ':' in addr else addr
+    base = 'http://%s:%d' % (host, port)
+
+    probeError = _probe(base, token)
+    if probeError:
+        _recordFail(addr)
+        events.log('federation.join', addr, 'fail', probeError, addr)
+        return jsonify({'error': probeError}), 502
+
+    with _lock:
+        remotes = [dict(r) for r in config.getRemotes()]
+        entry = next((r for r in remotes if r.get('id') == mid), None)
+        updated = entry is not None
+        if entry is not None:
+            # 已在册：只刷新地址/名称/令牌，消费策略保持 hub 主人的手工配置
+            entry['base'] = base
+            entry['name'] = name
+            entry['token'] = token
+        else:
+            if len(remotes) >= MAX_REMOTES:
+                return jsonify({'error': 'hub 成员已满（%d 台），请先删一台再接入'
+                                         % MAX_REMOTES}), 400
+            entry = {'id': mid, 'name': name, 'base': base, 'token': token,
+                     'terminal': True, 'apps': [], 'files': False,
+                     'filesWrite': False, 'models': [], 'model': '',
+                     'maxRunning': None}
+            remotes.append(entry)
+        config.setRemotes(remotes)
+        _clearInvite()             # 一次性：成功即销毁（失败不销毁，可重试）
+    strategy = {k: entry.get(k) for k in ('terminal', 'apps', 'files', 'filesWrite')}
+    events.log('federation.join', name, 'ok',
+               'id=%s base=%s updated=%d' % (mid, base, updated), addr)
+    return jsonify({'ok': True, 'id': mid, 'base': base, 'updated': updated,
+                    'strategy': strategy,
+                    'note': '已加入。缺省只接终端；文件/外部应用由 hub 主人在设置页开启'})
+
+
+def invite():
+    """邀请码管理面（主人会话）：GET 查看有效码，POST 生成 / 吊销。"""
+    if request.method == 'GET':
+        with _lock:
+            cur = _public(_loadInvite())
+        return jsonify({'invite': cur})
+    data = request.get_json(force=True, silent=True) or {}
+    if data.get('revoke'):
+        with _lock:
+            _clearInvite()
+        events.log('federation.invite', '', 'ok', 'revoke', request.remote_addr)
+        return jsonify({'ok': True, 'invite': None})
+    now = int(time.time())
+    inv = {'code': secrets.token_hex(16), 'issuedAt': now,
+           'expiresAt': now + INVITE_TTL_SEC,
+           'hint': request.host_url.rstrip('/')}
+    with _lock:
+        _saveInvite(inv)
+    events.log('federation.invite', '', 'ok', 'issue ttl=%ds' % INVITE_TTL_SEC,
+               request.remote_addr)
+    return jsonify({'ok': True, 'invite': _public(inv)})
+
+
+def joinOut():
+    """成员侧「把本机加入对方联邦」：本机后端代主人向 hub 敲门并转述结果。"""
+    data = request.get_json(force=True, silent=True) or {}
+    hub = str(data.get('hub') or '').strip().rstrip('/')
+    code = str(data.get('code') or '').strip()
+    mid = str(data.get('id') or '').strip().lower()
+    name = str(data.get('name') or '').strip()
+    if not hub.startswith(('http://', 'https://')):
+        return jsonify({'error': 'hub 地址需以 http:// 或 https:// 开头'}), 400
+    if not code:
+        return jsonify({'error': '缺少邀请码'}), 400
+    if not REMOTE_ID_RE.match(mid):
+        return jsonify({'error': '机器 id 需为 1-20 位小写字母/数字/-/_'}), 400
+    if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
+        return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
+    token = config.getFederationToken()
+    if not TOKEN_RE.match(token):
+        return jsonify({'error': '先在本页设置本机联邦令牌，再加入联邦'}), 400
+    port = config.getPort()
+    if request.host and request.host.rpartition(':')[2].isdigit():
+        port = int(request.host.rpartition(':')[2])   # 主人实际访问本机的端口最可信
+    try:
+        resp = _directSession().post(hub + '/api/federation/join',
+                                     json={'code': code, 'id': mid, 'name': name,
+                                           'token': token, 'port': port},
+                                     timeout=15)
+        body = resp.json() if resp.headers.get('Content-Type', '').startswith(
+            'application/json') else {}
+    except requests.RequestException as exc:
+        events.log('federation.join', hub, 'fail', '敲门不可达: %s' % exc,
+                   request.remote_addr or '')
+        return jsonify({'error': '敲门失败（hub 不可达）: %s' % exc}), 502
+    ok = resp.status_code < 300 and bool(body.get('ok'))
+    events.log('federation.join', name or mid, 'ok' if ok else str(resp.status_code),
+               '敲门 %s → %s' % (hub, body.get('base') or body.get('error') or ''),
+               request.remote_addr or '')
+    return jsonify(body), (200 if ok else resp.status_code)
+
+
+def register(app):
+    app.add_url_rule('/api/federation/join', 'federation-join', join, methods=['POST'])
+    app.add_url_rule('/api/settings/federation/invite', 'federation-invite',
+                     invite, methods=['GET', 'POST'])
+    app.add_url_rule('/api/settings/federation/join', 'federation-join-out',
+                     joinOut, methods=['POST'])

@@ -26,11 +26,28 @@
                     updSource: '',
                     updBusy: false,
                     updMsg: '',
+                    // 邀请接入（批次 JOIN）：hub 面生成/吊销邀请码；成员面敲门加入
+                    joinInvite: null,
+                    joinBusy: false,
+                    joinHub: '',
+                    joinCode: '',
+                    joinId: '',
+                    joinName: '',
+                    joinMsg: '',
+                    joinError: '',
                 };
+            },
+            computed: {
+                joinFedTokenOk() { return !!String(this.fedToken || '').trim(); },
+                inviteMinutes() {
+                    return this.joinInvite ? Math.ceil(this.joinInvite.expiresInSec / 60) : 0;
+                },
             },
             mounted() {
                 this.loadUpdateInfo();
                 this.loadUpdateStatus();
+                this.loadJoinInvite();
+                this.loadHostHint();
             },
             methods: {
         addFedRoot() {
@@ -97,6 +114,103 @@
                 this.rootsBusy = false;
             }
         },
+            async loadHostHint() {
+                try {
+                    const r = await fetch('/api/settings/federation');
+                    const d = await r.json().catch(() => ({}));
+                    const hint = d.hostHint || '';
+                    if (hint && !this.joinId) { this.joinId = hint; }
+                    if (hint && !this.joinName) { this.joinName = hint; }
+                } catch (err) { /* 预填失败不碍事 */ }
+            },
+            async loadJoinInvite() {
+                try {
+                    const r = await fetch('/api/settings/federation/invite');
+                    const d = await r.json().catch(() => ({}));
+                    this.joinInvite = d.invite || null;
+                } catch (err) { /* 看板信息，失败不打扰 */ }
+            },
+            async genInvite() {
+                this.joinBusy = true;
+                this.joinMsg = '';
+                this.joinError = '';
+                try {
+                    const r = await fetch('/api/settings/federation/invite', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({}),
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok) { throw new Error(d.error || ('HTTP ' + r.status)); }
+                    this.joinInvite = d.invite || null;
+                } catch (err) {
+                    this.joinError = '生成失败: ' + err.message;
+                } finally {
+                    this.joinBusy = false;
+                }
+            },
+            async revokeInvite() {
+                this.joinBusy = true;
+                this.joinMsg = '';
+                this.joinError = '';
+                try {
+                    const r = await fetch('/api/settings/federation/invite', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ revoke: true }),
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok) { throw new Error(d.error || ('HTTP ' + r.status)); }
+                    this.joinInvite = null;
+                    this.joinMsg = '已作废旧邀请码';
+                    setTimeout(() => { this.joinMsg = ''; }, 2500);
+                } catch (err) {
+                    this.joinError = '作废失败: ' + err.message;
+                } finally {
+                    this.joinBusy = false;
+                }
+            },
+            inviteText() {
+                const inv = this.joinInvite;
+                if (!inv) { return ''; }
+                return 'hub 地址：' + (inv.hint || location.origin)
+                    + '\n邀请码：' + inv.code
+                    + '\n（约 ' + Math.ceil(inv.expiresInSec / 60) + ' 分钟内有效，仅可用一次；'
+                    + '在本机设置页「加入联邦」里填入）';
+            },
+            async copyInvite() {
+                this.joinMsg = '';
+                this.joinError = '';
+                try {
+                    await navigator.clipboard.writeText(this.inviteText());
+                    this.joinMsg = '已复制邀请文本';
+                    setTimeout(() => { this.joinMsg = ''; }, 2500);
+                } catch (err) {
+                    this.joinError = '复制失败（浏览器没给剪贴板权限）: ' + err.message;
+                }
+            },
+            async joinFederation() {
+                if (this.joinBusy) { return; }
+                this.joinBusy = true;
+                this.joinMsg = '';
+                this.joinError = '';
+                try {
+                    const r = await fetch('/api/settings/federation/join', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ hub: this.joinHub, code: this.joinCode,
+                                               id: this.joinId, name: this.joinName }),
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    if (!r.ok || !d.ok) { throw new Error(d.error || ('HTTP ' + r.status)); }
+                    this.joinMsg = d.note || '已加入对方联邦';
+                    this.joinCode = '';
+                } catch (err) {
+                    this.joinError = '加入失败: ' + err.message;
+                } finally {
+                    this.joinBusy = false;
+                }
+            },
             async loadUpdateInfo() {
                 try {
                     const r = await fetch('/api/federation/update/info');

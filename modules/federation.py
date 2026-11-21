@@ -22,6 +22,7 @@ import requests
 
 import config
 from modules import external_proxy as externalProxy
+from modules import federation_join
 
 _log = logging.getLogger('federation')
 
@@ -44,6 +45,7 @@ def bindApp(app):
     """
     global _appRef
     _appRef = app
+    federation_join.register(app)   # 邀请接入的端点挂这里（app.py 存量超预算不能加行）
     _ensureThread(force=True)
 
 

@@ -59,7 +59,10 @@ window.AppShell = (function () {
             var path = href.split('?')[0];
             if (!NAV_MAP[path]) { return; }
             e.preventDefault();
-            parent.postMessage({ source: WP_MSG.SRC.EMBED, type: WP_MSG.EMBED.NAV, href: path }, '*');
+            // 带全量 href（含查询串）：机群页「浏览文件」靠 ?machine= 切机器，
+            // 在这里砍掉查询串它就只能开在本机（2026-11-21 反馈 54448550）。
+            // 壳侧按 path 路由、按查询串做深链，见 shell.js 的 NAV 处理。
+            parent.postMessage({ source: WP_MSG.SRC.EMBED, type: WP_MSG.EMBED.NAV, href: href }, '*');
         }, true);
         return { embed: true, PRIMARY: [], MORE: [] };
     }

@@ -22,6 +22,7 @@ EXEMPT_PREFIXES = (
     '/api/agent/tools',         # 公开工具箱: 手册指向的零依赖客户端/驱动/协作原则
     '/api/agent/skill.zip',     # 公开整包: 无令牌下一个 zip 拿全技能目录
     '/api/system/drain',        # 部署排空: 端点内自检(回环或网页会话), 远程匿名 403
+    '/api/federation/join',     # 联邦邀请接入: 成员凭一次性邀请码敲门(端点内验码+限速)
     '/assets/css/tokens.css',
     '/assets/css/login.css',
     '/manifest.webmanifest',

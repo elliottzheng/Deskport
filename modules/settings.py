@@ -3,6 +3,7 @@
 import os
 import re
 import secrets
+import socket
 from urllib.parse import quote
 
 import requests
@@ -86,6 +87,8 @@ def federationSettings():
              'label': a.get('label') or '', 'prefix': a.get('prefix') or ''}
             for a in federation.discoveredExternalApps()
         ],
+        # 「加入联邦」表单的预填建议：主机名滑成合法成员 id（可改）
+        'hostHint': re.sub(r'[^a-z0-9_-]+', '-', socket.gethostname().lower()).strip('-')[:20],
         # 成员端写根白名单: 归一化后的生效值 (空 = 联邦写一律拒绝)
         'roots': federation_write.roots(),
         'maxRoots': federation_write.MAX_ROOTS,

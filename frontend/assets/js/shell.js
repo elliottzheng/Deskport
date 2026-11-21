@@ -29,6 +29,7 @@ window.AppShellV2 = (function () {
     var currentView = 'home';
     var sessionKind = localStorage.getItem('wp.shell.kind') === 'ssh' ? 'ssh' : 'local';
     var filesLoc = new URLSearchParams(location.search).get('loc') || '';
+    var filesMachine = new URLSearchParams(location.search).get('machine') || '';   // 深链 /app?view=files&machine=X（机群页「浏览文件」）
     var sessionTitles = { local: '', ssh: '' };
 
     function svg(name) {
@@ -45,10 +46,13 @@ window.AppShellV2 = (function () {
         if (key === 'files') {
             var p = new URLSearchParams(location.search);
             var loc = filesLoc || p.get('loc') || '';
-            var path = p.get('path') || '';
+            var machine = filesMachine || p.get('machine') || '';
             var q = [];
             if (loc) { q.push('loc=' + encodeURIComponent(loc)); }
-            else if (path) { q.push('path=' + encodeURIComponent(path)); }
+            else {
+                if (machine) { q.push('machine=' + encodeURIComponent(machine)); }
+                if (p.get('path')) { q.push('path=' + encodeURIComponent(p.get('path'))); }
+            }
             return '/files' + (q.length ? '?' + q.join('&') : '');
         }
         return VIEWS[key] ? VIEWS[key].href : '/';
@@ -64,6 +68,23 @@ window.AppShellV2 = (function () {
             frame.dataset.loaded = '';
             frame.src = frameSrc('files') + '?embed=1';
         }
+    }
+
+    // 嵌入页请求导航到带参的 /files（机群页「浏览文件」?machine=X&path=/）：
+    // 按参数重建文件 iframe 地址；壳 URL 记 machine（urlFor），刷新后还在
+    function openFilesDeep(query) {
+        filesLoc = '';
+        filesMachine = query.get('machine') || '';
+        var q = [], path = query.get('path');
+        if (filesMachine) { q.push('machine=' + encodeURIComponent(filesMachine)); }
+        if (path && path !== '/') { q.push('path=' + encodeURIComponent(path)); }
+        var src = '/files' + (q.length ? '?' + q.join('&') : '') + '?embed=1';
+        var frame = ensureFrame('files');
+        if (frame.getAttribute('src') !== src) {
+            frame.dataset.loaded = '';
+            frame.setAttribute('src', src);
+        }
+        show('files');
     }
 
     function markFrameLoaded(frame, key) {
@@ -150,6 +171,7 @@ window.AppShellV2 = (function () {
         var url = '/app?view=' + view;
         if (view === 'session') { url += '&kind=' + sessionKind; }
         if (view === 'files' && filesLoc) { url += '&loc=' + encodeURIComponent(filesLoc); }
+        if (view === 'files' && !filesLoc && filesMachine) { url += '&machine=' + encodeURIComponent(filesMachine); }
         return url;
     }
 
@@ -408,15 +430,17 @@ window.AppShellV2 = (function () {
             if (data.type === WP_MSG.EMBED.FILES_PATH) {
                 if (currentView !== 'files') { return; }
                 filesLoc = data.loc || '';
+                if (typeof data.machine === 'string') { filesMachine = data.machine; }
                 var qs = new URLSearchParams(location.search);
                 qs.set('view', 'files');
                 if (data.loc === 'inbox') {
                     qs.set('loc', 'inbox');
-                    qs.delete('path');
+                    qs.delete('path'); qs.delete('machine');
                 } else {
                     qs.delete('loc');
                     if (data.path && data.path !== '/') { qs.set('path', data.path); }
                     else { qs.delete('path'); }
+                    if (data.machine) { qs.set('machine', data.machine); } else { qs.delete('machine'); }
                 }
                 history.replaceState(null, '', '/app?' + qs.toString());
                 return;
@@ -426,13 +450,21 @@ window.AppShellV2 = (function () {
                 if (href === '/logout') { location.href = '/logout'; return; }
                 if (href === '/ssh') { setSessionKind('ssh'); return; }
                 if (href === '/terminal') { setSessionKind('local'); return; }
+                var qAt = href.indexOf('?');   // 路由按裸 path；查询串留给目标视图做深链
+                var navPath = qAt >= 0 ? href.slice(0, qAt) : href;
+                var navQuery = qAt >= 0 ? new URLSearchParams(href.slice(qAt + 1)) : null;
                 var map = {
                     '/': 'home', '/tasks': 'tasks', '/files': 'files', '/screen': 'screen',
                     '/command': 'command', '/settings': 'settings',
                 };
-                if (map[href]) { show(map[href]); return; }
+                if (map[navPath]) {
+                    var deep = navPath === '/files' && navQuery
+                        && (navQuery.get('machine') || navQuery.get('path'));
+                    if (deep) { openFilesDeep(navQuery); } else { show(map[navPath]); }
+                    return;
+                }
                 var pluginView = Object.keys(VIEWS).filter(function (key) {
-                    return key.indexOf('plugin:') === 0 && VIEWS[key].href === href;
+                    return key.indexOf('plugin:') === 0 && VIEWS[key].href === navPath;
                 })[0];
                 if (pluginView) { show(pluginView); }
             } else if (data.type === WP_MSG.SHELL.OPEN_TERMINAL) {

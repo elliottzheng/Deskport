@@ -433,6 +433,19 @@
             {{ fedBusy ? '保存中…' : '保存本机令牌' }}
         </button>
 
+        <div class="settings-subhead">邀请加入（作为 hub）</div>
+        <p class="settings-hint">新机器在自己设置页「加入联邦」里填本机地址 + 邀请码即可入联，不用再手工抄地址抄令牌。邀请码 30 分钟有效、用一次即作废；重新生成会吊销旧码。成员地址由它的敲门连接自动确定（多网卡也选得对），本机必须能直接回连它——走公网隧道敲门的会被拒绝。</p>
+        <div class="fed-token-row" v-if="joinInvite">
+            <code class="join-code">{{ joinInvite.code }}</code>
+            <button type="button" class="btn btn-secondary" @click="copyInvite">复制邀请文本</button>
+            <button type="button" class="btn btn-ghost" @click="revokeInvite">作废</button>
+        </div>
+        <p class="settings-hint" v-if="joinInvite">剩余约 {{ inviteMinutes }} 分钟。请让成员用内网/组网地址敲门。</p>
+        <div class="fed-token-row" v-else>
+            <button type="button" class="btn btn-secondary" @click="genInvite" :disabled="joinBusy">{{ joinBusy ? '生成中…' : '生成邀请码' }}</button>
+        </div>
+        <p v-if="joinMsg" class="settings-ok">{{ joinMsg }}</p>
+
         <div class="settings-subhead">远端机器</div>
         <div class="fed-remote" v-for="(r, i) in fedRemotes" :key="r.id" :id="'fed-remote-' + r.id">
             <div class="fed-remote-head">
@@ -501,6 +514,26 @@
         <button class="btn btn-primary settings-submit" @click="saveRemotes" :disabled="fedBusy">
             {{ fedBusy ? '保存中…' : '保存远端列表' }}
         </button>
+    </div>
+
+    <div class="card settings-card" id="fed-join-card">
+        <div class="card-title">加入联邦（作为成员）</div>
+        <p class="settings-note">拿着另一台机器生成的邀请码，把本机挂进它的联邦：填对方的 hub 地址和邀请码即可，不用在那边手工填本机地址和令牌。加入后仍是它主动拉取本机，本机不记它的地址、不回连。缺省只接终端；文件/应用等消费策略由对方主人在它的设置页开启。本机联邦令牌空着时无法加入（先在上面生成本机令牌）。</p>
+        <label class="field-label">hub 地址</label>
+        <input class="input" v-model.trim="joinHub" placeholder="如 http://10.126.126.2:8000（用内网/组网地址，别用公网隧道）" spellcheck="false" id="fed-join-hub">
+        <label class="field-label">邀请码</label>
+        <input class="input" v-model.trim="joinCode" placeholder="hub 主人设置页生成的一次性邀请码" spellcheck="false" id="fed-join-code" autocomplete="off">
+        <label class="field-label">本机在对方那里的 id（小写字母/数字/-/_，≤20 位）</label>
+        <input class="input" v-model.trim="joinId" placeholder="如 win4710" spellcheck="false" id="fed-join-id">
+        <label class="field-label">显示名称（≤24 字符）</label>
+        <input class="input" v-model.trim="joinName" placeholder="如 i7-4710MQ" spellcheck="false" id="fed-join-name">
+        <button class="btn btn-primary settings-submit" @click="joinFederation"
+                :disabled="joinBusy || !joinFedTokenOk"
+                :title="joinFedTokenOk ? '' : '先在上面生成并保存本机联邦令牌'">
+            {{ joinBusy ? '敲门中…' : '加入对方联邦' }}
+        </button>
+        <p v-if="joinMsg" class="settings-ok" style="margin-top:12px">{{ joinMsg }}</p>
+        <p v-if="joinError" class="load-error" style="margin-top:12px">{{ joinError }}</p>
     </div>
 
     <div class="card settings-card" id="fed-update-card">
