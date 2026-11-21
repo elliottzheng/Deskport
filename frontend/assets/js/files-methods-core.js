@@ -61,6 +61,31 @@ window.FilesMethodsCore = {
             this.clearSelection();
             await this.refresh();
         },
+        machineNameOf(id) {
+            const m = this.machines.find(x => x.id === id);
+            return m ? m.name : id;
+        },
+        // 快捷访问 pin 点击: 本机 pin 直接导航; 指向成员的 pin 复用 machine
+        // 切换逻辑跳过去浏览那个目录。成员离线/已删时 pin 照常显示, 刷新
+        // 走既有报错路径 (502 离线横幅 / 404 成员不存在), 不静默消失。
+        async openPin(q) {
+            const mid = q.machine || '';
+            if (mid !== (this.machine || '')) {
+                this.machine = mid;
+                this.loc = '';
+                this.currentPath = '/';
+                this.parentPath = null;
+                this.backStack = [];
+                this.fwdStack = [];
+                this.searchActive = false;
+                this.searchQuery = '';
+                this.clipboard = null;
+                this.machineOffline = false;
+                this.clearSelection();
+            }
+            if (q.path && q.path !== '/') { await this.navigate(q.path); }
+            else { await this.refresh(); }
+        },
 
         // ---- 导航 ----
         async navigate(path) {

@@ -100,6 +100,16 @@ window.FilesMethodsUi = {
             return TEXT_EXTS.includes(ext) || IMAGE_EXTS.includes(ext);
         },
         async openPreview(e, forceText) {
+            // A1: html 真预览 — 直接把原文件的下载 URL 交给浏览器新标签页渲染
+            // (同源 GET, 会话 cookie 自动带上; 不自造渲染器, 也不用 blob/dataURL
+            // 绕认证)。要看源码走「用记事本打开」(openAsText 的 forceText)。
+            if (!forceText && this.isHtmlEntry(e)) {
+                const url = this.fmUrl('/api/files/download?path='
+                    + encodeURIComponent(e.path) + '&inline=1');
+                const win = window.open(url, '_blank');
+                if (!win) { this.toastMsg('新标签页被浏览器拦截，请允许弹窗后重试'); }
+                return;
+            }
             if (e.type === 'file' && (e.size || 0) > 20 * 1024 * 1024) {
                 this.toastMsg('文件超过 20MB，仅可下载');   // FM-18
                 return;
@@ -151,6 +161,9 @@ window.FilesMethodsUi = {
         },
         isMarkdownEntry(e) {
             return e.type === 'file' && ['md', 'markdown'].includes(this.extOf(e));   // extOf 不带点
+        },
+        isHtmlEntry(e) {
+            return e.type === 'file' && ['html', 'htm'].includes(this.extOf(e));
         },
         renderPreviewMd() {
             // html:false 让 markdown-it 把源里的 HTML 当文本转义, 防 XSS;

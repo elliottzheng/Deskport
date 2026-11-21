@@ -30,29 +30,40 @@ window.FilesMethodsRelay = {
                 dest = (this.machines.find(m => m.id !== this.relaySrcMachine) || {}).id || 'local';
             }
             this.relayDest = dest;
-            this.relayDir = localStorage.getItem('fmRelayDir:' + dest) || '';
+            // 无记忆目录时从根视图开始浏览 (盘符/根列表), 不再要求手打路径
+            this.relayDir = localStorage.getItem('fmRelayDir:' + dest) || '/';
             this.relayDirs = [];
             this.relayError = '';
             this.relayOpen = true;
             this.relayListDirs();
         },
         onRelayDestChange() {
-            this.relayDir = localStorage.getItem('fmRelayDir:' + this.relayDest) || '';
+            this.relayDir = localStorage.getItem('fmRelayDir:' + this.relayDest) || '/';
             this.relayDirs = [];
             this.relayListDirs();
         },
         relayParentDir(dir) {
-            const d = (dir === undefined ? this.relayDir : dir).replace(/\/+$/, '');
-            const i = d.lastIndexOf('/');
-            if (i <= 0) { return d === '' ? '' : '/'; }
-            return d.slice(0, i) || '/';
+            // Windows 成员路径是反斜杠, Linux 成员是正斜杠, 两种都认;
+            // 到盘符根 ('E:\\') 再上一级得到自身, 模板据此隐藏「上一级」
+            const d = (dir === undefined ? this.relayDir : dir).replace(/[\\/]+$/, '');
+            if (!d) { return ''; }
+            const i = Math.max(d.lastIndexOf('/'), d.lastIndexOf('\\'));
+            if (i < 0) { return '/'; }
+            let parent = d.slice(0, i);
+            if (/^[a-zA-Z]:$/.test(parent)) { parent += '\\'; }
+            return parent || '/';
         },
         async relayListDirs() {
             const dir = this.relayDir;
             if (dir === '' || dir === null) { return; }
             this.relayBusy = true;
             try {
-                const url = this.fmUrl('/api/files?path=' + encodeURIComponent(dir));
+                // 列的是目标机器的目录, machine 参数必须给目标 (relayDest),
+                // 不能用 fmUrl 挂当前浏览机器 —— 两者经常不是同一台
+                let url = '/api/files?path=' + encodeURIComponent(dir);
+                if (this.relayDest && this.relayDest !== 'local') {
+                    url += '&machine=' + encodeURIComponent(this.relayDest);
+                }
                 const r = await fetch(url);
                 const data = await r.json().catch(() => ({}));
                 if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }

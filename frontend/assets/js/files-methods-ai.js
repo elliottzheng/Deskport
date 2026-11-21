@@ -346,16 +346,23 @@ window.FilesMethodsAi = {
             }
         },
 
-        // ---- 快速访问固定 (FM-04) ----
-        isPinned(path) { return this.pins.some(p => p.path === path); },
+        // ---- 快速访问固定 (FM-04; 联邦化: 条目可带 machine, pin 数据仍存 hub) ----
+        isPinned(path, machine) {
+            const mid = machine === undefined ? (this.machine || '') : (machine || '');
+            return this.pins.some(p => p.path === path && (p.machine || '') === mid);
+        },
         async togglePin(entry) {
+            const mid = this.machine || '';
             const baseName = entry.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || entry.path;
             let next;
             if (this.isPinned(entry.path)) {
-                next = this.pins.filter(p => p.path !== entry.path);
+                next = this.pins.filter(p => !(p.path === entry.path && (p.machine || '') === mid));
             } else {
-                next = [...this.pins, { path: entry.path, label: baseName }];
-                this.toastMsg('已固定到快速访问');
+                const pin = { path: entry.path, label: baseName };
+                if (mid) { pin.machine = mid; }
+                next = [...this.pins, pin];
+                this.toastMsg(mid ? '已固定到快速访问（' + this.machineNameOf(mid) + '）'
+                                  : '已固定到快速访问');
             }
             await this.savePins(next);
         },
