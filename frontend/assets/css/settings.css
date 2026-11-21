@@ -1,9 +1,81 @@
+/* ===== 骨架：左侧粘性分组导航 + 右侧内容列（≥1024px）；窄屏退回单列 + 顶部跳转胶囊 ===== */
+@media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+}
 .settings-page { padding-bottom: 96px; }
-.settings-card { max-width: 560px; }
+.settings-page .page-head { margin-bottom: var(--sp-6); }
+.settings-layout { display: block; }
+.settings-body { min-width: 0; }
+.settings-group { min-width: 0; scroll-margin-top: calc(var(--header-h) + var(--sp-4)); }
+.settings-group + .settings-group { margin-top: var(--sp-10); }
+.settings-nav {
+    display: flex; flex-wrap: wrap; gap: var(--sp-2);
+    margin-bottom: var(--sp-5);
+}
+.settings-nav-link {
+    display: inline-flex; align-items: center;
+    min-height: 40px; padding: 0 14px;
+    border: 1px solid var(--border-ctrl); border-radius: 999px;
+    background: var(--surface); color: var(--text-2);
+    font-size: 13px; text-decoration: none; white-space: nowrap;
+}
+.settings-nav-link:hover { background: var(--bg-2); color: var(--text-1); }
+@media (max-width: 640px) {
+    .settings-page .page-head { margin-bottom: var(--sp-3); }
+}
+@media (min-width: 1024px) {
+    .settings-layout {
+        display: grid;
+        grid-template-columns: 180px minmax(0, 880px);
+        gap: var(--sp-8);
+        justify-content: center;
+        align-items: start;
+    }
+    .settings-nav {
+        position: sticky; top: var(--sp-6); z-index: 1;
+        flex-direction: column; flex-wrap: nowrap; gap: 2px;
+        margin: 0; padding: var(--sp-2);
+        border: 1px solid var(--border); border-radius: var(--radius-m);
+        background: var(--surface); box-shadow: var(--shadow-card);
+    }
+    .settings-nav-link { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-s); }
+}
+/* 滚动高亮：分组把视口中线（view-timeline-inset 上下各 50% → 一条线）盖住时，对应导航项点亮，
+   同一时刻最多一组点亮；不支持滚动驱动动画的浏览器只是不点亮，点击跳转照常 */
+@supports (animation-timeline: view()) {
+    @media (min-width: 1024px) {
+        .settings-layout {
+            timeline-scope: --grp-general, --grp-inbox, --grp-fed, --grp-update,
+                            --grp-roots, --grp-feedback, --grp-devices, --grp-access;
+        }
+        #grp-general  { view-timeline-name: --grp-general;  view-timeline-inset: 50%; }
+        #grp-inbox    { view-timeline-name: --grp-inbox;    view-timeline-inset: 50%; }
+        #grp-fed      { view-timeline-name: --grp-fed;      view-timeline-inset: 50%; }
+        #grp-update   { view-timeline-name: --grp-update;   view-timeline-inset: 50%; }
+        #grp-roots    { view-timeline-name: --grp-roots;    view-timeline-inset: 50%; }
+        #grp-feedback { view-timeline-name: --grp-feedback; view-timeline-inset: 50%; }
+        #grp-devices  { view-timeline-name: --grp-devices;  view-timeline-inset: 50%; }
+        #grp-access   { view-timeline-name: --grp-access;   view-timeline-inset: 50%; }
+        .settings-nav-link { animation: settings-nav-spy linear; }
+        .settings-nav-link[href="#grp-general"]  { animation-timeline: --grp-general; }
+        .settings-nav-link[href="#grp-inbox"]    { animation-timeline: --grp-inbox; }
+        .settings-nav-link[href="#grp-fed"]      { animation-timeline: --grp-fed; }
+        .settings-nav-link[href="#grp-update"]   { animation-timeline: --grp-update; }
+        .settings-nav-link[href="#grp-roots"]    { animation-timeline: --grp-roots; }
+        .settings-nav-link[href="#grp-feedback"] { animation-timeline: --grp-feedback; }
+        .settings-nav-link[href="#grp-devices"]  { animation-timeline: --grp-devices; }
+        .settings-nav-link[href="#grp-access"]   { animation-timeline: --grp-access; }
+    }
+}
+@keyframes settings-nav-spy {
+    from, to { color: var(--brand); background: var(--brand-bg); font-weight: 600; }
+}
+
+/* ===== 卡片与表单 ===== */
 .settings-card + .settings-card { margin-top: var(--sp-4); }
 .settings-note { font-size: 13px; color: var(--text-3); margin-bottom: var(--sp-4); line-height: 1.6; }
 .settings-card .input { width: 100%; box-sizing: border-box; margin-bottom: var(--sp-3); }
-.settings-submit { width: 100%; height: 44px; margin-top: var(--sp-2); }
+.settings-submit { margin-top: var(--sp-4); }
 .settings-ok {
     margin-top: var(--sp-3); padding: 10px 12px; border-radius: var(--radius-s);
     background: #ECFDF5; color: #047857; font-size: 13px;
@@ -32,9 +104,7 @@
 .settings-dir-add { display: flex; gap: 8px; margin: var(--sp-3) 0 var(--sp-2); }
 .settings-dir-add .input { margin-bottom: 0; flex: 1; min-width: 0; }
 .settings-dir-add .btn { flex: 0 0 auto; height: 44px; }
-@media (max-width: 640px) {
-    .settings-card { max-width: none; }
-}.settings-download {
+.settings-download {
     display: flex; align-items: center; justify-content: center;
     text-decoration: none; box-sizing: border-box;
 }
