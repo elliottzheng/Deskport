@@ -15,6 +15,10 @@ hub（主人 2026-11-18 拍板）。直连是 dest「本来就看得到源」时
 且落在 federationRoots / allowAllWrite 内，违反即把成员的 403 原文带回。
 直连半路失败就报错原文，不悄悄改走中转（不兜底）。
 
+文件夹（2026-11-21 反馈 cfcf34fd）：srcPath 是目录时交给
+modules/files_relay_tree.py 在服务端递归收集、逐文件走本模块的
+transferOne，浏览器只轮询进度任务——不在前端递归读成员文件。
+
 不做静默降级：任何一跳失败，任务失败并带回明确的错误文本；
 本地目标先写临时文件再 os.replace（不留半成品）；远端目标依赖
 成员上传自身的原子落盘与重名 (2) 幂等。
@@ -70,6 +74,23 @@ def _memberUrl(remote, path, params):
 
 def _memberHeaders(remote):
     return {'X-Deskport-Token': remote.get('token') or ''}
+
+
+def memberRequest(remote, method, apiPath, params=None, jsonBody=None,
+                  timeout=60):
+    """对成员 Deskport 文件 API 的直连调用（带源令牌，不经联邦转发件）。
+
+    文件夹 relay（files_relay_tree）与目标目录探测共用：browse 列目录、
+    new-folder 建目录都在这条通道上，权限仍由成员端自己的联邦白名单判。
+    返回原始 requests 响应，状态码语义由调用方解读。
+    """
+    url = (remote.get('base') or '') + apiPath
+    if params:
+        url += '?' + '&'.join('%s=%s' % (k, requests.utils.quote(str(v), safe=''))
+                              for k, v in params.items())
+    return requests.request(method, url, headers=_memberHeaders(remote),
+                            json=jsonBody, allow_redirects=False,
+                            timeout=(CONNECT_TIMEOUT, timeout))
 
 
 def _memberDownload(remote, path):
@@ -206,6 +227,71 @@ def _localWrite(stream_iter, destDir, name):
     return target
 
 
+def transferOne(src, dest, destMachine, srcPath, destDir, name, spoolDir):
+    """单文件跨机路由 —— relay 端点与文件夹任务共用的传输原语。
+
+    src/dest 是已解析的 remotes 条目（None = 本机）。返回 (target, via)；
+    失败抛 PermissionError / RuntimeError / OSError，由调用方决定记账
+    方式（单文件端点整体报错；文件夹任务记进失败清单继续下一件）。
+    """
+    via = ''                     # 仅成员→成员标注 direct/relay；其他方向不标
+    if src is not None and dest is not None:
+        # 成员 → 成员：dest 看得见源就指挥 dest 直连拉取（字节不过
+        # hub，批次 RELAY-DIRECT）；看不见才走 hub 两跳中转
+        if _peerVisible(_destPeers(dest), src):
+            via = 'direct'
+            target = _memberDirectPull(dest, destMachine, src, srcPath, destDir)
+        else:
+            via = 'relay'
+            tmp = _spoolMemberDownload(src, srcPath, spoolDir)
+            try:
+                with open(tmp, 'rb') as fh:
+                    target = _memberUpload(dest, destDir, name, fh)
+            finally:
+                os.remove(tmp)
+    elif dest is not None:
+        # 本机 → 成员：本地文件直推（requests 自带 Content-Length）
+        with open(srcPath, 'rb') as fh:
+            target = _memberUpload(dest, destDir, name, fh)
+    elif src is not None:
+        # 成员 → 本机：流式落盘 + 原子改名
+        resp = _memberDownload(src, srcPath)
+
+        def chunks():
+            for chunk in resp.iter_content(256 * 1024):
+                if chunk:
+                    yield chunk
+        target = _localWrite(chunks(), destDir, name)
+    else:
+        # 本机 → 本机：直接复制
+        with open(srcPath, 'rb') as fin:
+            target = _localWrite(iter(lambda: fin.read(256 * 1024), b''),
+                                 destDir, name)
+    return target, via
+
+
+def _probeFolder(src, srcPath):
+    """srcPath 是不是文件夹。返回 (isFolder, errResponse)。
+
+    本机看文件系统；成员问它的目录列表（browse 只对目录 200，对文件/
+    缺失 404 —— 文件情形交给既有单文件流下载时再报具体错）。
+    """
+    if src is None:
+        if os.path.isdir(srcPath):
+            return True, None
+        if os.path.isfile(srcPath):
+            return False, None
+        return False, (jsonify({'error': '源文件不存在: %s' % srcPath}), 404)
+    resp = memberRequest(src, 'GET', '/api/files',
+                         params={'path': srcPath, 'hidden': '1'}, timeout=30)
+    if resp.status_code == 200:
+        return True, None
+    if resp.status_code == 404:
+        return False, None
+    return False, (jsonify({'error': '读取源目录失败（HTTP %d）: %s'
+                            % (resp.status_code, srcPath)}), 502)
+
+
 # ---------------------------------------------------------------- 端点
 
 @blueprint.route('/api/files/relay', methods=['POST'])
@@ -243,47 +329,34 @@ def relaySend():
     spoolDir = config.statePath('relay-spool')
     os.makedirs(spoolDir, exist_ok=True)
 
-    srcStream = None
-    via = ''                     # 仅成员→成员标注 direct/relay；其他方向不标
     try:
-        if src is None:
-            if not os.path.isfile(srcPath):
-                return jsonify({'error': '源文件不存在: %s' % srcPath}), 404
-            srcStream = open(srcPath, 'rb')
+        isFolder, probeErr = _probeFolder(src, srcPath)
+    except requests.RequestException as e:
+        events.log('files.relay', name, 'fail', str(e)[:300],
+                   request.remote_addr or '')
+        return jsonify({'error': '发送失败: %s' % e}), 502
+    if probeErr is not None:
+        return probeErr
+    if isFolder:
+        from modules import files_relay_tree
+        try:
+            job = files_relay_tree.startFolderJob(
+                src, dest, destMachine, srcPath, destDir, name,
+                spoolDir, request.remote_addr or '')
+        except files_relay_tree.FolderRelayError as e:
+            events.log('files.relay', name, 'fail', str(e)[:300],
+                       request.remote_addr or '')
+            return jsonify({'error': str(e)}), e.status
+        except (requests.RequestException, RuntimeError, OSError, ValueError,
+                RecursionError) as e:
+            events.log('files.relay', name, 'fail', str(e)[:300],
+                       request.remote_addr or '')
+            return jsonify({'error': '发送失败: %s' % e}), 502
+        return jsonify(job)
 
-        if src is not None and dest is not None:
-            # 成员 → 成员：dest 看得见源就指挥 dest 直连拉取（字节不过
-            # hub，批次 RELAY-DIRECT）；看不见才走 hub 两跳中转
-            if _peerVisible(_destPeers(dest), src):
-                via = 'direct'
-                target = _memberDirectPull(dest, destMachine, src, srcPath, destDir)
-            else:
-                via = 'relay'
-                tmp = _spoolMemberDownload(src, srcPath, spoolDir)
-                try:
-                    with open(tmp, 'rb') as fh:
-                        target = _memberUpload(dest, destDir, name, fh)
-                finally:
-                    os.remove(tmp)
-        elif dest is not None:
-            # 本机 → 成员：本地文件直推（requests 自带 Content-Length）
-            with open(srcPath, 'rb') as fh:
-                target = _memberUpload(dest, destDir, name, fh)
-        elif src is not None:
-            # 成员 → 本机：流式落盘 + 原子改名
-            resp = _memberDownload(src, srcPath)
-
-            def chunks():
-                for chunk in resp.iter_content(256 * 1024):
-                    if chunk:
-                        yield chunk
-            target = _localWrite(chunks(), destDir, name)
-        else:
-            # 本机 → 本机：直接复制
-            with open(srcPath, 'rb') as fin:
-                target = _localWrite(iter(lambda: fin.read(256 * 1024), b''),
-                                     destDir, name)
-
+    try:
+        target, via = transferOne(src, dest, destMachine, srcPath, destDir,
+                                  name, spoolDir)
         events.log('files.relay', name, 'ok',
                    '%s → %s:%s [%s]' % (srcMachine, destMachine, destDir, via),
                    request.remote_addr or '')
@@ -296,10 +369,9 @@ def relaySend():
         events.log('files.relay', name, 'fail', str(e)[:300],
                    request.remote_addr or '')
         return jsonify({'error': '发送失败: %s' % e}), 502
-    finally:
-        if srcStream is not None:
-            srcStream.close()
 
 
 def register(app):
     app.register_blueprint(blueprint)
+    from modules import files_relay_tree   # 函数内导入：tree 复用本模块传输原语
+    files_relay_tree.register(app)

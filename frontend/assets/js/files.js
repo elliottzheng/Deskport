@@ -23,6 +23,7 @@ createApp({
             machine: _initialMachine(),
             relayOpen: false,
             relayName: '',
+            relayIsFolder: false,
             relaySrcPath: '',
             relaySrcMachine: 'local',
             relayDest: 'local',
@@ -30,6 +31,11 @@ createApp({
             relayDirs: [],
             relayBusy: false,
             relayError: '',
+            // 传输失败清单（文件夹发送/拖拽文件夹上传共用，见 files-relay-ui.js）
+            tFailOpen: false,
+            tFailTitle: '',
+            tFailItems: [],
+            tFailBusy: false,
             // 「从机器拉取…」: 反向发送, dest 恒为当前浏览位置
             relayPullOpen: false,
             relayPullMachine: '',      // 源机器 (''=本机); 与当前机器相同会被拒

@@ -274,6 +274,7 @@
         <div v-if="ctxMenu" class="ctx-menu" ref="ctxMenu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
             <template v-if="ctxMenu.entry.type === 'folder' || ctxMenu.entry.type === 'drive'">
                 <button class="ctx-item" @click="ctxAction('open')">打开</button>
+                <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="openRelaySend(ctxMenu.entry)">发送到…</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('download')">下载 (ZIP)</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('compress')">压缩</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="ctxAction('term', 'pwsh7')">在终端中打开 (pwsh7)</button>
@@ -315,7 +316,7 @@
         <div class="modal-mask" v-if="relayOpen" @click.self="relayOpen = false">
             <div class="modal">
                 <div class="modal-title">发送到…</div>
-                <div class="modal-meta relay-src">{{ relayName }}<span class="relay-from">（来自 {{ relaySrcMachine === 'local' ? '本机' : relaySrcMachine }}）</span></div>
+                <div class="modal-meta relay-src">{{ relayName }}<span class="relay-from">（来自 {{ relaySrcMachine === 'local' ? '本机' : relaySrcMachine }}）</span><span class="relay-from" v-if="relayIsFolder">整个文件夹逐文件传输，空目录照建</span></div>
                 <label class="field-label">目标机器</label>
                 <select class="select" v-model="relayDest" @change="onRelayDestChange" id="relay-dest">
                     <option value="local">本机（hub）</option>
@@ -340,6 +341,27 @@
                     <button class="btn btn-ghost" @click="relayOpen = false">取消</button>
                     <button class="btn btn-primary" @click="relaySend" :disabled="relayBusy || !relayDir">
                         {{ relayBusy ? '发送中…' : '发送' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 传输失败清单（文件夹发送 / 拖拽文件夹上传共用；失败项可重试） -->
+        <div class="modal-mask" v-if="tFailOpen" @click.self="tFailOpen = false">
+            <div class="modal">
+                <div class="modal-title">{{ tFailTitle }}</div>
+                <div class="modal-meta">失败 {{ tFailItems.length }} 项</div>
+                <div class="relay-dirs" id="relay-failed-list">
+                    <div class="ctx-item" v-for="(it, i) in tFailItems" :key="i">
+                        <span>{{ it.name }}</span>
+                        <span class="relay-entry-type">{{ it.error }}</span>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button class="btn btn-ghost" @click="tFailOpen = false">关闭</button>
+                    <button class="btn btn-primary" v-if="tFailItems.some(it => it.canRetry)"
+                            @click="retryFailedTransfers" :disabled="tFailBusy">
+                        {{ tFailBusy ? '重试中…' : '重试失败的' }}
                     </button>
                 </div>
             </div>
