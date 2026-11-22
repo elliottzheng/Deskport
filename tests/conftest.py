@@ -7,6 +7,14 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# 收集期就有测试模块 import app（app.py 模块级 create_app()），导入即取状态
+# 目录所有者锁。若本机恰有存活实例（dev-6788 / prod-6789）持着同一真实状态
+# 目录的锁，收集直接大面积 RuntimeError——套件隐式依赖「实例都不在」才能过。
+# 这里在一切 config/app 导入之前先把 APPDATA 指到会话临时目录，收集期与运行
+# 期都只碰 tmp；isolatedConfig 再细化为每会话独立根（CONFIG_PATH/APPDATA）。
+_TEST_APPDATA = Path(tempfile.mkdtemp(prefix='wp-test-appdata-'))
+os.environ['APPDATA'] = str(_TEST_APPDATA)
+
 # pytest 的 tmp_path 每次都会建 <name>current 符号链接；本机 Windows 上
 # Path.symlink_to 会阻塞约 31 秒（实测），而该链接只用于人工查看最新目录。
 # 测试不依赖它，直接禁掉，避免每个用到 tmp_path 的用例都卡半分钟。
