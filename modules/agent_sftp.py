@@ -22,7 +22,7 @@ import stat as statMod
 from flask import jsonify, request
 
 from modules.agent_api import (auditAgentAction, requireAgentScope, resolveHost,
-                               blueprint, nodeArg)
+                               unknownHostError, blueprint, nodeArg)
 from modules.fsutil import decodeBase64
 from modules.ssh_sftp import _openSftp
 
@@ -137,6 +137,9 @@ def agentSftpList():
         if not localEnabled():
             return jsonify({'error': '主机不存在'}), 404
         return sftpListLocal(data.get('path'))
+    if resolveHost(node) is None:
+        from modules.agent_federation import sftpViaMember
+        return sftpViaMember(agent, node, 'list') or unknownHostError()
     _host, sftp, err = sftpFor(node)
     if err:
         return jsonify({'error': err}), 404
@@ -178,6 +181,9 @@ def agentSftpGet():
                                 int(data.get('length') or 0))
         except (TypeError, ValueError):
             return jsonify({'error': 'offset/length 必须是整数'}), 400
+    if resolveHost(node) is None:
+        from modules.agent_federation import sftpViaMember
+        return sftpViaMember(agent, node, 'get') or unknownHostError()
     _host, sftp, err = sftpFor(node)
     if err:
         return jsonify({'error': err}), 404
@@ -251,6 +257,9 @@ def agentSftpPut():
         return sftpPutLocal(data.get('path'), data.get('contentB64'),
                             str(data.get('sha256') or ''),
                             mkdirs=bool(data.get('mkdirs')))
+    if resolveHost(node) is None:
+        from modules.agent_federation import denyWrite
+        return denyWrite(node, 'sftp put') or unknownHostError()
     _host, sftp, err = sftpFor(node)
     if err:
         return jsonify({'error': err}), 404

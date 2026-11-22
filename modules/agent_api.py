@@ -17,8 +17,7 @@
     越权 403 {"error","need"}。
 
 端点:
-    GET  /api/agent/hosts          主机列表（只含 id/name/host/port，无凭据）
-    POST /api/agent/ssh/exec       非交互执行命令（机器参数 node/host 同义，见 nodeArg）
+    GET /api/agent/hosts（只含 id/name/host/port，无凭据）；POST /api/agent/ssh/exec（node/host 同义见 nodeArg）
 
 配套路由（蓝图同源, 在 app.py 显式登记）:
     modules/agent_sftp.py          SFTP list/get/put（错误码、分块、原子写）
@@ -377,7 +376,8 @@ def agentExec():
 
     hostEntry = resolveHost(node)
     if hostEntry is None:
-        return unknownHostError()
+        from modules.agent_federation import execViaMember
+        return execViaMember(agent, node) or unknownHostError()
     hostName = hostEntry.get('name') or hostEntry.get('host') or ''
 
     started = time.monotonic()

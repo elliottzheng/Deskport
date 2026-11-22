@@ -28,14 +28,12 @@ blueprint = Blueprint('federation_tasks', __name__)
 
 # ---------------------------------------------------------------- 节点呈现
 # agent node 与联邦成员统一呈现在 /api/tasks/nodes，供前端徽标、cwd 占位符
-# 与健康探测；平台字段（os/shells/defaultCwd）与允许根 cwdRoots 来自节点
-# 自报，见 node_path。
+# 与健康探测；平台字段与允许根 cwdRoots 来自节点自报，见 node_path。
 
 @blueprint.route('/api/tasks/nodes')
 def nodesList():
     from modules.agent_nodes import nodeModelsFor
-    # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带，
-    # 且只含已探测的条目（usable≠null）
+    # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
 
@@ -49,11 +47,12 @@ def nodesList():
                 'cwdRoots': plat['cwdRoots']}
         if plat['defaultCwd']:
             item['defaultCwd'] = plat['defaultCwd']
+        if kind == 'federation':
+            item['capabilities'] = ['exec', 'sftp:ro', 'sessions']
+            item['hint'] = '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）'
         if withStatus:
             from modules.model_availability import nodeModelStatus
-            avail = nodeModelStatus(name)
-            item['modelStatus'] = avail['modelStatus']
-            item['usableModels'] = avail['usableModels']
+            item.update(nodeModelStatus(name))
         nodes.append(item)
 
     for n in config.getAgentNodes():

@@ -2,7 +2,8 @@
 """接手候选列表：GET /api/tasks/kimi-sessions（批次 G1 从 tasks_api 拆出腾预算）。
 
 已存在的 Kimi CLI 会话（第二轮反馈 §2.3）：智能体挑接手候选。
-?node=<节点>：代理远端 node 的 /api/kimi-sessions（R4-7），
+?node=<节点>：代理远端 node 的 /api/kimi-sessions（R4-7）；
+node 是联邦成员时代理成员的同名查询（agent_federation，反馈 1a847632），
 未指定或 local 时列本机 kimi 会话。
 """
 import logging
@@ -27,6 +28,10 @@ def listKimiSessions():
     if node and node != 'local':
         target = agent_nodes.findNode(node)
         if target is None:
+            from modules.agent_federation import sessionsViaMember
+            fed = sessionsViaMember(node, cwd, limit)
+            if fed is not None:
+                return fed
             return jsonify({'error': '节点不存在', 'nodes': agent_nodes.listNodeNames()}), 404
         from urllib.parse import quote
         try:
