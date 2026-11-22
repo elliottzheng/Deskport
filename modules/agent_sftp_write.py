@@ -21,10 +21,17 @@ import stat as statMod
 
 from flask import jsonify, request
 
-from modules.agent_api import requireAgentScope, auditAgentAction, blueprint, \
-    nodeArg
+from modules.agent_api import requireAgentScope, auditAgentAction, \
+    unknownHostError, blueprint, nodeArg
 from modules.agent_sftp import (mapSftpError, normalize, sftpFor,
                                 sftpMakedirs, isLocal)
+
+
+def _nodeUnknown(node):
+    """node 既非本机也非已登记 SSH 主机（经 agent_sftp 的解析口，与 sftpFor
+    同一口径——测试桩也打在那里，member 判定才不会误吃 SSH 连接错误）。"""
+    from modules import agent_sftp
+    return agent_sftp.resolveHost(node) is None
 
 
 def _audit(agent, op, target, result, detail=''):
@@ -163,6 +170,9 @@ def agentSftpDelete():
             count = _deleteLocal(path, recursive)
             hostName = 'local'
         else:
+            if _nodeUnknown(node):
+                from modules.agent_federation import denyWrite
+                return denyWrite(node, 'sftp delete') or unknownHostError()
             hostEntry, sftp, err = sftpFor(node)
             if err:
                 return jsonify({'error': err}), 404
@@ -207,6 +217,9 @@ def agentSftpMkdir():
             _mkdirLocal(path, parents)
             hostName = 'local'
         else:
+            if _nodeUnknown(node):
+                from modules.agent_federation import denyWrite
+                return denyWrite(node, 'sftp mkdir') or unknownHostError()
             hostEntry, sftp, err = sftpFor(node)
             if err:
                 return jsonify({'error': err}), 404
@@ -247,6 +260,9 @@ def agentSftpRename():
             _renameLocal(srcPath, dstPath, overwrite)
             hostName = 'local'
         else:
+            if _nodeUnknown(node):
+                from modules.agent_federation import denyWrite
+                return denyWrite(node, 'sftp rename') or unknownHostError()
             hostEntry, sftp, err = sftpFor(node)
             if err:
                 return jsonify({'error': err}), 404
