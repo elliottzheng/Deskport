@@ -1,4 +1,9 @@
 // 自动拆分自 files.js：FilesMethodsOps
+
+// 拖拽文件夹上传的单批保护（与 relay 文件夹发送同一组上限：超限明确报错）
+const FM_DROP_MAX_FILES = 2000;
+const FM_DROP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
 window.FilesMethodsOps = {
         async deletePaths(paths) {
             if (!this.writable) { this.toastMsg('成员未开写权限，暂不支持删除'); return; }
@@ -249,7 +254,22 @@ window.FilesMethodsOps = {
     },
     async dropUpload(ev) {
         this.dragOver = false;
-        const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
+        const dt = ev.dataTransfer;
+        // items 必须在 await 之前同步取（drop 事件结束后 DataTransfer 即清空）；
+        // 只有拖入了目录才走文件夹流程，纯文件拖拽行为保持不变
+        const entries = [];
+        if (dt && dt.items && window.DataTransferItem
+                && DataTransferItem.prototype.webkitGetAsEntry) {
+            for (const it of Array.from(dt.items)) {
+                const entry = it.webkitGetAsEntry();
+                if (entry) { entries.push(entry); }
+            }
+        }
+        if (entries.some(e => e.isDirectory)) {
+            await this.dropUploadEntries(entries);
+            return;
+        }
+        const files = Array.from((dt && dt.files) || []);
         if (!files.length) { return; }
         if (!this.writable) {
             this.toastMsg('成员未开写权限，暂不支持上传');
@@ -290,6 +310,106 @@ window.FilesMethodsOps = {
         if (failed.length) {
             box.finish(false, '拖入上传失败 ' + failed.length + ' 个');
             this.toastMsg('拖入上传失败: ' + failed[0]);
+        } else {
+            box.finish(true, '已上传 ' + okCount + ' 个文件');
+        }
+        await this.refresh();
+    },
+
+    // ---- 拖拽文件夹上传（D2）: webkitGetAsEntry 递归遍历 + 逐文件上传 ----
+
+    fmReadDropDir(reader) {
+        // readEntries 每次最多回一批（Chrome 实测 100 条），必须读到空数组为止
+        return new Promise((resolve, reject) => {
+            const all = [];
+            const step = () => reader.readEntries(batch => {
+                if (!batch.length) { resolve(all); return; }
+                for (const e of batch) { all.push(e); }
+                step();
+            }, reject);
+            step();
+        });
+    },
+    async fmWalkDropEntry(entry, prefix, out) {
+        if (entry.isFile) {
+            const file = await new Promise((res, rej) => entry.file(res, rej));
+            out.files.push({ file: file, rel: prefix + entry.name,
+                             dir: prefix ? prefix.slice(0, -1) : '' });
+            return;
+        }
+        if (!entry.isDirectory) { return; }
+        const sub = prefix + entry.name + '/';
+        out.dirs.push(sub.slice(0, -1));
+        const children = await this.fmReadDropDir(entry.createReader());
+        for (const child of children) {
+            await this.fmWalkDropEntry(child, sub, out);
+        }
+    },
+    async dropUploadEntries(entries) {
+        if (!this.writable) {
+            this.toastMsg('成员未开写权限，暂不支持上传');
+            return;
+        }
+        if (!this.canUpload) {
+            this.toastMsg('请先进入某个磁盘或文件夹再上传');
+            return;
+        }
+        const out = { files: [], dirs: [] };
+        try {
+            for (const entry of entries) {
+                await this.fmWalkDropEntry(entry, '', out);
+            }
+        } catch (err) {
+            this.toastMsg('读取拖入内容失败: ' + err.message);
+            return;
+        }
+        if (out.files.length > FM_DROP_MAX_FILES) {
+            this.toastMsg('拖入 ' + out.files.length + ' 个文件，超过单批上限 '
+                          + FM_DROP_MAX_FILES + '，请分批上传或先压缩');
+            return;
+        }
+        const totalBytes = out.files.reduce((sum, f) => sum + (f.file.size || 0), 0);
+        if (totalBytes > FM_DROP_MAX_BYTES) {
+            this.toastMsg('拖入内容共 ' + WPCommon.fmtSize(totalBytes)
+                          + '，超过单批上限 2GB，请分批上传或先压缩');
+            return;
+        }
+        const box = WPCommon.uploadBox;
+        this.busy = true;
+        box.open('拖入上传（含文件夹）');
+        // 先按相对路径建目录（空目录也建，D3 前端侧），再逐文件上传
+        try {
+            for (const d of out.dirs.slice().sort()) {
+                await this.fmEnsureRelDir(d);
+            }
+        } catch (err) {
+            this.busy = false;
+            box.finish(false, '创建目录失败: ' + err.message);
+            return;
+        }
+        let okCount = 0;
+        const failed = [];
+        for (let i = 0; i < out.files.length; i++) {
+            const item = out.files[i];
+            const label = (i + 1) + '/' + out.files.length + ' · '
+                + WPCommon.fmtSize(item.file.size);
+            box.progress({ file: item.rel, label: label, percent: 0 });
+            try {
+                await this.fmUploadOneTo(item.file, this.fmDirUnderCurrent(item.dir),
+                                         item.rel, label, box);
+                okCount += 1;
+                box.progress({ file: item.rel, label: label, percent: 100 });
+            } catch (err) {
+                failed.push({ name: item.rel, error: err.message,
+                              retry: { file: item.file,
+                                       dir: this.fmDirUnderCurrent(item.dir) } });
+                box.progress({ file: item.rel, label: label, percent: 100 });
+            }
+        }
+        this.busy = false;
+        if (failed.length) {
+            box.finish(false, '上传失败 ' + failed.length + ' 个');
+            this.showTransferFailed('拖入上传', failed);
         } else {
             box.finish(true, '已上传 ' + okCount + ' 个文件');
         }
