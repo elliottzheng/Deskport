@@ -13,6 +13,8 @@ try:
     from permission_paths import permissionPaths      # 脚本方式启动（node_api）
 except ModuleNotFoundError:
     from agent_node.permission_paths import permissionPaths   # 作为包导入（测试）
+try: from acp_session_model import applyModel   # 脚本方式启动（node_api）
+except ModuleNotFoundError: from agent_node.acp_session_model import applyModel   # 作为包导入
 
 PROTOCOL_VERSION = 1
 MAX_EVENTS = 5000
@@ -317,10 +319,8 @@ class AcpSession:
 
     # ---- lifecycle ----
     def start(self, resume_session_id=None, mcp_servers=None):   # mcp_servers：批 G1 submit_result 注入（hub 透传）
-        cmd = [self.kimi_bin]
-        if self.model:
-            cmd += ['--model', self.model]
-        cmd.append('acp')
+        cmd = [self.kimi_bin, 'acp']
+        if self.model: cmd += ['--model', self.model]   # acp 模式忽略之；真正生效靠下方 applyModel
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
@@ -328,8 +328,7 @@ class AcpSession:
         threading.Thread(target=self._readLoop, daemon=True).start()
         threading.Thread(target=self._readStderr, daemon=True).start()
         init = self._request('initialize', {
-            'protocolVersion': PROTOCOL_VERSION,
-            'clientCapabilities': {},
+            'protocolVersion': PROTOCOL_VERSION, 'clientCapabilities': {},
             'clientInfo': {'name': 'deskport-agent-node', 'version': '1.0'},
         }, timeout=20)
         self.agent_info = init.get('agentInfo') or {}
@@ -337,8 +336,8 @@ class AcpSession:
             self._loading = True
             try:
                 self._request('session/load', {
-                    'sessionId': resume_session_id, 'cwd': self.cwd,
-                    'mcpServers': mcp_servers or [], 'additionalDirectories': [],
+                    'sessionId': resume_session_id, 'cwd': self.cwd, 'mcpServers': mcp_servers or [],
+                    'additionalDirectories': [],
                 }, timeout=90)
             finally:
                 self._loading = False
@@ -354,6 +353,7 @@ class AcpSession:
             self.kimi_session_id = session.get('sessionId')
             if not self.kimi_session_id:
                 raise RuntimeError('session/new 未返回 sessionId')
+        applyModel(self._request, self.kimi_session_id, self.model)
         if self.mode:
             try:
                 self._request('session/set_mode', {
@@ -361,8 +361,7 @@ class AcpSession:
             except RuntimeError:
                 pass   # 模式不被支持时按 agent 默认行为
         threading.Thread(target=self._turnLoop, daemon=True).start()
-        self.ring.append({'type': 'ready', 'kimiSessionId': self.kimi_session_id,
-                          'agentInfo': self.agent_info})
+        self.ring.append({'type': 'ready', 'kimiSessionId': self.kimi_session_id, 'agentInfo': self.agent_info})
         return self.kimi_session_id
 
     # ---- turns ----
