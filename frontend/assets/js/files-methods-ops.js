@@ -28,33 +28,20 @@ window.FilesMethodsOps = {
             return this.deletePaths(this.selectedPaths);
         },
         downloadPaths(paths) {
-            if (this.machine) {
-                // 打包 ZIP 要在那台机器上落临时文件, 联邦白名单不转 /api/files/zip;
-                // 成员模式只放单个文件下载
-                const one = paths.length === 1
-                    ? this.entries.find(e => e.path === paths[0]) : null;
-                if (!one || one.type !== 'file') {
-                    this.toastMsg('成员模式暂只支持单个文件下载');
-                    return;
-                }
-                this.doDownloadOne(paths[0]);
+            const single = paths.length === 1
+                ? this.entries.find(e => e.path === paths[0]) : null;
+            if (single && single.type === 'file') {
+                // 移动端/PWA 里 window.open 下载附件会被拦或打开空白页, 统一用 <a download>
+                this.doDownloadOne(single.path);
                 return;
             }
-            if (paths.length === 1) {
-                const entry = this.entries.find(e => e.path === paths[0]);
-                if (entry && entry.type === 'file') {
-                    // 移动端/PWA 里 window.open 下载附件会被拦或打开空白页, 统一用 <a download>
-                    this.doDownloadOne(paths[0]);
-                    return;
-                }
-            }
-            // 大文件夹打包走隐藏表单 POST：浏览器原生流式落盘。
-            // 旧实现 fetch 后 r.blob() 整包缓冲——1.3GB 的文件夹在手机上先把
-            // 内存撑爆才弹下载，主人 11-17 报「下载文件夹 zip 不起作用」
-            // （服务端日志同时刻 200，是客户端缓冲败）。表单提交不占内存，
-            // Content-Disposition 的文件名也自动生效
+            // 打包走隐藏表单 POST：浏览器原生流式落盘。旧实现 fetch 后 r.blob()
+            // 整包缓冲——1.3GB 的文件夹在手机上先把内存撑爆才弹下载，主人 11-17 报
+            // 「下载文件夹 zip 不起作用」（服务端同时刻 200，是客户端缓冲败）。
+            // 成员模式：中枢经联邦通道流式打包，zip 不在成员端落临时文件
             this.busyZip = true;
-            this.toastMsg('打包中…大文件夹可能要几分钟，开始下载前请勿离开本页');
+            this.toastMsg((this.machine ? '成员打包中…' : '打包中…')
+                + '大文件夹可能要几分钟，开始下载前请勿离开本页');
             let frame = document.getElementById('zip-download-frame');
             if (!frame) {
                 frame = document.createElement('iframe');
@@ -74,6 +61,13 @@ window.FilesMethodsOps = {
                 document.body.appendChild(form);
             }
             form.innerHTML = '';
+            if (this.machine) {
+                const mi = document.createElement('input');
+                mi.type = 'hidden';
+                mi.name = 'machine';
+                mi.value = this.machine;
+                form.appendChild(mi);
+            }
             paths.forEach(p => {
                 const input = document.createElement('input');
                 input.type = 'hidden';

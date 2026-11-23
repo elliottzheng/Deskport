@@ -11,8 +11,10 @@
           - 转发件复用 external_proxy: 请求头 hop 剥离 + 响应头按 RESPONSE_DROP
             剥（含压缩标记/长度, 上游体已解压）+ X-Deskport-Token 鉴权 +
             iter_content 生成器；上传体走 request.stream，不在中枢整块缓冲；
-          - 永久 delete / extract / compress / zip / remote-download / pins
-            永不转发（返回 403，成员端也把它们挡在联邦白名单外）。
+          - 永久 delete / extract / compress / remote-download / pins
+            永不转发（返回 403，成员端也把它们挡在联邦白名单外）；
+          - zip 同样不转发，但带 machine 时不拒绝：放行到 /api/files/zip
+            路由，由中枢经联邦通道拉成员文件流式打包（files_archive._memberZip）。
 
     成员  收到带 X-Deskport-From 的文件请求（被中枢转发过来）
           - 只放行 READ_ONLY_PATHS + WRITE_PATHS 的并集；

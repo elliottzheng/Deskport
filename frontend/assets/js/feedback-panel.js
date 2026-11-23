@@ -127,6 +127,7 @@ window.WPFeedbackPanel = (function () {
         uploadInput.addEventListener('change', onUploadPick);
         uploadLabel.appendChild(uploadInput);
         tools.appendChild(uploadLabel);
+        document.addEventListener('paste', onPanelPaste);
         shot.appendChild(tools);
 
         messageEl = el('textarea', 'fb-message');
@@ -230,16 +231,12 @@ window.WPFeedbackPanel = (function () {
         });
     }
 
-    function onUploadPick(ev) {
-        var input = ev.target;
-        var file = input.files && input.files[0];
-        input.value = '';
-        if (!file) { return; }
+    function handleImageFile(file) {
         if (!/^image\/(png|jpeg|webp)$/.test(file.type || '')) {
             setShotTip('只支持 png / jpg / webp 图片。');
             return;
         }
-        setShotTip('正在处理上传的截图…');
+        setShotTip('正在处理图片…');
         window.WPFeedback.uploadManualShot(file).then(function (res) {
             uploadedFileId = res.file_id;
             setBase(res.canvas);   // 上传的图也进画布，可以直接接着标注
@@ -248,6 +245,31 @@ window.WPFeedbackPanel = (function () {
         }).catch(function (err) {
             setShotTip(((err && err.message) || '上传失败') + '。可以重试，或只提交文字。');
         });
+    }
+
+    function onUploadPick(ev) {
+        var input = ev.target;
+        var file = input.files && input.files[0];
+        input.value = '';
+        if (!file) { return; }
+        handleImageFile(file);
+    }
+
+    // 反馈 ada47e12：写反馈时直接 Ctrl+V 粘贴剪贴板截图，同手动上传一条通道
+    function onPanelPaste(ev) {
+        if (!root || root.hidden || tabs.write.hidden) { return; }
+        var items = (ev.clipboardData && ev.clipboardData.items) || [];
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            if (it.kind === 'file' && /^image\//.test(it.type || '')) {
+                ev.preventDefault();
+                var file = it.getAsFile();
+                if (!file) { return; }
+                if (!file.type) { file = new File([file], 'paste.png', { type: 'image/png' }); }
+                handleImageFile(file);
+                return;   // 一次只收第一张图
+            }
+        }
     }
 
     // ---- 页签：写反馈 / 我的反馈（后者内容在 feedback-mine.js）----
