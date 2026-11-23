@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""压缩与解压：流式 ZIP、extract、compress。"""
+"""压缩与解压：流式 ZIP、extract、compress。
+
+ZIP 两条来路，同一个流式出口（_ChunkSink 背压，浏览器原生落盘）：
+    本机   读本地 paths；
+    成员   文件页成员模式的多选打包（反馈 6eae8447）——成员白名单不含 zip，
+           中枢经联邦通道逐个拉成员文件写进包（memberZipItems +
+           _buildMemberZip），不在任何一端落临时文件。
+"""
 import os
 import queue
 import shutil
@@ -7,9 +14,12 @@ import tarfile
 import threading
 import zipfile
 
+import requests
 from flask import Response, jsonify, request
 
-from modules import fsutil
+from modules import events, federation, files_relay, fsutil
+from modules.files_relay_tree import (MemberZipError, memberZipItems,
+                                      memberZipName)
 from modules.files_base import blueprint, log
 
 ARCHIVE_EXTS = ('.zip', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz', '.tar')
@@ -205,15 +215,18 @@ def compress():
 
 
 class StreamingZipJob:
-    """有界队列的流式 ZIP 任务：路由只负责 HTTP，压缩线程由本类管理。"""
+    """有界队列的流式 ZIP 任务：路由只负责 HTTP，压缩线程由本类管理。
 
-    def __init__(self, paths):
-        self.paths = list(paths)
+    build(sink, payload) 默认读本地 paths；成员打包传 _buildMemberZip。"""
+
+    def __init__(self, payload, build=_buildZip):
+        self.payload = payload
+        self.build = build
         self.sink = _ChunkSink()
         self.builder = None
 
     def start(self):
-        self.builder = threading.Thread(target=_buildZip, args=(self.sink, self.paths),
+        self.builder = threading.Thread(target=self.build, args=(self.sink, self.payload),
                                         daemon=True)
         self.builder.start()
 
@@ -239,21 +252,49 @@ class StreamingZipJob:
             log.warning('zip 流中断: %r', self.sink.error)
 
 
-@blueprint.route('/api/files/zip', methods=['POST'])
-def zipDownload():
-    data = request.get_json(force=True, silent=True) or {}
-    # 表单编码也收：前端移动端打包走隐藏表单 POST（浏览器原生流式落盘），
-    # fetch+blob 整包缓冲在手机上扛不住大文件夹——11-17 主人报「下载文件夹
-    # zip 不起作用」，服务端实测 200，是客户端缓冲败了
-    paths = data.get('paths') or request.values.getlist('paths') or []
-    paths = [p for p in paths if p and os.path.exists(p)]
-    if not paths:
-        return jsonify({'error': '没有有效的目标'}), 404
-    baseName = os.path.basename(paths[0].rstrip('\\/')) or 'download'
-    zipName = (baseName if len(paths) == 1 else 'files') + '.zip'
+# ---- 成员多选打包（文件页成员模式）----
 
-    job = StreamingZipJob(paths)
+def _memberStream(session, remote, path):
+    """成员文件下载流：只带成员令牌（与 files_relay 同一通道，不在成员端落联邦审计）。"""
+    resp = session.get(remote['base'] + '/api/files/download',
+                       params={'path': path},
+                       headers={'X-Deskport-Token': remote['token']},
+                       stream=True, allow_redirects=False,
+                       timeout=(files_relay.CONNECT_TIMEOUT, None))
+    if resp.status_code != 200:
+        resp.close()
+        raise OSError('成员下载失败（HTTP %d）' % resp.status_code)
+    return resp
 
+
+def _buildMemberZip(sink, task):
+    """逐个拉成员文件写进 zip；单个失败不中断整批，失败清单附在包内。"""
+    remote, items, session = task
+    try:
+        failed = []
+        with zipfile.ZipFile(sink, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for arc, path, _size in items:
+                try:
+                    src = _memberStream(session, remote, path)
+                    with src, zf.open(arc, 'w') as dst:
+                        for chunk in src.iter_content(256 * 1024):
+                            if chunk:
+                                dst.write(chunk)
+                except (requests.RequestException, OSError) as e:
+                    if sink.closed:
+                        raise                # 客户端已断开：别再逐个试剩下的
+                    failed.append('%s\t%s' % (arc, e))
+            if failed:
+                zf.writestr('_下载失败清单.txt',
+                            '以下文件没能从成员拉下来，请单独重试：\n' + '\n'.join(failed))
+    except Exception as e:  # noqa: BLE001 — 同 _buildZip，经哨兵结束流
+        sink.error = e
+    finally:
+        session.close()
+        sink.close()
+
+
+def _zipResponse(job, zipName):
     def generate():
         job.start()
         try:
@@ -264,3 +305,45 @@ def zipDownload():
     headers = {'Content-Disposition': "attachment; filename*=UTF-8''" + zipName,
                'X-Content-Type-Options': 'nosniff'}
     return Response(generate(), mimetype='application/zip', headers=headers)
+
+
+def _memberZip(mid, paths):
+    """成员多选打包的 HTTP 面：成员存在与 files 开关已在 files_federation 的
+    before_request 判过（zip 不转发，放行到本路由）。"""
+    remote = federation.findRemote(mid)
+    ip = request.remote_addr or ''
+    try:
+        items = memberZipItems(remote, paths)
+    except requests.RequestException:
+        events.log('files.federation', remote['name'], 'fail', 'zip actor=%s' % ip, ip)
+        return jsonify({'error': '成员 %s 离线' % remote['name']}), 502
+    except MemberZipError as e:
+        events.log('files.federation', remote['name'], str(e.status),
+                   'zip actor=%s %s' % (ip, e), ip)
+        return jsonify({'error': str(e)}), e.status
+    events.log('files.federation', remote['name'], 'ok',
+               'zip %d 个文件 actor=%s' % (len(items), ip), ip)
+    job = StreamingZipJob((remote, items, requests.Session()), build=_buildMemberZip)
+    return _zipResponse(job, memberZipName(remote, paths))
+
+
+@blueprint.route('/api/files/zip', methods=['POST'])
+def zipDownload():
+    data = request.get_json(force=True, silent=True) or {}
+    # 表单编码也收：前端移动端打包走隐藏表单 POST（浏览器原生流式落盘），
+    # fetch+blob 整包缓冲在手机上扛不住大文件夹——11-17 主人报「下载文件夹
+    # zip 不起作用」，服务端实测 200，是客户端缓冲败了
+    paths = data.get('paths') or request.values.getlist('paths') or []
+    paths = [p for p in paths if p]
+    if not paths:
+        return jsonify({'error': '没有有效的目标'}), 404
+    # 成员模式：machine 走 query 或表单域（JSON body 里的已被联邦守卫剥掉）
+    mid = request.values.get('machine') or ''
+    if mid:
+        return _memberZip(mid, paths)
+    paths = [p for p in paths if os.path.exists(p)]
+    if not paths:
+        return jsonify({'error': '没有有效的目标'}), 404
+    baseName = os.path.basename(paths[0].rstrip('\\/')) or 'download'
+    zipName = (baseName if len(paths) == 1 else 'files') + '.zip'
+    return _zipResponse(StreamingZipJob(paths), zipName)
