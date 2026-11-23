@@ -91,13 +91,35 @@ test('downloadPaths: 单文件仍走 <a download>（不绕表单）', () => {
     }
 });
 
-test('downloadPaths: 成员机多选仍被拒（第一版只读不放行）', () => {
+test('downloadPaths: 成员机多选/文件夹走打包（machine 表单域，中枢联邦流式）', () => {
     const dom = fakeDom();
     try {
         const v = vm({ machine: 'ai-xmyz' });
         ops.downloadPaths.call(v, ['E:/a', 'E:/b']);
-        assert.match(v.toast, /单个文件下载/);
-        assert.ok(!dom.byId['zip-download-form']);
+        assert.match(v.toast, /成员打包中/);
+        const form = dom.byId['zip-download-form'];
+        assert.ok(form, '成员打包也要建表单');
+        const values = form.children.map(i => i.value);
+        assert.ok(values.includes('ai-xmyz'), 'machine 必须以表单域携带（JSON body 会被联邦守卫剥）');
+        assert.deepEqual(values.slice(1), ['E:/a', 'E:/b'], 'machine 在前，paths 随后');
+        assert.equal(v.busyZip, true);
+    } finally {
+        dom.restore();
+    }
+});
+
+test('downloadPaths: 成员机单文件仍走 <a download>（不绕表单）', () => {
+    const dom = fakeDom();
+    try {
+        const downloaded = [];
+        const v = vm({
+            machine: 'ai-xmyz',
+            entries: [{ path: 'E:/a/b.txt', type: 'file' }],
+            doDownloadOne(p) { downloaded.push(p); },
+        });
+        ops.downloadPaths.call(v, ['E:/a/b.txt']);
+        assert.deepEqual(downloaded, ['E:/a/b.txt']);
+        assert.ok(!dom.byId['zip-download-form'], '单文件不该建表单');
     } finally {
         dom.restore();
     }

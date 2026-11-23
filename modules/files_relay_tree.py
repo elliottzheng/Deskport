@@ -16,6 +16,7 @@ RELAY_FOLDER_MAX_BYTES（2GB），超限在传输开始前明确报错，不静�
 目录，供前端「重试失败的」逐条走单文件 relay）。
 """
 import os
+import re
 import threading
 import time
 
@@ -35,6 +36,75 @@ _JOBS_LOCK = threading.Lock()
 _JOB_SEQ = [0]
 
 _GB = 1024 * 1024 * 1024
+_MB = 1024 * 1024
+
+
+class MemberZipError(Exception):
+    """成员打包前置失败（目录不可读/超限），按 status 转 HTTP。"""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _splitMemberPath(path):
+    """成员绝对路径 → (父目录, 末段)；分隔符按路径自带的判（Windows 成员带 \\）。"""
+    stem = str(path or '').rstrip('\\/')
+    for sep in ('\\', '/'):
+        if sep in stem:
+            parent, name = stem.rsplit(sep, 1)
+            return parent or sep, name
+    return '', stem
+
+
+def memberZipItems(remote, paths):
+    """中枢选中的成员路径 → [(压缩包内路径, 成员绝对路径, 大小)]。
+
+    类型以成员自己的目录列表为准（不信前端报的），同一父目录只列一次；
+    文件夹交给本模块 collectMember 递归。文件数/总大小超过文件夹发送的
+    同一组上限时在开始传输前报错。
+    """
+    items, listed = [], {}
+    for path in paths:
+        parent, name = _splitMemberPath(path)
+        if parent not in listed:
+            resp = files_relay.memberRequest(remote, 'GET', '/api/files',
+                                             params={'path': parent, 'hidden': '1'})
+            if resp.status_code != 200:
+                raise MemberZipError('成员 %s 读取目录失败（HTTP %d）'
+                                     % (remote['name'], resp.status_code), 502)
+            listed[parent] = {str(e.get('name')): e
+                              for e in resp.json().get('entries') or []}
+        entry = listed[parent].get(name)
+        if entry is not None and entry.get('type') in ('folder', 'drive'):
+            files, _dirs, errors = collectMember(remote, path)
+            if errors and not files:
+                raise MemberZipError(errors[0][1], 502)
+            items += [('%s/%s' % (name, rel), absPath, size)
+                      for absPath, rel, size in files]
+        else:
+            items.append((name, path, int((entry or {}).get('size') or 0)))
+    maxFiles = RELAY_FOLDER_MAX_FILES
+    maxBytes = RELAY_FOLDER_MAX_BYTES
+    total = sum(size for _arc, _path, size in items)
+    if len(items) > maxFiles:
+        raise MemberZipError('选中的内容共 %d 个文件，超过单次打包上限 %d 个'
+                             % (len(items), maxFiles), 413)
+    if total > maxBytes:
+        raise MemberZipError('选中的内容共 %dMB，超过单次打包上限 %dMB'
+                             % (total // _MB, maxBytes // _MB), 413)
+    return items
+
+
+def memberZipName(remote, paths):
+    """包名 <成员名>-<单选项名 | 所在目录名 | files>.zip；文件名非法字符换 _。"""
+    member = re.sub(r'[\\/:*?"<>|]', '_', str(remote.get('name') or '').strip()) or 'member'
+    parent, name = _splitMemberPath(paths[0])
+    base = name if len(paths) == 1 else _splitMemberPath(parent)[1]
+    if not base or ':' in base:            # 盘符根（C:）一类的多选项没有目录名可用
+        base = 'files'
+    base = re.sub(r'[\\/:*?"<>|]', '_', base)
+    return '%s-%s.zip' % (member, base)
 
 
 class FolderRelayError(Exception):
