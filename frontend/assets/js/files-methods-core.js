@@ -252,7 +252,25 @@ window.FilesMethodsCore = {
             // 正斜杠统一为反斜杠: 后端按 Win32 路径处理, 混用会导致面包屑不分级
             if (/^[a-zA-Z]:\//.test(p) || p.startsWith('/')) { p = p.replace(/\//g, '\\'); }
             this.addressEditing = false;
-            if (p && p !== this.currentPath) { await this.navigate(p); }
+            if (!p || p === this.currentPath) { return; }
+            // 反馈 d9377f0f: 输入的是文件路径 → 直接下载（资源管理器语义）。
+            // 用父目录列表核实类型：是文件走下载，是目录/不存在按原样导航。
+            const seg = p.split('\\').pop() || '';
+            if (seg.includes('.')) {
+                const parent = p.slice(0, p.length - seg.length - 1) || p.slice(0, 2);
+                try {
+                    const r = await fetch(this.fmUrl('/api/files?path='
+                        + encodeURIComponent(parent)));
+                    const d = await r.json().catch(() => ({}));
+                    const hit = (d.entries || []).find(e => e.name === seg);
+                    if (hit && hit.type === 'file') {
+                        this.toastMsg('输入的是文件，已转为下载');
+                        this.doDownloadOne(p);
+                        return;
+                    }
+                } catch (err) { /* 探测失败按原样导航 */ }
+            }
+            await this.navigate(p);
         },
 
         // ---- 地址栏: 空白处单击进入编辑 (Windows 资源管理器语义), 长按复制 ----
