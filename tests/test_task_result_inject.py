@@ -84,10 +84,20 @@ def userEvents(env, tid):
 
 def stopThread(env, tid, thread, timeout=10):
     """收尾：给会话循环发 close，等线程退出（失败也不挂死测试）。"""
+    import faulthandler
+    import sys as _sys
     agent = env.repo.agentOf(tid)
+    print('DEBUG agentOf:', bool(agent), '| thread alive before join:', thread.is_alive())
     if agent:
         agent['queue'].put({'type': 'close'})
     thread.join(timeout)
+    if thread.is_alive():
+        print('DEBUG thread STILL alive — stacks:')
+        faulthandler.dump_traceback(file=_sys.stderr)
+        for tid_, frame in sys._current_frames().items():
+            if tid_ == thread.ident:
+                faulthandler.dump_traceback(thread.ident, file=_sys.stderr)
+    print('DEBUG thread alive after join:', thread.is_alive())
 
 
 # ---------------------------------------------------------------- 桩客户端
@@ -99,6 +109,8 @@ class StubKimi:
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=0):
         self.cwd, self.mcp_servers, self.started = cwd, None, None
+        self.on_update = on_update            # M1 空轮判定按事件计数：桩也要发
+        self._seq = 0
         self.stderr_lines = []
         StubKimi.instances.append(self)
 
@@ -107,6 +119,11 @@ class StubKimi:
         return 'sess-stub'
 
     def prompt(self, text, timeout=None):
+        if self.on_update:
+            self._seq += 1
+            self.on_update({'type': 'update', 'seq': self._seq,
+                            'update': {'sessionUpdate': 'agent_message_chunk',
+                                       'content': {'type': 'text', 'text': text}}})
         return {'stopReason': 'end_turn'}
 
     def close(self):

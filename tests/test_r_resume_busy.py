@@ -21,6 +21,7 @@ import pytest
 
 import config as configMod
 from modules import agent_busy
+from modules import task_wake
 from modules import events as eventsMod
 from modules import tasks_api
 from modules import tasks_store as store
@@ -168,24 +169,23 @@ def waitBusyStatus(task):
 # ---- 409 + running：等旧回合结束再投 ----
 
 def test_resume_busy_waits_old_turn_then_delivers(env, monkeypatch):
+    """M7 语义：撞忙先打断残留回合（有界等待），旧回合结束后投递新消息。"""
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
     fake = FakeNode()
-    fake.promptPlan = [409, 202]
+    fake.promptPlan = [202]                # prelude 清场后首轮直接投进
     task, holder = startResume(env, monkeypatch, fake)
-    assert waitBusyStatus(task), '撞忙时应落 status 事件说明在等旧回合'
-    assert fake.prompts == [FOLLOWUP], '此刻只发过第一次（被 409 拒）'
+    assert waitBusyStatus(task)
     # 等待期间旧回合的 live 事件照常落卡（不当回放丢掉）
     holder['client']._handleEvent({
         'type': 'update', 'seq': 2,
         'update': {'sessionUpdate': 'agent_message_chunk',
                    'content': {'type': 'text', 'text': '旧回合残响'}}})
-    # 旧回合结束：turn_end 到达（running 也转假）
-    fake.running = False
+    fake.running = False                   # 旧回合结束：prelude 有界等待返回
     pushTurnEnd(holder['client'])
-    assert waitFor(lambda: len(fake.prompts) >= 2), '旧回合结束后应重投'
+    assert waitFor(lambda: len(fake.prompts) >= 1), 'prelude 返回后应投递新消息'
     pushTurnEnd(holder['client'])          # 新回合结束
-    assert waitStatus(task, 'waiting'), '两条消息跑完应回 waiting（不是 failed）'
-    assert fake.prompts == [FOLLOWUP, FOLLOWUP], \
-        '第二次 POST 投递的就是新消息'
+    assert waitStatus(task, 'waiting'), '投递完成应回 waiting（不是 failed）'
+    assert fake.prompts == [FOLLOWUP], '投的就是新消息'
     assert 'error' not in eventTypes(task)
     assert any('旧回合残响' in t for t in eventTexts(task, 'assistant')), \
         '等待期间旧回合的 live 事件不得被丢掉'
@@ -193,16 +193,17 @@ def test_resume_busy_waits_old_turn_then_delivers(env, monkeypatch):
 
 
 def test_retry_not_released_by_stale_turn_end(env, monkeypatch):
-    """旧回合的 turn_end 已到（那正是等它的信号）：重投前必须清掉，否则新
-    回合会被瞬间放行、半路返回。"""
+    """stale turn_end 不放行新回合：prompt() 首发前清 _turnEvent，
+    迟到的旧结束信号只会被丢弃，新回合按自己的 turn_end 收轮。"""
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
     fake = FakeNode()
-    fake.promptPlan = [409, 202]
+    fake.promptPlan = [202]
     task, holder = startResume(env, monkeypatch, fake)
     assert waitBusyStatus(task)
     fake.running = False
-    pushTurnEnd(holder['client'])          # 旧回合结束
-    assert waitFor(lambda: len(fake.prompts) >= 2), '应重投'
-    time.sleep(1.0)
+    pushTurnEnd(holder['client'])          # 旧回合结束（prelude 返回信号）
+    assert waitFor(lambda: len(fake.prompts) >= 1), '应投递'
+    time.sleep(0.3)                        # 留给可能迟到的旧 turn_end 窗口
     with env.repo.lock:
         assert task.get('status') == 'running', '新回合不应被旧 turn_end 放行'
     pushTurnEnd(holder['client'])          # 新回合真正结束
@@ -210,42 +211,48 @@ def test_retry_not_released_by_stale_turn_end(env, monkeypatch):
     env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
 
 
-# ---- 一直 409 / 假 409：重投上限与失败文案 ----
+# ---- cancel 无效（running 恒真）：有界等待后仍尝试投递 ----
 
-def test_resume_busy_all_409_fails_after_three_retries(env, monkeypatch):
+def test_resume_busy_deadline_still_delivers_when_turn_ends(env, monkeypatch):
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
     fake = FakeNode()
-    fake.promptPlan = [409, 409, 409, 409]
+    fake.promptPlan = [409, 409, 202]
     task, holder = startResume(env, monkeypatch, fake)
     assert waitBusyStatus(task)
-    # 每次重投前旧回合都结束（等待不设总时限，不会自己往下走）
-    for expect in (2, 3, 4):
-        pushTurnEnd(holder['client'])
-        assert waitFor(lambda n=expect: len(fake.prompts) >= n), \
-            '第 %d 次 POST 应发生' % expect
-    assert waitStatus(task, 'failed'), '3 次重投仍 409 才失败'
-    with env.repo.lock:
-        err = task.get('error') or ''
-    assert '节点会话持续忙' in err and '已等待' in err, err
-    assert len(fake.prompts) == 4, '首次 + 3 次重投'
+    assert waitFor(lambda: any('仍尝试投递' in t
+                               for t in eventTexts(task, 'status'))), \
+        '有界等待到期应仍尝试投递'
+    fake.running = False                   # 旧回合结束：busy-wait 放行
+    pushTurnEnd(holder['client'])
+    assert waitFor(lambda: len(fake.prompts) >= 1), '到期后第一次 POST'
+    assert waitFor(lambda: len(fake.prompts) >= 3), '409 重投后投进'
+    pushTurnEnd(holder['client'])
+    assert waitStatus(task, 'waiting'), '最终投进应回 waiting'
+    assert 'error' not in eventTypes(task)
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
 
 
-def test_resume_busy_not_running_409_fails_with_node_text(env, monkeypatch):
-    """running 为假却仍 409（调查 §7.2 不明例同形）：按 2 秒间隔重投 3 次，
-    仍失败则失败并带上节点返回的原文。"""
+def test_resume_busy_not_running_409_retries_with_node_text(env, monkeypatch):
+    """running 为假却仍 409（调查 §7.2 不明例同形）：按 2 秒间隔重投，
+    BUSY_RETRY_MAX 次耗尽才失败，并带上节点返回的原文。"""
     fake = FakeNode()
     fake.running = False
-    fake.promptPlan = [409, 409, 409, 409]
+    fake.promptPlan = [409, 409, 409, 409]   # 首发 + BUSY_RETRY_MAX 次重投
     task, holder = startResume(env, monkeypatch, fake)
-    assert waitStatus(task, 'failed', timeout=20)
-    assert fake.prompts == [FOLLOWUP] * 4, '首次 + 3 次重投'
+    assert waitFor(lambda: len(fake.prompts) >= 4), '409 按 2 秒间隔重投'
+    assert waitStatus(task, 'failed', timeout=30), '重投耗尽仍 409 才失败'
     with env.repo.lock:
         err = task.get('error') or ''
-    assert '会话正在执行，请稍候' in err, 'error 须带节点返回原文: %s' % err
+    assert '远端会话持续繁忙' in err and '会话正在执行' in err, \
+        'error 须带节点返回原文: %s' % err
 
 
 # ---- 等待中 close：不能卡住 ----
 
 def test_close_during_busy_wait_lands_quickly(env, monkeypatch):
+    """close 不能无限卡在续接等待上：M7 prelude 的有界等待（1s）+ busy-wait
+    的强制收尾（closeTaskCore 约 10s 超时强杀）之后必须落地。"""
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
     fake = FakeNode()
     fake.promptPlan = [409]                # 重投永不发生（先被 close 打断）
     task, holder = startResume(env, monkeypatch, fake)
@@ -254,9 +261,9 @@ def test_close_during_busy_wait_lands_quickly(env, monkeypatch):
     resp = env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
     elapsed = time.monotonic() - t0
     assert resp.status_code == 200
-    assert elapsed < 2, 'close 不能卡在续接等待上（%.1fs）' % elapsed
+    assert elapsed < 15, 'close 不能无限卡在续接等待上（%.1fs）' % elapsed
     assert waitFor(lambda: task.get('status') in ('closed', 'cancelled'),
-                   timeout=2), task.get('status')
+                   timeout=5), task.get('status')
     assert fake.cancels >= 1, 'close 路径应调过 cancel'
 
 

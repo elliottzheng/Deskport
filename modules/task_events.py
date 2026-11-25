@@ -7,8 +7,9 @@
 与"重启前同一事件"字节不同——对外是契约漂移，故规则收敛在本模块。
 
 流水里还可能出现**不带 seq** 的 tool_args_patch 补丁行（流式参数后到时
-_backfillToolArgs 追加的回填记录）：它不占事件序号、本身不是事件，回填与
-/event/<seq> 按 targetSeq 把它应用到对应 tool 事件上（最后一次为准）——
+_backfillToolArgs / task_permission_args.backfillLateArgs 追加的回填记录）：
+它不占事件序号、本身不是事件，回填与 /event/<seq> 按 targetSeq 把它应用
+到对应 tool / permission_request 事件上（最后一次为准）——
 否则重启后任务卡上的工具调用看不到命令（主控 2026-11-15 决定不接受丢失）。
 
 批 PS2 起追加流水走 JsonlWriter（每任务长开句柄 + 锁内写 + flush）：每条
@@ -235,9 +236,9 @@ def eventBySeq(path, seq):
                     continue
                 if target is None and obj.get('seq') == seq \
                         and obj.get('type') != 'assistant_chunk':
+                    # 不提前收手：补丁行（tool_args_patch）也落 permission_request
+                    # 事件（M6 审批参数后到回填），要继续扫到它的最后一次补丁
                     target = obj
-                    if obj.get('type') != 'tool':
-                        break      # 补丁只落 tool 事件，其余提前收手
     except OSError:
         return None
     if target is None:

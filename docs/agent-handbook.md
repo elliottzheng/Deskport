@@ -202,8 +202,10 @@ curl -s -X POST "$D/api/tasks/<id>/message" \
 ```
 
 - `mode` 缺省 `queue`（本轮结束后投递）；`steer` 打断当前轮并把消息插到队首；`reject` 在轮中直接 409。
+- `"steer": true`（与 mode 独立）= 不打断地注入当前轮；ACP 没有轮中注入通道，执行端不支持时如实 409（要立即生效用 `mode=steer`，要不打断用 `mode=queue`）。
 - 可带 `"wait": 300`，发完直接阻塞返回下一批决策。
 - 回合已结束（`waiting`）时直接续聊；任务已 `closed` 则 409。
+- 连续空轮（0 工具 0 文本）服务端会自动唤醒（事件流可见），唤醒无效判楔死并上报——别用它当"没响应"反复重发。
 
 ### 审批：POST /api/tasks/&lt;id&gt;/permission
 

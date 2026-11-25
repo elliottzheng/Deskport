@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""任务生命周期巡检（批次 L）：重启后自动续接（L3）+ 卡住的工具调用（L4）。
+"""任务生命周期巡检（批次 L）：重启后自动续接（L3）+ 卡住的工具调用（L4）
++ 楔死会话（M1：c9335556② 投递链路）。
 
 单 daemon 5s 一跳（bindApp 注入后自起，先例 leads_inbox.bindApp）；不
 import Flask——续接委托 runner._resumeWithMessage（它自己起会话线程），
@@ -14,19 +15,27 @@ L4：任务 running 且当前工具调用超过 toolStallSec 没有任何事件 
 status 事件；属于主管的下属往收件箱写 failure，无主管的留一个 _toolStall
 标记进指挥台「等你处理」（command_view 读它，工具收尾即清）。每次工具
 调用只报一次（_currentTool.stalled 标记）。
+
+M1：任务 running 但会话线程已卡死（prompt 永不返回）——消息只会在持久
+队列里静默排队、事件流停更（主控连发 4 条全部不投递）。先 cancel 尝试
+解开卡死的回合（轮末 drain 恢复投递），仍无活动判 failed 并带明确错误
+（后续 message 得到 409 点名而不是静默排队）。
 """
 import logging
+import os
 import threading
 import time
 
 import config
-from modules import leads_inbox, task_result
+from modules import leads_inbox, task_result, task_state
 from modules import tasks_runner as runner
 from modules import tasks_store as store
 
 log = logging.getLogger('task-health')
 SWEEP_SEC = 5
 AUTO_RESUME_DELAY_SEC = 60        # web 启动后多久才自动续（给手动续接留窗口）
+WEDGE_IDLE_SEC = 900              # M1：running 且无任何事件/流水写这么久 → 疑似楔死
+WEDGE_CANCEL_GRACE_SEC = 120      # M1：打断后仍无活动的宽限（秒）
 _startedAt = time.time()          # 模块导入≈web 启动；测试可 monkeypatch
 _started = False
 
@@ -50,10 +59,11 @@ def _loop():
 
 
 def tick(now=None):
-    """扫一跳（测试可直接调）：L3 自动续接 + L4 工具卡住报警。"""
+    """扫一跳（测试可直接调）：L3 自动续接 + L4 工具卡住报警 + M1 楔死会话。"""
     now = now if now is not None else time.time()
     _autoResume(now)
     _toolStall(now)
+    _wedgedSessions(now)
 
 
 # ---------------------------------------------------------------- L3
@@ -152,3 +162,79 @@ def _toolStall(now):
             leads_inbox.emit(task, 'failure',
                              '任务 %s 的 %s 已 %s无输出'
                              % (task['id'][:8], name, _waitedText(sec)))
+
+
+# ---------------------------------------------------------------- M1 楔死会话
+
+def _logMtime(task):
+    """任务流水文件的 mtime（epoch 秒）；assistant_chunk 只进流水不进事件，
+    长文本生成不能误判成无活动。读不到返回 0。"""
+    try:
+        return os.path.getmtime(store.repo.log_path(task))
+    except OSError:
+        return 0
+
+
+def _wedgedSessions(now):
+    """楔死会话（M1，反馈 c9335556②）：running 但会话线程卡死（prompt 永不
+    返回）——消息在持久队列里静默排队、事件流停更。活跃度看 lastActiveAt
+    （事件刷新）与流水 mtime（chunk 刷新）二者最大值。
+
+    两段处理：先 cancel 尝试解开卡死的回合（轮末 drain 会把排队消息投出去，
+    消息这才算送达执行方）并记下打断时刻与事件水位线；打断后宽限内既没有
+    新事件、流水也没再写 → 判 failed 并带明确错误——后续 message 得到 409
+    点名，而不是继续静默排队。"""
+    store.repo.load()
+    for task in store.repo.list():
+        if (task.get('status') or '') != 'running':
+            continue
+        with store.repo.lock:
+            lastActive = float(task.get('lastActiveAt') or 0)
+            askedAt = float(task.get('_wedgeAskedAt') or 0)
+            askedSeq = int(task.get('_wedgeAskedSeq') or 0)
+            seqNow = int(task.get('seq') or 0)
+        if askedAt:
+            if seqNow > askedSeq or max(lastActive, _logMtime(task)) > askedAt + 1:
+                # 打断后有新事件/流水在写：它在恢复，清标记继续观察
+                with store.repo.lock:
+                    task['_wedgeAskedAt'] = 0
+                    task['_wedgeAskedSeq'] = 0
+                    store.repo.save()
+                continue
+            if now - askedAt < WEDGE_CANCEL_GRACE_SEC:
+                continue          # 取消后宽限未到：等它自己收尾
+            err = ('会话楔死：%d 分钟无任何活动且打断无效（prompt 未返回）。'
+                   '排队消息保留在队列；稍后重试唤醒，或关闭任务重派'
+                   % ((now - askedAt) // 60))
+            with store.repo.lock:
+                task_state.transition(task, task_state.TaskState.FAILED)
+                task['endedAt'] = store._now()
+                task['error'] = err
+                task['_wedgeAskedAt'] = 0
+                task['_wedgeAskedSeq'] = 0
+                store.repo.save()
+            store.repo.append_event(task, 'error', text=err)
+            if str(task.get('lead') or ''):
+                leads_inbox.emit(task, 'failure',
+                                 '任务 %s 会话楔死（打断无效），已判失败'
+                                 % task['id'][:8])
+            continue
+        idle = now - max(lastActive, _logMtime(task))
+        if idle < WEDGE_IDLE_SEC:
+            continue
+        agent = store.repo.agentOf(task.get('id') or '')
+        client = (agent or {}).get('client')
+        if client is None:
+            continue          # 没有活客户端：线程退出路径自己会收尾
+        store.repo.append_event(
+            task, 'status',
+            text='检测到会话 %d 分钟无任何活动，已尝试打断当前轮'
+                 '（排队消息将在轮末恢复投递）' % (idle // 60))
+        try:
+            client.cancel()
+        except Exception:
+            pass
+        with store.repo.lock:
+            task['_wedgeAskedAt'] = now
+            task['_wedgeAskedSeq'] = int(task.get('seq') or 0)
+            store.repo.save()
