@@ -17,6 +17,7 @@ from modules import events as eventsMod
 from modules import tasks_api
 from modules import tasks_runner as runner
 from modules import tasks_store as store
+from modules import task_turn_guard
 from modules.tasks_store import TaskRepository
 
 TOKEN = 'tok-' + 'c' * 24
@@ -69,6 +70,12 @@ def makeClient(record, blocker=None, cancelCalls=None, sid='sess-q'):
 
         def prompt(self, text, timeout=None):
             record.append(text)
+            # 真执行方回一句话：轮次才不算空轮（M1 空轮唤醒会按连续空轮
+            # 自动补发唤醒 prompt，本文件关心的是队列投递顺序）。
+            # content 用 {type:text} 字典形状（extractText 认这个；列表块取不到文本）
+            self.on_update({'sessionUpdate': 'agent_message_chunk',
+                            'content': {'type': 'text',
+                                        'text': '收到：%s' % text[:20]}})
             if blocker is not None and len(record) == 1:
                 blocker.wait(10)
             return {'stopReason': 'end_turn' if blocker is None
@@ -275,7 +282,10 @@ def test_queued_message_survives_restart_and_delivers_on_resume(env, monkeypatch
 
 # ---- 挂起审批：入队放行，审批落定前不投递 ----
 
-def test_queue_with_live_pending_delivers_only_after_permission(env):
+def test_queue_with_live_pending_delivers_only_after_permission(env, monkeypatch):
+    # 本用例只关心队列闸门语义；桩不发 chunk（空轮）会触发 M1 空轮唤醒
+    # 多插 prompt，破坏精确记账断言——本用例关掉 M1（阈值放大）
+    monkeypatch.setattr(task_turn_guard, 'EMPTY_TURN_THRESHOLD', 10 ** 9)
     record = []
     resp = create(env, {'prompt': '做点事', 'policy': {}})
     tid = resp.get_json()['task']['id']
