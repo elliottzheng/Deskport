@@ -161,6 +161,19 @@ class Ring:
             return events, self._seq
 
 
+def acpCommand(kimi_bin, model=''):
+    """ACP 子进程命令行：--model 是全局选项，必须排在 acp 子命令之前。
+
+    kimi 2.7.3 起 `kimi acp --model X` 报 unknown option 直接退出（静默
+    表现为"ACP 进程已退出"）；模型真正生效靠 session/new 后的 applyModel，
+    这里的 --model 只负责把全局默认带上。
+    """
+    cmd = [kimi_bin]
+    if model:
+        cmd += ['--model', model]
+    return cmd + ['acp']
+
+
 class AcpSession:
     """托管一个 kimi acp 子进程；update 透传进 ring，权限请求挂起等决策。"""
 
@@ -319,8 +332,9 @@ class AcpSession:
 
     # ---- lifecycle ----
     def start(self, resume_session_id=None, mcp_servers=None):   # mcp_servers：批 G1 submit_result 注入（hub 透传）
-        cmd = [self.kimi_bin, 'acp']
-        if self.model: cmd += ['--model', self.model]   # acp 模式忽略之；真正生效靠下方 applyModel
+        # --model 必须放子命令前（全局选项）：kimi 2.7.3 起 `acp --model`
+        # 直接报 unknown option 并退出，会话创建全灭（2026-11-26 实测）。
+        cmd = acpCommand(self.kimi_bin, self.model)   # 模型生效仍靠下方 applyModel
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
