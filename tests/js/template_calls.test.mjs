@@ -53,6 +53,7 @@ const PAGES = [
              'frontend/assets/js/tasks-tree.js',
              'frontend/assets/js/tasks-events.js',
              'frontend/assets/js/workitems.js',
+             'frontend/assets/js/tasks-boot.js',
              'frontend/assets/js/tasks.js'],
     },
 ];

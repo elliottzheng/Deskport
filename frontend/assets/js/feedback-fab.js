@@ -13,6 +13,11 @@
 //      变化经防抖跑 place()；自己写出去的 fb-* class 不触发（否则自激振荡）。
 //      移动端抬升距离按障碍实测算（控制键条换行叠高 + 回底钮，固定 72px 让不开）；
 //      桌面维持 72px + 命中探针。
+//   5. 批次 fab-corridor：桌面也走实测（同一 raisePxFromRects），#terminal 底边
+//      常备「回底钮走廊」——↓ 钮随 xterm 滚动现身/隐藏，把它当动态障碍躲就是
+//      「点了反馈按钮跳来跳去」的根源；走廊常备后静息位永远在 ↓ 之上，↓ 开合
+//      不再改变几何。探针补右下角点位（↓ 悬在 FAB 右下区域，三点探针漏判），
+//      fb-lift1/2 改为叠加 --fb-raise（否则量出来的抬升会被档位整体替换）。
 // 移动端（≤640px）维持 M4 口径，不参与避让与滚动隐藏。
 // 页面侧挂到 window.WPFeedbackPanel.fab（沿用既有入口，不为 FAB 新增 window 全局，
 // 与 tasks-tree.js 挂 WPTasksOverview.tree 同一约定）。
@@ -35,6 +40,11 @@
         + ' .more-sheet, #sftp-panel';
     // 值得为之重排的突变目标：body 自己、底部障碍元素、可交互元素（出现/消失）
     var INTERACTIVE_SEL = 'button, a, [role="button"], input, select, textarea, summary';
+
+    // 回底钮走廊高度：↓ 悬浮在容器右下（bottom 16 + 钮高 38，粗屏 42 取大），
+    // 走廊只折算钮区本身；与障碍的 16px 间距由 raisePxFromRects 统一加——
+    // #terminal 底边往上 54px + 16px 间距里不许有 FAB
+    var TERM_CORRIDOR = 54;
 
     function isMobileWidth() {
         return !!(window.matchMedia && window.matchMedia('(max-width: 640px)').matches);
@@ -67,14 +77,24 @@
 
     // 底部障碍的真实矩形（同文档 + 同源 iframe 合成）：控制键条会随屏宽换行叠高，
     // 终端回底钮（xterm 内部滚动现身，无 window 事件）也会落在 FAB 头上——
-    // 固定 72px 档位量不出这些，抬升距离按实测算
+    // 固定 72px 档位量不出这些，抬升距离按实测算。
+    // #terminal（终端/SSH 共用容器 id）按「回底钮走廊」计：↓ 钮悬浮在容器右下
+    // （bottom 16 + 高 38，粗屏 42），它随 xterm 滚动随时现身/隐藏——把它当
+    // 动态障碍躲（探测到才抬）就是主人 11-17「按钮跳来跳去」的根源：每滚一次
+    // 抬一次落一次。改成常备走廊：#terminal 底边往上留出一颗钮的高度，FAB 的
+    // 静息位永远在 ↓ 之上，↓ 现身与否都不再改变几何（place 幂等 → 不动）。
     function obstacleRects() {
         var rects = [];
-        var sel = RAISE_SEL + ', #scroll-bottom:not([hidden]), .term-fab:not([hidden])';
+        var sel = RAISE_SEL + ', #scroll-bottom:not([hidden]), .term-fab:not([hidden]), #terminal';
         var nodes = document.querySelectorAll(sel);
         for (var i = 0; i < nodes.length; i++) {
             var r = nodes[i].getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) { rects.push(r); }
+            if (r.width <= 0 || r.height <= 0) { continue; }
+            if (nodes[i].id === 'terminal') {
+                rects.push({ top: r.bottom - TERM_CORRIDOR, terminal: true });
+            } else {
+                rects.push(r);
+            }
         }
         var frames = document.querySelectorAll('iframe');
         for (var f = 0; f < frames.length; f++) {
@@ -85,7 +105,12 @@
             var inner = doc.querySelectorAll(sel);
             for (var j = 0; j < inner.length; j++) {
                 var ir = inner[j].getBoundingClientRect();
-                if (ir.width > 0 && ir.height > 0) { rects.push({ top: fr.top + ir.top }); }
+                if (ir.width <= 0 || ir.height <= 0) { continue; }
+                if (inner[j].id === 'terminal') {
+                    rects.push({ top: fr.top + ir.bottom - TERM_CORRIDOR, terminal: true });
+                } else {
+                    rects.push({ top: fr.top + ir.top });
+                }
             }
         }
         return rects;
@@ -109,18 +134,26 @@
         return baseBottom;
     }
 
+    // 抬升几何（纯函数，node 单测直接打）：rects 是 obstacleRects 的产物（同文档
+    // 元素带完整矩形、iframe/走廊只带 top），need = 让 FAB 底边落到「最高障碍顶边
+    // - 16px」处；不够抬（低于基础偏移）就回 0。桌面与移动共用同一套——桌面原来
+    // 是固定 72px + 命中探针，量不出控制键条换行叠高与回底钮走廊，压住 ↓ 的
+    // 三次投诉都出自这里（767e89b1/e91d7994/4bc8024f）
+    function raisePxFromRects(rects, vh, baseBottom) {
+        var need = 0;
+        for (var i = 0; i < rects.length; i++) {
+            var gap = (vh - rects[i].top) + 16;
+            if (gap > need) { need = gap; }
+        }
+        return need > baseBottom ? Math.round(need - baseBottom) : 0;
+    }
+
     // 移动端目标抬升量：只算不写（写入延后到过渡恢复之后，见 place）。
     // 必须在 place() 的禁过渡窗口内调用——readBase 要瞬时拿到不含 raise 的基础偏移
     function computeMeasuredRaise(fab) {
         var base = readBase(fab);
         var vh = window.innerHeight || 0;
-        var need = 0;
-        var rects = obstacleRects();
-        for (var i = 0; i < rects.length; i++) {
-            var gap = (vh - rects[i].top) + 16;
-            if (gap > need) { need = gap; }
-        }
-        return need > base ? Math.round(need - base) : 0;
+        return raisePxFromRects(obstacleRects(), vh, base);
     }
 
     function applyRaise(want) {
@@ -166,11 +199,15 @@
         if (mobile) {
             want = fab ? computeMeasuredRaise(fab) : 0;   // 实测：控制键条换行叠高/回底钮现身都按真实矩形算
         } else {
-            if (document.body.style.getPropertyValue('--fb-raise')) {
-                document.body.style.removeProperty('--fb-raise');   // 移动端残留量清掉，别叠在桌面 72px 上
-            }
-            appliedRaise = -1;
-            document.body.classList.toggle('fb-raise', !!raise);
+            // 桌面同样实测（回底钮走廊、控制键条换行叠高都量得出——固定 72px 档
+            // 量不出这些，主人 11-13/11-17「挡住到底部的按钮」三连就是这么漏的），
+            // 但保住 72px 底档：底部工具条/终端壳视图在时 FAB 至少抬一档。
+            // 在禁过渡窗口内就写：探针必须量到抬升后的终态几何，量中间动画值
+            // 会连判三档全"压住"误藏 FAB（fab-avoid 批实测）。桌面抬降变少动画
+            // （改为落位即所得），换来探针判定准确与"不再跳来跳去"
+            var floor = raise ? 72 : 0;
+            var measured = fab ? raisePxFromRects(obstacleRects(), window.innerHeight || 0, readBase(fab)) : 0;
+            applyRaise(Math.max(floor, measured));
         }
         // FB-5 桌面避让：FAB 压在可交互元素（设置页目录行、表单提交钮等）上时就地
         // 上移两档，还躲不开就藏起；滚动中另有 fb-scroll 整体隐藏（见 onScroll）
@@ -201,8 +238,11 @@
         if (cs.display === 'none' || cs.visibility === 'hidden') { return false; }
         var r = fab.getBoundingClientRect();
         if (r.width < 1 || r.bottom < 0 || r.top > (window.innerHeight || 0)) { return false; }
+        // 四角探针：右下角必须有——终端/SSH 的回底钮（↓）就悬在 FAB 的右下
+        // 区域（term-fab right 14-20 / bottom 14-16），只探中上左会漏判，
+        // 表现为"有时候还是会挡住下到底部的按钮"（e91d7994）
         var pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.right - 10, r.top + 10],
-                   [r.left + 10, r.bottom - 10]];
+                   [r.left + 10, r.bottom - 10], [r.right - 10, r.bottom - 10]];
         for (var i = 0; i < pts.length; i++) { if (interactiveAt(pts[i][0], pts[i][1])) { return true; } }
         return false;
     }
@@ -320,7 +360,8 @@
         onScroll: onScroll,
         watch: watch,
         classDeltaIsSelf: classDeltaIsSelf,
-        mutationMatters: mutationMatters
+        mutationMatters: mutationMatters,
+        raisePxFromRects: raisePxFromRects
     };
     if (typeof window !== 'undefined' && window.WPFeedbackPanel) {
         window.WPFeedbackPanel.fab = api;

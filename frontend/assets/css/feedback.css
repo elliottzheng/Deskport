@@ -124,6 +124,9 @@
 .fb-canvas[hidden] { display: none; }
 .fb-shot-tip { color: var(--text-3); font-size: 13px; padding: 18px 8px; text-align: center; }
 .fb-shot-tip[hidden] { display: none; }
+/* 可点态（快照拿不全时的补救指引）：点一下 = 唤起选图 */
+.fb-shot-tip.is-action { cursor: pointer; text-decoration: underline; }
+.fb-shot-tip.is-action:hover { color: var(--text-1); }
 .fb-zoom {
     margin-left: auto; align-self: center; min-width: 52px; text-align: center;
     font-size: 12px; color: var(--text-3);
@@ -271,10 +274,12 @@
 body.fb-raise .fb-fab { bottom: calc(var(--fb-bottom) + var(--fb-raise, 72px)); }
 
 /* FB-5 桌面避让：滚动时隐藏（滚停复现）；探测到压住可交互元素时上移两档，
-   还躲不开就藏起。移动端不参与（M4 口径），JS 侧也有宽度守卫 */
+   还躲不开就藏起。移动端不参与（M4 口径），JS 侧也有宽度守卫。
+   fab-corridor：lift1/2 改为叠加在 --fb-raise 上——桌面抬升改实测后，档位若
+   整体替换会把量出来的走廊高度打回去（FAB 反而落回障碍头上） */
 body.fb-scroll .fb-fab { opacity: 0; pointer-events: none; transform: translateY(6px); }
-body.fb-lift1 .fb-fab { bottom: calc(var(--fb-bottom) + 76px); }
-body.fb-lift2 .fb-fab { bottom: calc(var(--fb-bottom) + 152px); }
+body.fb-lift1 .fb-fab { bottom: calc(var(--fb-bottom) + var(--fb-raise, 0px) + 76px); }
+body.fb-lift2 .fb-fab { bottom: calc(var(--fb-bottom) + var(--fb-raise, 0px) + 152px); }
 body.fb-avoid .fb-fab { display: none; }
 
 /* 横屏矮屏（shell.css M4 #10 保留底栏）：FAB 让开 60px tab 栏，距其 16px */
