@@ -393,11 +393,11 @@ DELETE /api/agent/ssh/sessions/<sid>
 |---|---|---|
 | GET | /api/tasks | 任务列表 + `running`/`queued` 计数（全局实数）、`limit`（缺省上限）与 `nodes[]`（各执行点 `{name, running, limit}`，按执行点计数） |
 | POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, paths, attachments, title?}`，`node` 缺省 `local`，`cwd` 缺省任务目录 |
-| GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`；`?events=1` 附带最近 500 条事件 |
+| GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
 | PATCH | /api/tasks/<id> | 改名 `{title}`（网页会话与令牌均可；令牌只能改它建的或绑主管名下的）→ `{ok, title, titleSource, task}` |
 | GET | /api/tasks/<id>/events?after=N | 增量事件（`since` 等价接受） |
 | GET | /api/tasks/<id>/events/stream?since=N | SSE 推送 |
-| POST | /api/tasks/<id>/message | 续聊 `{text, mode?, wait?}`，mode=queue（默认）/steer/reject |
+| POST | /api/tasks/<id>/message | 续聊 `{text, mode?, wait?, steer?}`，mode=queue（默认）/steer/reject；`steer: true` = 轮中插话（见下） |
 | GET | /api/tasks/<id>/messages | 排队中的消息 `{items, count}`（只列未投递的） |
 | DELETE | /api/tasks/<id>/messages/<mid> | 撤回一条排队消息 → `{ok, count}`（已投递 404） |
 | POST | /api/tasks/<id>/permission | 权限决策 `{requestId, optionId, deny}` |
@@ -556,6 +556,42 @@ DELETE /api/agent/ssh/sessions/<sid>
   `DELETE /api/tasks/<id>/messages/<mid>`（已投递 404）；任务详情/事件响应
   带 `queuedMessages` 计数。投递即从队列移除，事件流里对应 `user` 事件
   （steer 投递带 `steer: true` 标记）；
+- **轮中插话 steer=true（M3，与 mode 独立）**：`{"text": "...", "steer":
+  true}` 请求**不打断**当前轮地注入消息。ACP 现行子集没有轮中注入通道
+  （`session/prompt` 以回合为界，回合内第二个 prompt 是协议错误），当前三种
+  执行端（本机 stdio / agent node / 联邦成员）都不支持——**如实返回 409**
+  `{"error": "当前执行端不支持轮中插话（steer）：…", "steerSupported":
+  false}`，不假成功、不静默排队；要立即生效请用 `mode=steer`（打断当前轮
+  投递），要不打断请用 `mode=queue`（轮末投递）。`steer` 缺省 false 行为
+  完全不变；会话未在运行（waiting/paused）时 `steer: true` 无效果，消息
+  照常立即投递。执行端将来提供注入能力（客户端暴露 `steer(text)`）时自动
+  接入，202 `{steered: true, injected: true}`，事件流落一条 `user`
+  （`steer: true`）+ `status`（「已注入当前轮（不打断、不排队）」）；
+- **空轮自动唤醒（M1）**：续发消息后执行方 0 工具 0 文本就结束轮次（空轮）
+  ——连续 2 次不直接收工，服务端自动补发一条固定文案的唤醒 prompt（事件流
+  可见 `status`「检测到空轮（连续 N 次无工具无输出），已自动唤醒（第 i/2
+  次）」）；自动唤醒 2 次仍空轮 → 判楔死：`status` 事件说明 + 主管收件箱
+  failure，请关闭任务重派或用 `kimiSessionId`+fork 接手。空轮计数可在
+  `/wait` 的 `activity.emptyTurns` 观察；被打断的轮（stopReason=cancelled）
+  不计入；
+- **会话楔死与消息投递（M1）**：running 但 15 分钟无任何事件、流水也不再写
+  → 巡检先 `session/cancel` 尝试解开卡死的回合（排队消息在轮末恢复投递，
+  事件流说明原因）；打断后 2 分钟仍无新活动 → 任务判 `failed`，`error`
+  点名「会话楔死」，排队消息保留在队列——此后续发消息得到明确 409（会话
+  当前状态不能继续: failed）而不是静默排队；稍后重试唤醒会先投队列里的消息；
+- **轮末后台进程兜底（M4）**：执行方把活丢进 detached/后台子进程就收工
+  （规程禁后台，现实仍有）——收工放行但可见：事件流落 `status`「本轮有 N
+  个后台进程/调用在跑（detached 或未回收…）」+ 任务详情
+  `backgroundProcs: {count, at}`（读取时过滤已死进程）。检测两源：本轮
+  `tool` 事件参数带后台语义（`run_in_background` / 裸 `&` / `nohup` /
+  `start /b`），以及本机执行端子树/孤儿进程扫描。**一期不强杀**：结果文件
+  可能还没写完，下载/汇总前先确认它们结束；
+- **内存水位准入（M5）**：`POST /api/tasks` 建卡时检查可用内存——低于 2GB
+  时新的 `auto`/`yolo` 任务不放行，429 `{"error": "可用内存不足（当前 X MB
+  < 水位 2048 MB）：新 auto 任务排队等待，水位恢复后自动放行",
+  "waitingMemory": true, "memoryMB": X, "memoryFloorMB": 2048}`（不建卡就
+  不占名额，退避重试即恢复；`default`/`plan` 有人在看，不拦）。当前可用
+  内存在任务详情 `/wait activity` 的 `memoryMB` 可见；
 - **文件投递**（智能体够不到 Deskport 文件系统时的过渡通道）：
   `POST /api/tasks/files {"name": "报告.md", "contentB64": "..."}` →
   `{"path": "E:\\...\\报告.md"}`，把该 path 放进 `paths`；或建任务时直接带
@@ -577,6 +613,19 @@ DELETE /api/agent/ssh/sessions/<sid>
   空壳，参数在 `tool_call_update` 里逐段补）：服务端按 callId 攒下流式
   参数与后到的 rawInput，审批判定用完整参数，已落卡的 `tool` 事件会补全
   `args`；
+- **审批判定可观测（M6）**：`permission_request` 事件带 `rule`（为何挂起：
+  `default` / `deny:command` / `danger:*` / `readonly-roots` …）与
+  `allowlist`（`policy.allowCommands` 里实际命中命令段的模式列表）——
+  白名单命中却仍挂起 = 被危险模式/敏感文件规则拦的；一个都没中 = 白名单
+  没覆盖这条命令。参数后到（晚于审批请求）时回填：事件 `args` 与 `/wait`
+  `pending.args` 补成完整命令（`/log` 里对应一条不带 seq 的
+  `tool_args_patch` 补丁行，`targetSeq` 指向被补事件，重启后
+  `/event/<seq>` 还原）；ACP 审批不带 `toolCallId` 时按认领的最近一次调用
+  回查完整快照，命令原文不停在流式残片 `"{"`；
+- **paused 唤醒（M7）**：paused 任务发消息唤醒时，节点上还挂着上一轮残留
+  回合（web 重启/线程猝停后 node 侧 kimi 继续跑）——先打断残留回合并有界
+  等待再投递（事件流可见）；仍撞忙（409 持续）则唤醒消息回持久化队列、
+  任务带明确错误 failed，重新发消息唤醒时会先投队列里的它，消息不丢；
 - `close` 返回的就是终态（已 cancel 的任务保持 `cancelled`，close 幂等）。
 - **并发上限按执行点各自计数（批次 P）**：`POST /api/tasks` 在**目标执行点**
   的 running 数达到该点上限时返回 **429**——满的只是那一个执行点，别的执行点
@@ -634,12 +683,19 @@ GET /api/tasks/<id>/wait?after=<上次最大seq>&timeout=300   （默认300，�
 → {"status": "waiting|failed|permission|running|...", "finalText": "回答全文",
    "pending": {"requestId","callId","name","args","options"} 或 null,
    "stats": {"events":n, "tools":n, "autoApproved":n, "errors":n},
+   "activity": {"currentTool","currentToolSince","lastText","lastEventAt",
+                "emptyTurns","memoryMB"},
    "lastSeq": n, "error": "..."}
 ```
 
 - `pending` 非空 = 等你审批（policy 自动放行的不算，数量见
   `stats.autoApproved`）；`status: waiting/failed/closed/cancelled` = 回合落定，
   `finalText` 是 after 之后最后一条回答全文（不截断）；
+- `activity`（活性摘要）：执行方在干什么不用再拉全量 events 自己解析——
+  `currentTool`/`currentToolSince`（正在跑的工具）、`lastText`（终稿预览，
+  截到 200 字）、`lastEventAt`（内存窗口最后事件时间戳，epoch 秒）、
+  `emptyTurns`（连续空轮计数：0 工具 0 文本就结束的轮数，见下「空轮唤醒」）、
+  `memoryMB`（当前可用内存）；
 - 超时返回 `status: running`——带上 `lastSeq` 再调一次即可；断线/换端/重启
   后续接也一样：只保存 lastSeq，`wait?after=lastSeq` 不丢、不重；
 - `POST /api/tasks`、`/message`、`/permission` 都支持 `"wait": <秒>`，

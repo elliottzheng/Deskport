@@ -18,7 +18,7 @@ description: 通过 Deskport 智能体 API 操作已保存的远程主机和 Des
 - 错误全是 JSON：404/405/500 带 `error`/`code`（500 另有 `requestId`）
 - **机器参数用 `node`**（exec/sftp/会话与任务同一套词汇，缺省 `local`）：`host` 是旧名，仍接受；两个都给且不同 → 400
 - **提反馈**：`POST /api/feedback`（令牌通道，实名留痕，详见专节）——撞见平台 bug 时用，别只在报告里带一句
-- **平级协调**：`GET /api/agent/registry` 查谁在哪台节点；`POST /api/agent/message` 给另一个智能体发消息（占资源前先问，详见专节）
+- **平级协调**：`deskport.py registry` 查谁在哪台节点；`deskport.py message --to <id|名字> "..."` 给另一个智能体发消息（同一端点 `GET /api/agent/registry` / `POST /api/agent/message`，占资源前先问，详见专节）
 - **派开发类活走工作项**：`deskport.py wi new …`（建 worktree→实施→验收→返工→集成全自动）；直接建任务只用于调查类
 - **技能版本**：`deskport.py` 自带版本常量（装配技能包时盖成本次构建号），每个请求自动带上；响应带回线上版本号，对不上时附 `X-Deskport-Skill-Stale: 1`——driver.py 每轮 DONE 行提醒重拉 skill.zip（旧脚本不用等撞上 400 才知道落后，你也无需手动配任何东西）
 
@@ -134,7 +134,8 @@ POST /api/tasks
   两个一起传直接 400。要"外推前必须停下审批"就用 `default`。
 - `model` 可选：按活的性质挑模型（机械活用快的，验收用与实施方不同的模型）；
   可选列表看 `GET /api/tasks/nodes` 的 `models`；续聊沿用原模型。
-- 接手已有 Kimi 会话：`GET /api/tasks/kimi-sessions?cwd=<目录>` 挑候选，
+- 接手已有 Kimi 会话：`GET /api/tasks/kimi-sessions?cwd=<目录>[&node=<执行点>]` 挑候选
+  （**远端目录必须带 node**，不带只查本机；member 节点走联邦代理），
   `{"kimiSessionId": "<id>"}` 建任务（默认 fork 副本不干扰原会话，占用时 400 透传原因）。
 - CLI 一行版：`python deskport.py task "<描述>" --session <会话编号>` = 直接接管原会话
   （`kimiSessionId` + `fork=false`，不用副本）——返工/复验复用同一个执行方就用它。
@@ -311,6 +312,8 @@ POST /api/feedback
 对方被立即唤醒。回复用同一端点互换 `to` 即可。
 
 ```text
+python deskport.py registry                 # 登记薄：谁（id/名/kind）、在哪台执行点
+python deskport.py message --to <id|名字> "..."   # 平级消息（落对方收件箱，立即唤醒）
 GET /api/agent/registry                    # 登记薄：谁（id/名/kind）、在哪（node；只给节点名，执行点详情/模型查 /api/tasks/nodes）
 POST /api/agent/message                    # 平级消息（落对方收件箱，立即唤醒）
 {"to": "<lead id 或 name>", "text": "...", "ref": "<可选>",

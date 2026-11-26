@@ -12,7 +12,9 @@ import time
 
 import config
 from modules import leads_inbox, sensitive_values
-from modules import session_adopt, task_drain, task_permission, task_result, task_result_mcp
+from modules import (session_adopt, task_admission, task_bg_procs, task_drain,
+                     task_permission, task_permission_args, task_result_mcp,
+                     task_turn_guard, task_wake)
 from modules import tasks_store as store
 from modules import task_events, task_state, task_node
 from modules import task_engines
@@ -207,7 +209,8 @@ def _handleAcpUpdate(task, update):
         return
     if kind == 'tool_call_update':
         lateCallId, lateArgs = _rememberLateArgs(task, update)
-        _backfillToolArgs(task, lateCallId, lateArgs)
+        task_permission_args.backfillLateArgs(task, lateCallId, lateArgs,
+                                              backfillTool=_backfillToolArgs)
         if update.get('status') not in ('completed', 'failed'):
             return
         raw = update.get('rawOutput')
@@ -349,7 +352,8 @@ def _promptOnce(task, client, text, first=False):
         tail = worklines_store.turnTail(task)
         if tail:
             text = text + '\n\n' + tail
-    seq0 = int(task.get('seq') or 0)      # 本轮水位线：_markTurnKind 据此判空转
+    seq0 = int(task.get('seq') or 0)      # 本轮水位线：markTurn 据此判空转
+    task_bg_procs.markBaseline(task, client)   # M4：轮初子进程基线
     store.repo.append_event(task, 'status', text='开始执行')
     with store.repo.lock:
         task_state.transition(task, task_state.TaskState.RUNNING)
@@ -357,7 +361,9 @@ def _promptOnce(task, client, text, first=False):
         store.repo.save()
     result = client.prompt(text)
     _flushAssistant(task)   # 回合结束即落终版，订阅者（SSE/轮询）拿到完整文本
-    _markTurnKind(task, seq0)
+    task_turn_guard.markTurn(task, seq0,
+                             (result or {}).get('stopReason') or '')
+    task_bg_procs.warnSurvivors(task, client, seq0)   # M4：轮末后台子进程可见
     _afterWorklineTurn(task)
     results = store._scanResults(task['workspace'])
     with store.repo.lock:
@@ -380,43 +386,12 @@ def _promptOnce(task, client, text, first=False):
         # 批次 G1：有 expects 的任务，本轮（非取消/非错误）结束仍没交结构化
         # 结果 → 自动追发一次固定文案；追过仍没有 → 主管收件箱 result_missing
         if task.get('stopReason') not in ('cancelled', 'error'):
-            nudge = task_result.nudgeText(task)
-            if nudge:
-                store.repo.append_event(task, 'user', text=nudge,
-                                        by=task_result.NUDGE_BY)
-                if _promptOnce(task, client, nudge):
-                    store.repo.append_event(task, 'status',
-                                            text='这轮结束，等你继续')
-            else:
-                task_result.noteMissing(task)
+            # 轮末善后（M1 空轮唤醒 + 批 G1 结果追问）在 task_turn_guard：
+            # 存量只减不增，逻辑下沉
+            if task_turn_guard.followUp(task, client, _promptOnce):
+                store.repo.append_event(task, 'status',
+                                        text='这轮结束，等你继续')
     return True
-
-
-def _markTurnKind(task, seq0):
-    """本轮形态（2026-11-13 早夭事件 + 2026-11-14 事件二/P1-4 反馈）：empty =
-    0 工具 0 文本就结束（反复空转）；silent = 调了工具却一句终稿都没落（"干完
-    活没交报告"）。text 看本轮窗口内的 assistant 事件——chunk 在流但没 flush
-    出来对调用方就是没有终稿（lastText 跨轮残留，不能用）。finalLen 给主管
-    收件箱的轮末汇报用（批次 P3：有终稿才报字数）。"""
-    with store.repo.lock:
-        evs = [e for e in task.get('events') or [] if int(e.get('seq') or 0) > seq0]
-        tools = sum(1 for e in evs if e.get('type') == 'tool')
-        said = any(e.get('type') == 'assistant' and (e.get('text') or '').strip() for e in evs)
-        final = next((e.get('text') or '' for e in reversed(evs)
-                      if e.get('type') == 'assistant'), '')
-        task['lastTurn'] = {'tools': tools, 'finalLen': len(final),
-                            'empty': tools == 0 and not said
-                            and not (task.get('lastText') or '').strip(),
-                            'silent': tools > 0 and not said, 'at': store._now()}
-        store.repo.touch()   # 批 PS2：非关键字段等 1 秒 flush（轮末的
-        # WAITING 变迁 save 会把它一起带走，见 _promptOnce）
-    # 批次 P3 触发点（2026-11-14）：空转/静默轮 → 主管收件箱 failure
-    if not task.get('closedByUser') and (task['lastTurn']['empty']
-                                          or task['lastTurn']['silent']):
-        leads_inbox.emit(task, 'failure', '任务 %s 上一轮%s'
-                         % (task['id'][:8],
-                            '空转（0 工具 0 文本）' if task['lastTurn']['empty']
-                            else '静默（有工具无终稿）'))
 
 
 def _popQueuedMessage(task):
@@ -520,12 +495,10 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
             _flushAssistant(task)   # 上次中断未落卡的缓冲先补一条
             if firstMessage:
                 agent['ready'] = True
-                # 重启前排队未投的消息先投（入队时间比本次续聊更早）
-                _drainQueuedMessages(task, client)
-                store.repo.append_event(task, 'user', text=firstMessage)
-                if _promptOnce(task, client, firstMessage):
-                    store.repo.append_event(task, 'status',
-                                            text='这轮结束，等你继续')
+                # 重启前排队未投的消息先投（入队时间比本次续聊更早）；
+                # 唤醒兜底（M7）在 task_wake：残留回合清场 + busy 失败回队
+                task_wake.wakeSession(task, client, firstMessage,
+                                      _promptOnce, _drainQueuedMessages)
         else:
             firstText = store._promptFor(task, manifest,
                                          task.get('worklineBlock') or '')
@@ -687,6 +660,7 @@ def _resumeWithMessage(task, text):
 
 def _startTask(task, manifest):
     from modules.agent_nodes import executionKind
+    task_admission.gateStart(task)   # M5：内存水位不足不启动（任务卡留痕）
     task_engines.get(executionKind(task.get('node'))).start(task, manifest)
 
 

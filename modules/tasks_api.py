@@ -17,11 +17,11 @@ from flask import (Blueprint, Response, g, jsonify, request, send_file,
 import config
 from modules.kimi_acp import KimiAcp
 from modules import kimi_acp
-from modules import task_events
+from modules import task_activity, task_admission, task_events
 from modules import task_policy
 from modules import task_result, task_result_mcp
 from modules import tasks_runner as runner
-from modules import task_state, task_title
+from modules import task_state, task_steer, task_title
 from modules import tasks_store as store
 from modules import worklines_store
 from modules import fsutil, node_path, staging, task_cwd, task_node
@@ -298,12 +298,10 @@ def createTaskResponse(data, start=True):
         limit = runner.limitFor(node)
         running = [t for t in store.repo.list() if t.get('status') == 'running'
                    and task_node.normalize(t.get('node')) == node]
-        if limit > 0 and len(running) >= limit:
-            # 429 带占用明细（R4-9）；批次 P 起按执行点各自计数——满的只是这个执行点，holders 也只列该节点任务
-            holders = [{'id': t['id'], 'owner': t.get('owner') or '未知', 'title': task_title.titleFor(t)} for t in running]
-            return ({'error': '执行点 %s 并发任务已达上限 %d，请稍后再试' % (node, limit),
-                     'node': node, 'limit': limit, 'running': len(running),
-                     'holders': holders}), 429
+        # 建卡准入（M5 内存水位 + R4-9/批次 P 并发上限）在 task_admission
+        gate = task_admission.admission(node, limit, running, mode)
+        if gate:
+            return gate, 429
         taskId = uuid.uuid4().hex[:12]
         workspace = os.path.join(store.taskRoot(),
                                  datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -428,8 +426,8 @@ def getTask(task, taskId):
         out['context'] = {'used': usage.get('used'), 'max': usage.get('size')}
     out['commands'] = task.get('commands') or []
     out['lastSeq'] = task.get('seq', 0)
-    out['currentTool'] = task.get('_currentTool') or None
-    out['queuedMessages'] = len(task.get('messageQueue') or [])
+    # M2/M4/M5 可观测字段（当前工具/排队/后台进程/可用内存），构造在 task_activity
+    out.update(task_activity.cardExtras(task))
     if request.args.get('events') == '1':
         # 默认不带 events（调用方字节预算）；增量订阅走 /events 端点，
         # ?events=1 保留旧行为供一次性全量对账
@@ -614,20 +612,20 @@ def taskMessage(task, taskId):
     if mode not in ('queue', 'steer', 'reject'):
         return jsonify({'error': 'mode 只能是 queue / steer / reject'}), 400
     payload, code = deliverMessage(task, text, mode,
-                                   _parseWaitSeconds(data.get('wait')))
+                                   _parseWaitSeconds(data.get('wait')), steer=data.get('steer') is True)
     return jsonify(payload), code
 
 
-def deliverMessage(task, text, mode='queue', waitSec=None, by=''):
+def deliverMessage(task, text, mode='queue', waitSec=None, by='', steer=False):
     """投递一条消息到任务（/message 与工作线自动路由共用）。
 
     R5-5 轮中插话：queue（默认）= 本轮结束后自动投递（服务端持久化，web
     重启不丢）；steer = 插队首并打断当前轮（stopReason=cancelled 落卡后
     立即投递）；reject = 保留旧行为（轮中 409）。mode 只在会 409 的场景
     生效：waiting 直接投、paused 走续聊唤醒，均不受影响。
-    by（批次 P3 补 4）：发信人记名——sweeper 投收件箱摘要时传 '收件箱'，
-    不能落成"面板"（那会让人以为是用户说的）；缺省空 = 现有行为。
-    返回 (payload, status)。
+    steer=True（M3，与 mode 独立）：running 中不打断地注入当前轮；ACP 无轮
+    中注入通道，执行端不支持时如实 409；未在运行时照常立即投递（参数无效）。
+    by（补 4）：发信人记名（sweeper 传 '收件箱'，不落"面板"）；缺省空 = 现有行为。返回 (payload, status)。
     """
     taskId = task.get('id') or ''
     status = task.get('status')
@@ -643,6 +641,8 @@ def deliverMessage(task, text, mode='queue', waitSec=None, by=''):
                  'pending': pending}), 409
     if agent:
         if status == 'running':
+            if steer:
+                return task_steer.handle(task, text, by, agent)
             if mode == 'reject':
                 return ({'error': '这一轮还在执行，等结束或先点停止'}), 409
             steer = mode == 'steer'
