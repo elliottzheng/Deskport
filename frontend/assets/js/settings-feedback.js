@@ -122,7 +122,9 @@
                 };
             },
             computed: {
-                fbRows() { return this.fbItems.map(rowView); }
+                fbRows() { return this.fbItems.map(rowView); },
+                // 反馈 ada47e12：待受理计数超宽溢出——超过 99 折叠为 99+
+                fbPendingText() { return this.fbPending > 99 ? '99+' : String(this.fbPending); }
             },
             mounted() {
                 this.loadFeedbackAll();

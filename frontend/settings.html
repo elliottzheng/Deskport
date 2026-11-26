@@ -317,7 +317,7 @@
         </p>
         <template v-else-if="fbState === 'ok'">
             <p class="settings-hint" id="fb-counts">
-                待受理 <strong :class="{ 'settings-warn': fbOverdue > 0 }">{{ fbPending }}</strong> ·
+                待受理 <strong :class="{ 'settings-warn': fbOverdue > 0 }" title="{{ fbPending }}">{{ fbPendingText }}</strong> ·
                 超时未受理（>24h）<strong class="settings-warn" v-if="fbOverdue">{{ fbOverdue }}</strong><strong v-else>0</strong>
             </p>
 

@@ -320,8 +320,13 @@ createApp({
                 this.selectAll();
             }
         });
-        // 点击空白关闭右键菜单
-        document.addEventListener('click', () => { this.ctxMenu = null; });
+        // 点击空白关闭右键菜单；点菜单自身（含拖动滚动条）不关——
+        // 菜单项的动作各自 ctxAction 时会关（反馈 7a093382）
+        document.addEventListener('click', (ev) => {
+            const menu = this.$refs.ctxMenu;
+            if (menu && ev.target instanceof Node && menu.contains(ev.target)) { return; }
+            this.ctxMenu = null;
+        });
         window.addEventListener('resize', () => {
             this.isMobile = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
             this.narrow = window.matchMedia('(max-width: 640px)').matches;

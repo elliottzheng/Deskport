@@ -23,6 +23,7 @@ window.FilesMethodsRelay = {
     },
     methods: {
         openRelaySend(entry) {
+            this.ctxMenu = null;
             const srcPath = entry.path || '';
             if (!srcPath || entry.type === 'drive') {
                 this.toastMsg('发送到… 支持文件与文件夹（盘符不行）');
@@ -286,6 +287,7 @@ window.FilesMethodsRelay = {
 
         // destDir: 拉取落到哪个文件夹（工具栏传当前目录, 右键传所指文件夹）
         openRelayPull(destDir) {
+            this.ctxMenu = null;
             destDir = (destDir || '').trim();
             if (!destDir || destDir === '/') {
                 this.toastMsg('请先进入一个具体文件夹再拉取');

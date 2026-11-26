@@ -67,3 +67,53 @@ test('baseName: 兼容盘符/正斜杠/尾分隔符/空值', () => {
     assert.equal(baseName(''), '');
     assert.equal(baseName(null), '');
 });
+
+// ---------------------------------------------------------------- 会话历史 cwd (dad400ea 第二数据源)
+// node 无 document/localStorage: machine 解析按原样透传, 存储用可写入的桩。
+
+function stubStorage() {
+    const store = new Map();
+    globalThis.localStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)); },
+    };
+    return store;
+}
+
+test('rememberSessionCwd: 本地会话记 cwd；SSH/空 cwd 不记', () => {
+    const store = stubStorage();
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'E:\\a\\b', machine: '' });
+    assert.deepEqual(JSON.parse(store.get(ui.RECENT_KEY)),
+                     [{ path: 'E:\\a\\b', machine: '' }]);
+    ui.rememberSessionCwd({ kind: 'ssh', foregroundCwd: '/root/app', hostId: 'h1' });
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: '   ' });
+    ui.rememberSessionCwd(null);
+    assert.equal(JSON.parse(store.get(ui.RECENT_KEY)).length, 1);   // 无新增
+});
+
+test('rememberSessionCwd: machine 取 id 优先（machineId > machine > machineName），node 下透传', () => {
+    const store = stubStorage();
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'D:\\x',
+                            machine: 'legacy-name', machineId: 'ai-xmyz' });
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'D:\\y',
+                            machine: 'node-1', machineName: '成员一' });
+    assert.deepEqual(JSON.parse(store.get(ui.RECENT_KEY)).map(x => x.machine),
+                     ['node-1', 'ai-xmyz']);
+});
+
+test('rememberSessionCwd: 同路径去重留最新，封顶沿用 RECENT_CAP', () => {
+    const store = stubStorage();
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'C:\\one', machine: '' });
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'C:\\two', machine: '' });
+    ui.rememberSessionCwd({ kind: 'local', foregroundCwd: 'C:\\one', machine: '' });
+    const list = JSON.parse(store.get(ui.RECENT_KEY));
+    assert.deepEqual(list.map(x => x.path), ['C:\\one', 'C:\\two']);
+    assert.equal(list.length <= ui.RECENT_CAP, true);
+});
+
+test('machineIdOf/machineDisplayName: 无 DOM 时原样透传', () => {
+    assert.equal(ui.machineIdOf('ai-xmyz'), 'ai-xmyz');
+    assert.equal(ui.machineIdOf('  '), '');
+    assert.equal(ui.machineIdOf(''), '');
+    assert.equal(ui.machineDisplayName('i7-4710MQ'), 'i7-4710MQ');
+});

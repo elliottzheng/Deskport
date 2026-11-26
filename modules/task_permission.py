@@ -16,6 +16,7 @@ import threading
 
 import config
 from modules import lead_notices, leads_escalation, task_node, task_result_mcp
+from modules import task_permission_args
 from modules import tasks_store as store
 
 BACKGROUND_DENY_TEXT = '后台任务被禁用，请在前台运行'
@@ -134,6 +135,22 @@ def handleAcpPermission(task, agent, params, requestId):
         # 中保持空参数走 policy default（ask），不借用（R4-3c #1）
         callId = last.get('callId') or callId
         rawInput = last.get('rawArgs')
+    # M6（df10ea49）：解析结果还是流式残片（"{"、"{\"command\": "）或空时，
+    # 按 callId（上面认领的或审批自带的）再回查一轮完整快照——命令原文不能
+    # 只剩一个 "{"：policy 拿它 denyCommands 永不命中，审批事件里主控也看不
+    # 见被批的命令。只认同一 callId 下记着的参数，不借用其它调用。
+    if not isinstance(rawInput, (dict, list)) and parseArgs(rawInput) is None:
+        if not callId:
+            callId = last.get('callId') or ''
+        if callId:
+            byCall = (task.get('_toolArgs') or {}).get(callId)
+            streamed = (task.get('_toolArgText') or {}).get(callId)
+            staleShard = isinstance(byCall, str) and parseArgs(byCall) is None
+            if byCall and not (staleShard and streamed):
+                rawInput = byCall
+            elif streamed:
+                parsed = parseArgs(streamed)
+                rawInput = parsed if parsed is not None else streamed
     if not rawInput and not callId:
         rawInput = last.get('args') or ''
     if isinstance(rawInput, str) and rawInput.strip()[:1] in ('{', '['):
@@ -164,6 +181,9 @@ def handleAcpPermission(task, agent, params, requestId):
     # L5：按名字批量杀进程的内建询问——所有任务一律 ask，policy 压不掉；
     # 规则名随 permission_request 事件落卡（无 policy 的任务靠它留痕）
     killRule = task_policy.killByNameHit(rawInput)
+    # M6：策略判定结果随审批事件落卡（rule + allowlist 命中），让主管能观测
+    # 漏斗是否生效（反馈 3dff6e42）
+    rule = 'default'
 
     policy = task.get('policy') or {}
     peerJudged = False
@@ -212,10 +232,13 @@ def handleAcpPermission(task, agent, params, requestId):
         # 挂起标记赋值路径显式唤醒（R4-3b #3）：不依赖 append_event 的
         # notify——标记先于事件落卡，等待者醒来即可读到完整状态
         store.repo.evCond.notify_all()
+    if killRule:
+        rule = 'danger:kill-by-name'
     ev = store.repo.append_event(task, 'permission_request', requestId=str(requestId),
                       text='等待你授权：' + title, name=title, options=options,
                       callId=callId, args=argsForEvent, paths=paths,
-                      **({'rule': 'danger:kill-by-name'} if killRule else {}))
+                      rule=rule,
+                      allowlist=task_permission_args.allowlistHits(policy, rawInput))
     with store.repo.lock:
         if agent.get('perm'):
             agent['perm']['seq'] = ev.get('seq')

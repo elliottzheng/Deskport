@@ -12,6 +12,7 @@ import json
 import os
 import time
 
+from modules import task_activity
 from modules import tasks_store as store
 
 WAIT_ENDERS = ('waiting', 'failed', 'closed', 'cancelled')
@@ -119,7 +120,10 @@ def _waitSnapshot(task, after, ignorePending=None):
             'status': 'permission' if pending else status,
             'finalText': _lastAssistantAfter(task, after),
             'pending': pending, 'stats': stats,
-            'lastSeq': lastSeq, 'error': error}
+            'lastSeq': lastSeq, 'error': error,
+            # M2（6a08eddc）：活性摘要——执行方在干什么不用再拉全量 events
+            # 自己解析（当前工具/终稿预览/最后事件时间/空轮计数/可用内存）
+            'activity': task_activity.snapshot(task)}
 
 
 def _blockWait(task, after, timeout, ignorePendingRequestId=None):
