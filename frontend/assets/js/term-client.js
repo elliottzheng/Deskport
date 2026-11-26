@@ -150,6 +150,7 @@ window.TermClient = (function () {
                         s.remote = !!it.remote;
                         s.offline = !!it.offline;
                         s.machine = it.machine || s.machine;
+                        s.machineId = it.machineId || s.machineId || '';
                         s.cwd = it.cwd || s.cwd;
                         s.cwdLabel = it.cwdLabel || s.cwdLabel;
                         s.foreground = it.foreground || '';

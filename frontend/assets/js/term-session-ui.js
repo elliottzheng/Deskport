@@ -2,6 +2,8 @@
 // 另载两页共用的「快捷 CD 栏」(反馈 dad400ea / d9377f0f)：最近访问候选、
 // 目录→CD、文件→既有下载通道、不存在→报错。纯函数经 module.exports 供
 // Node 单测（tests/js/term_cwd.test.mjs）；页面侧挂 window.TermSessionUI。
+// 最近访问两个数据源：文件页「在终端打开」交接 (rememberHandoff) +
+// 会话历史 cwd (rememberSessionCwd, term-geometry 轮询到目录变化时调)。
 var TermSessionUI = (function () {
     'use strict';
 
@@ -60,6 +62,45 @@ var TermSessionUI = (function () {
     function cdCommand(path) {
         var p = (path || '').trim().replace(/[\\/]+$/, '');
         return p ? 'cd "' + p + '"' : '';
+    }
+
+    // ---- 机器名/id 双向解析 ----
+    // 服务端会话列表的远端条目 machine=成员名(federation.remoteEntries), 而新建
+    // 会话与 /api/files?machine= 走 machine=id(federation.findRemote 按 id 匹配);
+    // 两侧互转都以 #new-session-machine 的 option 与移动端 picker chip 为准。
+    function machineDisplayName(raw) {
+        var v = String(raw || '').trim();
+        if (!v || typeof document === 'undefined') { return v; }
+        var opt = document.querySelector('#new-session-machine option[value="' + v + '"]');
+        if (opt) { return opt.textContent; }
+        var chip = document.querySelector('#picker-machines .machine-chip[data-machine="' + v + '"]');
+        return chip ? chip.textContent : v;
+    }
+
+    function machineIdOf(raw) {
+        var v = String(raw || '').trim();
+        if (!v || typeof document === 'undefined') { return v; }
+        var opt = document.querySelector('#new-session-machine option');
+        while (opt) {
+            if (opt.textContent === v) { return opt.value || v; }
+            opt = opt.nextElementSibling;
+        }
+        var chips = document.querySelectorAll('#picker-machines .machine-chip');
+        for (var i = 0; i < chips.length; i++) {
+            if (chips[i].textContent === v) { return chips[i].getAttribute('data-machine') || v; }
+        }
+        return v;
+    }
+
+    // 会话历史 cwd 落最近访问（dad400ea 数据源之「会话历史 cwd」）:
+    // refreshMeta 轮询到前台目录变化时调; 仅本地终端页的会话(SSH 页会话的
+    // cwd 是远端 SSH 路径, 进本地候选探不到, 会变成假「不存在」)。远端联邦
+    // 会话归一成 machine id 存储, 点候选时探测/新开才路由得对。
+    function rememberSessionCwd(session) {
+        if (!session || session.kind !== 'local') { return; }
+        var cwd = (session.foregroundCwd || '').trim();
+        if (!cwd) { return; }
+        rememberRecent(cwd, machineIdOf(session.machineId || session.machine || session.machineName || ''));
     }
 
     function baseName(path) {
@@ -244,13 +285,7 @@ var TermSessionUI = (function () {
 
         function hideRecent() { recent.classList.remove('open'); }
 
-        function machineNameOf(id) {
-            if (!id) { return '本机'; }
-            var opt = document.querySelector('#new-session-machine option[value="' + id + '"]');
-            if (opt) { return opt.textContent; }
-            var chip = document.querySelector('#picker-machines .machine-chip[data-machine="' + id + '"]');
-            return chip ? chip.textContent : id;
-        }
+        function machineNameOf(id) { return machineDisplayName(id) || '本机'; }
 
         function liveSession() {
             var s = manager.getActive ? manager.getActive() : null;
@@ -344,6 +379,9 @@ var TermSessionUI = (function () {
         rememberHandoff: rememberHandoff,
         readRecent: readRecent,
         rememberRecent: rememberRecent,
+        rememberSessionCwd: rememberSessionCwd,
+        machineDisplayName: machineDisplayName,
+        machineIdOf: machineIdOf,
         trimRecent: trimRecent,
         cdCommand: cdCommand,
         classifyProbes: classifyProbes,
