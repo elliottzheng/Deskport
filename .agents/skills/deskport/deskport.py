@@ -292,6 +292,19 @@ class Deskport:
         return self._request("POST", "/api/agent/leads/inbox/ack",
                              {"seq": int(seq)})
 
+    # ---- 平级协调（批次 PM）：任意有效智能体令牌可用 ----
+    def registry(self) -> list[dict]:
+        """平级登记薄（GET /api/agent/registry）：已注册智能体 + 所在执行点。"""
+        return self._request("GET", "/api/agent/registry").get("leads") or []
+
+    def peerMessage(self, to: str, text: str,
+                    context: dict | None = None) -> dict:
+        """平级消息（POST /api/agent/message）：按 lead id/名寻址，落对方收件箱。"""
+        body = {"to": to, "text": text}
+        if context is not None:
+            body["context"] = context
+        return self._request("POST", "/api/agent/message", body)
+
     def closeTask(self, task_id: str) -> dict:
         """按 id 关闭一个任务（POST /api/tasks/<id>/close）：明确结束会话，
         node 侧进程立即回收；悬着的任务占名额，干完了就关（协作原则 §6）。"""
@@ -714,6 +727,10 @@ if __name__ == "__main__":
     p.add_argument("--wait", type=int, default=None, metavar="秒", help="长轮询等新条目（1–600）")
     p = sub.add_parser("report", help="向用户汇报（POST /api/agent/leads/report）")
     p.add_argument("text", help="一句话结论（+ 需要用户决定的事）")
+    p = sub.add_parser("registry", help="平级登记薄（GET /api/agent/registry）：谁在线、在哪台执行点")
+    p = sub.add_parser("message", help="平级消息（POST /api/agent/message）：发给另一个智能体")
+    p.add_argument("--to", required=True, metavar="id|名字", help="收方 lead id 或名字（registry 查）")
+    p.add_argument("text", help="消息正文（说清要什么、要多久）")
     p = sub.add_parser("close", help="关闭一个任务（明确结束，回收进程）")
     p.add_argument("tid", help="任务 id")
     p = sub.add_parser("approve", help="审批一个挂起的请求（主管处理下属 escalation）")
@@ -762,7 +779,8 @@ if __name__ == "__main__":
             for h in dp.hosts():
                 print(f"{h['name']}\t{h['host']}:{h['port']}\t{h['id']}")
             sys.exit(0)
-        if a.cmd in ("lead", "inbox", "report", "close", "approve"):
+        if a.cmd in ("lead", "inbox", "report", "close", "approve",
+                      "registry", "message"):
             cfg = _load_config()
             dp = Deskport(a.url or cfg.get("url"), insecure=a.insecure if a.insecure is not None else bool(cfg.get("insecure")), cafile=cfg.get("cafile"))
             if a.cmd == "lead":
@@ -799,6 +817,17 @@ if __name__ == "__main__":
             if a.cmd == "approve":
                 print(json.dumps(dp.approve(a.tid, a.request_id, deny=a.deny),
                                  ensure_ascii=False))
+                sys.exit(0)
+            if a.cmd == "registry":
+                for r in dp.registry():
+                    print("%s\t%s\t%s\t%s\t%s" % (
+                        r.get("id") or "", r.get("name") or "",
+                        r.get("kind") or "", r.get("status") or "",
+                        r.get("node") or "-"))
+                sys.exit(0)
+            if a.cmd == "message":
+                out = dp.peerMessage(a.to, a.text)
+                print(json.dumps(out, ensure_ascii=False))
                 sys.exit(0)
             print("seq=%d" % dp.report(a.text))
             sys.exit(0)

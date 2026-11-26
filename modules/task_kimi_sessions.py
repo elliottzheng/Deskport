@@ -7,6 +7,7 @@ node 是联邦成员时代理成员的同名查询（agent_federation，反馈 1
 未指定或 local 时列本机 kimi 会话。
 """
 import logging
+import os
 
 from flask import Blueprint, g, jsonify, request
 
@@ -25,6 +26,11 @@ def listKimiSessions():
     except ValueError:
         limit = 30
     node = (request.args.get('node') or '').strip()
+    if not node and os.name == 'nt' and cwd.startswith('/'):
+        # 反馈 85609d7b：Windows 中枢收到 POSIX 路径却没带 node——静默查本机
+        # 只会返回 0 条，调用方误以为会话不存在。直接点明要带执行点。
+        return jsonify({'error': 'cwd 是远端路径，需带 node=<执行点> 才能查远端会话',
+                        'nodes': agent_nodes.listNodeNames()}), 400
     if node and node != 'local':
         target = agent_nodes.findNode(node)
         if target is None:
