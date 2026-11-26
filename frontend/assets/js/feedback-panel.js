@@ -105,6 +105,10 @@ window.WPFeedbackPanel = (function () {
         shot.appendChild(viewEl);
         shotTip = el('div', 'fb-shot-tip', '正在截取当前画面…');
         shot.appendChild(shotTip);
+        // 可点态（快照拿不全时的补救指引）：点提示条 = 唤起选图
+        shotTip.addEventListener('click', function () {
+            if (shotTipAction) { uploadInput.click(); }
+        });
 
         var tools = el('div', 'fb-tools');
         tools.appendChild(toolButton('pen', '画笔', 'pen'));
@@ -151,7 +155,7 @@ window.WPFeedbackPanel = (function () {
         contactEl.placeholder = '邮箱 / 微信 / 其它，方便回复你';
         contactWrap.appendChild(contactEl);
 
-        hintEl = el('div', 'fb-hint', '截图与页面信息会自动附带；密码框内容不会采集，手机号/证件号/邮箱会自动打码。');
+        hintEl = el('div', 'fb-hint', '截图与页面信息会自动附带；画面抓不全时，系统截图后 Ctrl+V 粘贴或用「上传截图」都可以。密码框内容不会采集，手机号/证件号/邮箱自动打码。');
         submitBtn = el('button', 'fb-submit', '提交');
         submitBtn.type = 'submit';
         submitBtn.addEventListener('click', doSubmit);
@@ -181,6 +185,21 @@ window.WPFeedbackPanel = (function () {
         return /\/terminal|\/ssh|\/screen/.test(route);
     }
 
+    // 截图提示条的两态：纯状态文字（截取中/空）与「可点」的补救指引（快照
+    // 拿不全时）——可点态点一下直接唤起选图，等于把「上传截图」入口顶到眼前
+    var shotTipAction = false;
+
+    function markShotTipAction(text) {
+        shotTipAction = true;
+        shotTip.classList.add('is-action');
+        setShotTip(text);
+    }
+
+    function clearShotTipAction() {
+        shotTipAction = false;
+        shotTip.classList.remove('is-action');
+    }
+
     function setShotTip(text) {
         shotTip.hidden = !text;
         shotTip.textContent = text || '';
@@ -192,13 +211,16 @@ window.WPFeedbackPanel = (function () {
     }
 
     function captureFailed(reason) {
-        // 终端/投屏是实时画面（xterm/MJPEG）：明说走手动上传，不静默失败（验收 5）
-        setShotTip(isStreamingPage()
-            ? '终端/投屏画面抓不全——请手动上传截图，或只提交文字。'
-            : (reason || '没抓到画面，可以手动上传截图，或只提交文字。'));
+        // 快照拿不全（终端/投屏实时画面、foreignObject 被拦）就明说两条补救路：
+        // 系统截图后 Ctrl+V 粘贴（刚上线的能力要让人知道）或上传一张——提示条
+        // 本身可点，点一下就是选图（反馈 e91d7994「截图根本就拿不到」）
+        markShotTipAction(isStreamingPage()
+            ? '终端/投屏画面抓不全——系统截图后 Ctrl+V 粘贴，或点这里/「上传截图」选一张图；也可以只提交文字。'
+            : (reason || '没抓到画面——系统截图后 Ctrl+V 粘贴，或点这里/「上传截图」选一张图；也可以只提交文字。'));
     }
 
     function captureShot() {
+        clearShotTipAction();
         setShotTip('正在截取当前画面…');
         setBase(null);
         uploadedFileId = '';
@@ -217,9 +239,9 @@ window.WPFeedbackPanel = (function () {
             if (!res || !res.shot) { return captureFailed(); }
             setBase(res.shot);
             if (isStreamingPage()) {
-                setShotTip('终端/投屏画面可能不全，需要的话请再手动上传一张。');
+                markShotTipAction('终端/投屏画面可能不全——需要的话系统截图后 Ctrl+V 粘贴，或点这里上传一张。');
             } else if (res.partial) {
-                setShotTip('部分内容没抓到（比如内嵌视图），需要的话可以手动上传截图补充。');
+                markShotTipAction('部分内容没抓到（比如内嵌视图）——需要的话可粘贴或点这里上传截图补充。');
             } else {
                 setShotTip('');
             }
@@ -255,9 +277,11 @@ window.WPFeedbackPanel = (function () {
         handleImageFile(file);
     }
 
-    // 反馈 ada47e12：写反馈时直接 Ctrl+V 粘贴剪贴板截图，同手动上传一条通道
+    // 反馈 ada47e12：写反馈时直接 Ctrl+V 粘贴剪贴板截图，同手动上传一条通道。
+    // 只在面板开着且在「写反馈」页签时收——面板关着时页面别处的粘贴（搜索框、
+    // 聊天输入）不该被静默附进下一条反馈
     function onPanelPaste(ev) {
-        if (!root || root.hidden || tabs.write.hidden) { return; }
+        if (!maskEl || maskEl.hidden || tabs.write.hidden) { return; }
         var items = (ev.clipboardData && ev.clipboardData.items) || [];
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
@@ -408,7 +432,7 @@ window.WPFeedbackPanel = (function () {
             uploadedFileId = '';
             if (uploadInput) { uploadInput.value = ''; }
             setBusy(false);
-            setHint('截图与页面信息会自动附带；密码框内容不会采集，手机号/证件号/邮箱会自动打码。');
+            setHint('截图与页面信息会自动附带；画面抓不全时，系统截图后 Ctrl+V 粘贴或用「上传截图」都可以。密码框内容不会采集，手机号/证件号/邮箱自动打码。');
         }
     };
 })();

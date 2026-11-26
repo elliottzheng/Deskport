@@ -65,3 +65,40 @@ test('mutationMatters: 无关元素的变化不过滤掉重排', () => {
     assert.equal(mutationMatters(
         { target: { nodeType: 3 }, attributeName: 'class' }, doc), false);   // 文本节点
 });
+
+// ---- 批次 fab-corridor：抬升几何（纯函数）----
+
+// 场景坐标约定：vh=800，FAB 基础 bottom offset=16。
+// 终端回底钮走廊：#terminal 底边距视口底 T=56（控制键条一行高）→ 走廊伪矩形
+// top = vh-T-54（钮区高度）→ need = T+54+16 = 126 → 抬升 126-16 = 110，
+// FAB 底边落在距底 126px 处 = ↓ 钮顶边（16+38=54）上方 16px。
+const vh = 800;
+const base = 16;
+const T = 56;   // #terminal 底边到视口底的距离（控制键条占位）
+
+test('raisePxFromRects: 无障碍不抬，障碍按顶边+16 抬', () => {
+    function raise(rects) { return fab.raisePxFromRects(rects, vh, base); }
+    assert.equal(raise([]), 0);
+    // 障碍顶边距底 100（top=700）：need=116，抬 100 → FAB 底边在其顶边上方 16px
+    assert.equal(raise([{ top: 700 }]), 100);
+    // 障碍远在上方（顶边 200）：need=616，避让不怕高，怕压
+    assert.equal(raise([{ top: 200 }]), 600);
+});
+
+test('raisePxFromRects: 回底钮走廊 = 控制键条高 + 钮区高 + 间距', () => {
+    // 伪矩形 top = vh - T - 54（走廊只算钮区，间距由统一公式 +16 补）
+    const corridorTop = vh - T - 54;
+    assert.equal(fab.raisePxFromRects([{ top: corridorTop }], vh, base), T + 54 + 16 - base);
+    // 与底部工具条并存时取更高者（条 60px → need 76；走廊 → need 56+54+16=126）
+    const barTop = vh - 60;              // 60px 高的 bottombar
+    const both = fab.raisePxFromRects([{ top: barTop }, { top: corridorTop }], vh, base);
+    assert.equal(both, Math.max(60 + 16, T + 54 + 16) - base);
+});
+
+test('raisePxFromRects: 走廊低于基础偏移时回 0（容器到底、矮视口）', () => {
+    // #terminal 铺到视口底（T=0）→ need = 54+16 = 70 → 抬 70-16 = 54：
+    // FAB 底边距底 70px，正好在 ↓ 钮顶边（16..54）之上 16px
+    assert.equal(fab.raisePxFromRects([{ top: vh - 54 }], vh, base), 54);
+    // 矮视口里基础偏移高于走廊（<640px 手机 --fb-bottom 104+）：不再额外抬
+    assert.equal(fab.raisePxFromRects([{ top: vh - 54 }], 400, 200), 0);
+});

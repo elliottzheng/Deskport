@@ -7,7 +7,7 @@
 // （dom-to-image 同款思路；注意 SVG 必须走 data URL——blob URL 会被
 // Chromium 判跨源污染画布，getImageData/toBlob 全废）。UI 页面（设置/文件/
 // 指挥台/概览）快照可用；终端 canvas / MJPEG img 这类画不出来的由上层
-// （feedback-capture 的空白检测 + 页面类型提示）引导手动上传。
+// （feedback-capture 的空白检测 + 页面类型提示）引导粘贴或手动上传。
 //
 // 页面侧挂到 window.WPFeedbackCapture.snap（沿用既有入口，不为快照新增
 // window 全局——ALLOWED_WINDOW 登记表在本批边界外，与 tasks-tree.js 挂
