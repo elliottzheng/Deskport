@@ -29,13 +29,23 @@ window.TermSidebar = (function () {
         manager.sessions.forEach(function (s) {
             const li = document.createElement('li');
             li.className = 'session-item' + (s === manager.getActive() ? ' active' : '');
+            // 徽标即机器标注 (反馈 b7a12cb9): 远端会话直接显示所属成员机名,
+            // 比通用的「远端」能区分同屏多台机器; 名称过长的截断交给 CSS 省略,
+            // 全名进 title。SSH/本机维持原文案——SSH 主机名本身就是会话名。
+            var badgeText = s.remote
+                ? (TermSessionUI.machineDisplayName(s.machineId || s.machineName || s.machine) || '远端')
+                : (s.kind === 'ssh' ? 'SSH' : '本地');
+            var badgeTitle = s.remote
+                ? ('远端会话 · ' + badgeText + (s.offline ? '（离线）' : ''))
+                : (s.kind === 'ssh' ? 'SSH 会话' : '本机终端');
             li.innerHTML =
                 (s.kind === 'ssh'
                     ? '<label class="me-check" title="勾选多个 SSH 会话后，可在侧栏广播框批量发送命令"><input type="checkbox"' +
                       (selected.has(s.uid) ? ' checked' : '') + '></label>'
                     : '') +
-                '<span class="session-badge ' + s.kind + (s.remote ? ' remote' : '') + '">' +
-                    (s.remote ? '远端' : (s.kind === 'ssh' ? 'SSH' : '本地')) + '</span>' +
+                '<span class="session-badge ' + s.kind + (s.remote ? ' remote' : '') + '" title="' +
+                    TermClient.escapeHtml(badgeTitle) + '">' +
+                    TermClient.escapeHtml(badgeText) + '</span>' +
                 '<span class="session-name">' + TermClient.escapeHtml(deps.displayName(s)) + '</span>' +
                 '<span class="session-state">' + TermClient.stateText(s) + '</span>' +
                 '<button class="session-close" title="关闭终端">&times;</button>';

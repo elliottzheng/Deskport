@@ -102,6 +102,10 @@ window.TermGeometry = (function () {
                             s.foregroundCwd = fgCwd;
                             s.foregroundCwdLabel = fgLabel;
                             changed = true;
+                            // 会话历史 cwd 落最近访问候选 (反馈 dad400ea 的第二数据源)
+                            if (fgCwd && typeof window !== 'undefined' && window.TermSessionUI) {
+                                window.TermSessionUI.rememberSessionCwd(s);
+                            }
                         }
                     });
                     if (changed) { deps.onChange(); }

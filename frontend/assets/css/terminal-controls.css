@@ -109,10 +109,14 @@
     padding: 1px 6px;
     border-radius: 999px;
     font-family: var(--mono);
+    max-width: 96px;                 /* 远端徽标带成员机名, 过长截断 (反馈 b7a12cb9) */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .session-badge.local { background: var(--bg-2); color: var(--text-3); }
 .session-badge.ssh { background: var(--brand-bg); color: var(--brand); }
-.session-badge.remote { background: #ede9fe; color: #6d28d9; }
+.session-badge.remote { background: #ede9fe; color: #6d28d9; font-weight: 600; }
 
 /* ====== SFTP 面板 ====== */
 #sftp-panel {

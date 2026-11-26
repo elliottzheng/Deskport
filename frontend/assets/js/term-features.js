@@ -73,7 +73,10 @@ window.TermFeatures = (function () {
             var label = s.label || s.cmd || '';
             var lower = label.toLowerCase();
             var shell = label;
-            // 联邦远端会话保留服务端标签(带 [机器名] 前缀), 不做通用 shell 名映射,
+            // 远端会话: 服务端标签的 [机器名] 前缀已由侧栏徽标承载 (b7a12cb9),
+            // 名字里再带一遍就重复罗嗦, 剥掉
+            if (s.remote) { label = shell = label.replace(/^\[[^\]]*\]\s*/, ''); }
+            // 联邦远端会话保留服务端标签(去掉机器名前缀), 不做通用 shell 名映射,
             // 否则 '[i7-4710MQ] pwsh.exe' 会被替换成'PowerShell 7', 与本地会话混淆
             if (s.kind === 'local' && !s.remote) {
                 if (lower.indexOf('pwsh') >= 0) { shell = 'PowerShell 7'; }
