@@ -91,9 +91,10 @@ test('工具栏/状态栏/多选栏: 换行消化, 不撑宽页面', () => {
     has(css, '.fm-toolbar', 'min-width: 0');
     has(css, '.fm-toolbar .btn', 'min-width: 0');
     has(css, '.statusbar', 'flex-wrap: wrap');
-    has(mobile, '.bottombar', 'flex-wrap: wrap');
-    // 按钮按内容宽度排布，不再 flex:1 挤到 4px 宽把字裁碎（反馈 5a7ee7ec）
+    // 移动端动作单竖排（反馈 5a7ee7ec）：一条动作一行，不再横排挤碎文字
+    has(mobile, '.bottombar', 'flex-direction: column');
     has(mobile, '.bottombar .btn', 'flex: 0 0 auto');
+    has(mobile, '.bottombar .btn', 'width: 100%');
 });
 
 test('模板与脚本: 折叠渲染 + 跳转闭环', () => {
