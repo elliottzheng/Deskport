@@ -1,12 +1,14 @@
 {
-  "title": "联邦更新判忙修复：陈旧 running 不再卡住成员更新",
+  "title": "联邦更新判忙修复 + 移动端多选栏文字裁碎修复",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "成员侧收包与等空闲的判忙口径改为「在飞回合」（status=running 且有活客户端，与部署排空 task_drain 同口径），不再用内存 runningCount——崩溃/被杀的会话会留下陈旧条目，让它永远 >0，联邦更新会永久卡在等空闲（i7 从 11-25 起两次推送都 deferred）。",
+  "summary": "联邦更新：成员侧收包与等空闲的判忙口径改为「在飞回合」（status=running 且有活客户端，与部署排空 task_drain 同口径），不再用内存 runningCount——崩溃/被杀的会话会留下陈旧条目，让它永远 >0，更新会永久卡在等空闲。文件页移动端：多选底部操作栏按钮改为按内容宽度换行，不再被 flex:1 挤到约 38px、文字只剩 4px 可见（看起来像字叠在一起）。",
   "changes": [
     "update_notes：新增 inflightCount()（task_drain.snapshot 口径），收包判忙与 watchIdle 都改用它（反馈 f5f8cb8e）",
     "回归用例：runningCount 残留 >0 但无在飞回合 → 正常立即应用，不再 deferred/waiting-idle",
-    "docs/federation-update.md：写明判忙口径与「不要用内存 runningCount」的坑"
+    "docs/federation-update.md：写明判忙口径与「不要用内存 runningCount」的坑",
+    "文件页移动端多选栏：按钮 flex 改 0 0 auto + max-width:100%，按内容宽度换行；实测 0 个按钮文字被裁、3 行完整显示（反馈 5a7ee7ec）",
+    "JS 几何门禁同步改为断言 flex: 0 0 auto，防止回退"
   ],
-  "commits": ["475b0a4"]
+  "commits": ["475b0a4", "e685bc3"]
 }
