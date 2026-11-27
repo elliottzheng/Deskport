@@ -1,15 +1,12 @@
 {
-  "title": "终端页体验包 + 反馈入口/指挥台修复（wi-59f7e4 / wi-1acde4）",
+  "title": "联邦更新判忙修复：陈旧 running 不再卡住成员更新",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "终端页：远端会话徽标直接显示成员机名、剥掉名称里重复的 [机器名] 前缀，会话历史 cwd 并入「最近访问」候选；反馈入口：桌面改实测抬升并为终端回底钮留常备走廊（不再挡按钮、不再跳位），探针补右下角，截图拿不全时改为 Ctrl+V 粘贴/点提示上传两条补救路；指挥台：启动整体 try/catch，Vue 挂载失败不再整页白屏。",
+  "summary": "成员侧收包与等空闲的判忙口径改为「在飞回合」（status=running 且有活客户端，与部署排空 task_drain 同口径），不再用内存 runningCount——崩溃/被杀的会话会留下陈旧条目，让它永远 >0，联邦更新会永久卡在等空闲（i7 从 11-25 起两次推送都 deferred）。",
   "changes": [
-    "终端页：侧栏远端会话徽标显示成员机名（超长省略，全名进 title），名称去掉重复的 [机器名] 前缀（反馈 b7a12cb9）",
-    "终端页：会话历史 cwd 并入「最近访问」候选，与文件页「在终端打开」交接记录共用存储（反馈 dad400ea）",
-    "反馈 FAB：桌面抬升改实测 + #terminal 回底钮走廊，↓ 开合不再改变几何（反馈 767e89b1/e91d7994/4bc8024f）",
-    "反馈 FAB：四角探针补右下角；截图补救改为「Ctrl+V 粘贴 / 点提示上传」双路，面板外粘贴不再误收（反馈 e91d7994）",
-    "指挥台：tasks-boot.js 启动兜底，mount 抛错摘 v-cloak 就地报错，不再整页空白（反馈 aa98a26f）",
-    "门禁：docs/agent-kit.md 补登平级 CLI registry/message；node 单测新增 FAB 几何/启动兜底用例（154 全过）"
+    "update_notes：新增 inflightCount()（task_drain.snapshot 口径），收包判忙与 watchIdle 都改用它（反馈 f5f8cb8e）",
+    "回归用例：runningCount 残留 >0 但无在飞回合 → 正常立即应用，不再 deferred/waiting-idle",
+    "docs/federation-update.md：写明判忙口径与「不要用内存 runningCount」的坑"
   ],
-  "commits": ["a906909", "557afda", "5080858"]
+  "commits": ["475b0a4"]
 }
