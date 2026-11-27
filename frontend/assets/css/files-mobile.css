@@ -61,6 +61,8 @@
         flex-wrap: wrap; row-gap: var(--sp-2);
         max-height: 56vh; overflow-y: auto;
     }
-    .bottombar .btn { min-width: 0; }
+    /* 按内容宽度排布、放不下就换行。不要 flex:1——12 个按钮会被挤到 ~38px，
+       文字只剩 4px 可见，看起来像字叠在一起（反馈 5a7ee7ec） */
+    .bottombar .btn { flex: 0 0 auto; max-width: 100%; }
     .bottombar .btn .btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
