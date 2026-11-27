@@ -80,10 +80,12 @@
 是部署门禁：摘要缺失或格式不对，deploy 直接失败——没有「这次更新是啥」
 的说明，就不许上线。
 
-**忙时缓应用**：成员有任务在跑（`runningCount > 0`）时，`urgency != critical`
-的更新只存包（`incoming.zip`）、状态记 `waiting-idle`，每 15s 看一眼、
-空闲后自动应用（最多等 6 小时，超时报失败不丢包）；web 中途重启由
-register 时 `resumeIfWaiting` 接回。`critical` 是唯一打断忙时任务的级别。
+**忙时缓应用**：成员有**在飞回合**（status=running 且有活客户端，口径同部署
+排空 `task_drain`）时，`urgency != critical` 的更新只存包（`incoming.zip`）、
+状态记 `waiting-idle`，每 15s 看一眼、空闲后自动应用（最多等 6 小时，超时报
+失败不丢包）；web 中途重启由 register 时 `resumeIfWaiting` 接回。`critical`
+是唯一打断忙时任务的级别。**不要用内存 `runningCount` 判忙**：崩溃/被杀的
+执行会话会留下陈旧条目，让它永远 >0（反馈 f5f8cb8e：i7 两次推送都卡在等空闲）。
 设置页推送前显示摘要与急缓徽标，推送确认带说明——轻重缓急在决策点可见。
 
 ## 6. 已知边界

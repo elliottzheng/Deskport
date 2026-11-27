@@ -199,15 +199,26 @@ def runHelper(zipPath, build):
 
 # ---------------------------------------------------------------- 缓应用
 
+def inflightCount():
+    """在飞回合数（status=running 且有活客户端）。
+
+    不能用 tasks_store.repo.runningCount()：running 是内存字典，崩溃/被杀
+    的执行会话会留下陈旧条目，runningCount 永远 > 0——成员侧更新就永远等
+    不到空闲（反馈 f5f8cb8e：i7 从 11-25 起两次推送都 deferred，实际任务全是
+    closed）。口径与部署排空 task_drain 一致。"""
+    from modules import task_drain
+    return len(task_drain.snapshot())
+
+
 def watchIdle(build):
-    """等空闲 → 交给落盘器。每 15s 看一眼在跑任务数，最多等 6 小时；
+    """等空闲 → 交给落盘器。每 15s 看一眼在飞回合数，最多等 6 小时；
     超时只报失败、包留着，不悄悄应用也不丢包。"""
     deadline = time.time() + IDLE_MAX_SECONDS
     idle = False
     while time.time() < deadline:
         time.sleep(IDLE_POLL_SECONDS)
         try:
-            if tasks_store.repo.runningCount() == 0:
+            if inflightCount() == 0:
                 idle = True
                 break
         except Exception:               # 状态读写抖动一轮再看
@@ -312,7 +323,7 @@ def memberReceive():
         build = str(manifest.get('build') or '')
 
     pending = pendingFromForm(request.form, build)
-    busy = pending['urgency'] != 'critical' and tasks_store.repo.runningCount() > 0
+    busy = pending['urgency'] != 'critical' and inflightCount() > 0
     if busy:
         writeStatus(state='waiting-idle', pending=pending,
                     message='有任务在跑：等空闲后自动应用（critical 才会打断）')

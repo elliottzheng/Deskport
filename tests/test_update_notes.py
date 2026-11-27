@@ -102,7 +102,7 @@ def env(tmp_path, monkeypatch):
 
 
 def test_busy_normal_defers_and_second_push_is_409(env, monkeypatch):
-    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: 2)
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: 2)
     r = pushBundle(env['c'])
     assert r.status_code == 202
     body = r.get_json()
@@ -117,7 +117,7 @@ def test_busy_normal_defers_and_second_push_is_409(env, monkeypatch):
 
 
 def test_critical_interrupts_busy(env, monkeypatch):
-    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: 5)
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: 5)
     r = pushBundle(env['c'], urgency='critical')
     assert r.status_code == 202
     assert r.get_json().get('deferred') is None
@@ -125,7 +125,19 @@ def test_critical_interrupts_busy(env, monkeypatch):
 
 
 def test_idle_applies_immediately(env, monkeypatch):
-    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: 0)
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: 0)
+    r = pushBundle(env['c'])
+    assert r.status_code == 202
+    assert env['calls'] == ['b-test-2']
+
+
+def test_stale_running_does_not_block(env, monkeypatch):
+    """反馈 f5f8cb8e：内存 running 里的陈旧条目不能让更新永远等空闲。
+
+    判忙口径改看「在飞回合」（status=running 且有活客户端）；runningCount
+    残留 >0 也不影响。"""
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: 0)
+    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: 3)   # 陈旧残留
     r = pushBundle(env['c'])
     assert r.status_code == 202
     assert env['calls'] == ['b-test-2']
@@ -134,7 +146,7 @@ def test_idle_applies_immediately(env, monkeypatch):
 def test_watch_idle_waits_until_free(env, monkeypatch):
     monkeypatch.setattr(update_notes, 'IDLE_POLL_SECONDS', 0.05)
     counts = iter([2, 2, 0])
-    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: next(counts))
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: next(counts))
     update_notes.writeStatus(state='waiting-idle',
                              pending={'build': 'b-test-2'})
     zipPath = os.path.join(update_notes.updDir(), 'incoming.zip')
@@ -148,7 +160,7 @@ def test_watch_idle_waits_until_free(env, monkeypatch):
 def test_resume_after_restart(env, monkeypatch):
     import time
     monkeypatch.setattr(update_notes, 'IDLE_POLL_SECONDS', 0.05)
-    monkeypatch.setattr(tasks_store.repo, 'runningCount', lambda: 0)
+    monkeypatch.setattr(update_notes, 'inflightCount', lambda: 0)
     update_notes.writeStatus(state='waiting-idle',
                              pending={'build': 'b-test-2'})
     zipPath = os.path.join(update_notes.updDir(), 'incoming.zip')
