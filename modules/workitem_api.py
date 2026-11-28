@@ -2,10 +2,11 @@
 """工作项 API（批次 G2）：/api/workitems 与 /api/settings/projects。
 
 鉴权同任务（规格 §3）：网页会话全看；绑了主管的令牌只看自己的、只能决策/
-取消自己的。项目配置：GET 对持全权令牌的智能体只读开放（批次 G3，wi new
-的 --project 发现通道），增/改/删仍只认网页会话（/api/settings 写操作不
-放行令牌）。创建经 workitem_setup.create（平台建 worktree/分支/实施任务，
-含规格归属校验）；决策与取消经 workitem_actions（单一写者在流水线侧）。
+取消自己的。项目配置：GET 任何有效令牌可读（批次 G3，wi new 的 --project
+发现通道）；全权令牌可建/改/删（批次 REMOTE+，主管登记远端仓库），受限
+令牌仍只读；网页会话照旧。创建经 workitem_setup.create（平台建 worktree/
+分支/实施任务，含规格归属校验）；决策与取消经 workitem_actions（单一写者
+在流水线侧）。
 """
 import logging
 

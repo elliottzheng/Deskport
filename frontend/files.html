@@ -508,6 +508,9 @@
             <button class="btn btn-secondary" v-if="writable" @click="batchCopyMove('move')">
                 <span class="btn-text">移动</span>
             </button>
+            <button class="btn btn-secondary" @click="copySelectedPaths">
+                <span class="btn-text">复制路径</span>
+            </button>
             <button class="btn btn-secondary" v-if="selCount === 1" @click="openSelectedInTerminal">
                 <span class="btn-text">在终端打开</span>
             </button>

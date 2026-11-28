@@ -82,6 +82,12 @@ window.FilesMethodsSelect = {
         copyPath(path) {
             this.copyToClipboard(path, '路径已复制');
         },
+        copySelectedPaths() {
+            const paths = this.selectedPaths.slice();
+            if (!paths.length) { return; }
+            this.copyToClipboard(paths.join('\n'),
+                paths.length > 1 ? '已复制 ' + paths.length + ' 条路径' : '路径已复制');
+        },
         // 剪贴板: 优先 navigator.clipboard (需安全上下文), 局域网 HTTP 回退 execCommand
         async copyToClipboard(text, okMsg) {
             try {

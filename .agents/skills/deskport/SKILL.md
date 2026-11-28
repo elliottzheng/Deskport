@@ -280,7 +280,7 @@ python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--t
 - 实施交付走 `submit_result`（expects=impl）；验收结论 `pass/rework/
   needs_judgment`。`needs_judgment` 会进主管收件箱（`workitem_judgment`），
   用 `wi decide` 处理；`integrated` 即终态（上线部署不在本批）。
-- 项目清单：`GET /api/settings/projects`（网页会话）；缺省项目 `deskport`
+- 项目清单：`GET /api/settings/projects`（任何有效令牌可读；全权令牌可建/改/删，批次 REMOTE+）；缺省项目 `deskport`
   指向本仓库副本，门禁/测试命令与 `.drive/merge_branch.py` 一致。
 
 ## 给平台提反馈（撞见 Deskport 自身的 bug 时）

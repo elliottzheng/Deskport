@@ -298,7 +298,8 @@ cancel 取消并收尾。
 
 ### `GET/POST /api/settings/projects` · `DELETE /api/settings/projects/<id>`
 
-项目配置（只认网页会话）。字段：`{id, name, node（暂只支持 local）, repoPath,
+项目配置（网页会话；全权令牌也可读写，批次 REMOTE+）。字段：`{id, name,
+node（local 或远端执行点，批次 REMOTE）, repoPath,
 mainBranch, worktreeRoot, gatesCmd, testCmd, setupNotes, fallbackModels[],
 policy}`；命令支持 `{repo}`/`{tmp}` 占位符。首次访问种一条内置项目
 `deskport`（本仓库副本；门禁/测试命令取 `.drive/merge_branch.py` 与

@@ -417,8 +417,8 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?}`（仅 needs_judgment；越权 403） |
 | POST | /api/workitems/<id>/cancel | 取消工作项（关任务、拆 worktree；幂等） |
 | GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令等） |
-| POST | /api/settings/projects | 项目配置增改（仅网页会话；内置 deskport 不可删） |
-| DELETE | /api/settings/projects/<id> | 删项目配置（仅网页会话） |
+| POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删） |
+| DELETE | /api/settings/projects/<id> | 删项目配置（网页会话或全权令牌，批次 REMOTE+） |
 | POST | /api/tasks/<id>/policy | 更新审批边界（整份替换 `policy`；本轮 `running` 时 409，挂起中的审批不重判） |
 | GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发 `/health` |
 

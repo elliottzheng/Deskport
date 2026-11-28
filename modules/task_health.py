@@ -225,7 +225,25 @@ def _wedgedSessions(now):
         agent = store.repo.agentOf(task.get('id') or '')
         client = (agent or {}).get('client')
         if client is None:
-            continue          # 没有活客户端：线程退出路径自己会收尾
+            # 没有活客户端：正常线程退出路径会收尾；但进程猝死/defunct 时线程
+            # 已经没了，任务会永远 running（反馈 53e37c0c）。宽限后直接判失败，
+            # 让主管拿到明确错误而不是一直等不会再有事件的回合。
+            if idle < WEDGE_IDLE_SEC + WEDGE_CANCEL_GRACE_SEC:
+                continue
+            err = ('执行进程失联（会话线程已退出/defunct）：%d 分钟无任何活动。'
+                   '请关闭任务重派，或按 kimiSessionId 重建会话'
+                   % (idle // 60))
+            with store.repo.lock:
+                task_state.transition(task, task_state.TaskState.FAILED)
+                task['endedAt'] = store._now()
+                task['error'] = err
+                store.repo.save()
+            store.repo.append_event(task, 'error', text=err)
+            if str(task.get('lead') or ''):
+                leads_inbox.emit(task, 'failure',
+                                 '任务 %s 执行进程失联，已判失败'
+                                 % task['id'][:8])
+            continue
         store.repo.append_event(
             task, 'status',
             text='检测到会话 %d 分钟无任何活动，已尝试打断当前轮'
