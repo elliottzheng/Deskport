@@ -1,14 +1,13 @@
 {
-  "title": "联邦更新判忙修复 + 移动端多选栏竖排动作单",
+  "title": "反馈三连修：移动端复制路径 + 失联任务判失败 + 权限文档订正",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "联邦更新：成员侧收包与等空闲的判忙口径改为「在飞回合」（status=running 且有活客户端，与部署排空 task_drain 同口径），不再用内存 runningCount——崩溃/被杀的会话会留下陈旧条目，让它永远 >0，更新会永久卡在等空闲。文件页移动端：多选底部操作栏改为竖排动作单，一条动作一行、超长时容器内滚动；不再横排把按钮挤到 38px、文字只剩 4px 可见。",
+  "summary": "移动端多选动作单补「复制路径」（与桌面右键菜单对齐，多选按行复制全部路径）；巡检新增失联判定——running 任务没有活客户端（执行进程 defunct/线程已退出）且超过 15 分钟宽限时直接判 failed 并点名，不再永远等；项目配置权限相关文档与注释按批次 REMOTE+ 的实际行为订正（全权令牌可建/改/删项目）。",
   "changes": [
-    "update_notes：新增 inflightCount()（task_drain.snapshot 口径），收包判忙与 watchIdle 都改用它（反馈 f5f8cb8e）",
-    "回归用例：runningCount 残留 >0 但无在飞回合 → 正常立即应用，不再 deferred/waiting-idle",
-    "docs/federation-update.md：写明判忙口径与「不要用内存 runningCount」的坑",
-    "文件页移动端多选栏：改 flex-direction: column 竖排动作单，按钮 width:100%，max-height 56vh 内滚动；实测 11 条动作 1 列、0 个文字被裁（反馈 5a7ee7ec）",
-    "JS 几何门禁同步断言竖排与整宽，防止回退"
+    "文件页移动端：多选动作单新增「复制路径」，单选取路径、多选按行复制全部路径（反馈 ed471650）",
+    "task_health M1：无活客户端的 running 任务宽限后判 failed，错误写「执行进程失联」（反馈 53e37c0c）",
+    "测试：新增失联/宽限两例，wedge 测试 25 passed；原「无客户端不归巡检管」用例按新语义重写",
+    "文档：SKILL.md、workitem_api.py、docs/agent-api.md、docs/api.md 订正 /api/settings/projects 写权限与远端 node 支持（反馈 1a8b8755）"
   ],
-  "commits": ["475b0a4", "443e57d"]
+  "commits": ["cf6d895"]
 }
