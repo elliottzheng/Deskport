@@ -286,11 +286,14 @@ $stateDir = Join-Path $env:APPDATA 'web-platform'
 if (Test-Path $stateDir) {
     $stateBackup = Join-Path $backup 'state'
     New-Item -ItemType Directory -Force -Path $stateBackup | Out-Null
-    Get-ChildItem $stateDir -File | Copy-Item -Destination $stateBackup
+    Get-ChildItem $stateDir -File |
+        Where-Object { $_.Name -notlike '*.bak' -and $_.Name -notlike '*.pre-migration-*' } |
+        Copy-Item -Destination $stateBackup
     Say 'state files backed up'
 }
-robocopy $dst (Join-Path $backup 'prod') /E /XD .venv .git logs __pycache__ .run .deploy-backup .wt `
-    /XF *.log /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
+robocopy $dst (Join-Path $backup 'prod') /E `
+    /XD .venv .git logs __pycache__ .run .deploy-backup .wt .pytest-tmp .pytest_cache .tmp `
+    /XF *.log *.log.* *.bak /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 Say ("prod code backup exit=" + $LASTEXITCODE)
 
 # 备份保留最近 3 份：历史备份曾把旧备份一起复制，导致目录指数级膨胀
@@ -308,8 +311,9 @@ Say 'robocopy sync...'
 # /R 次数重试，默认 100 万次 × 30 秒 = 永远卡住（2026-11-12 实际卡了 12 分钟）。
 # 日志本来也不该从 dev 覆盖到 prod。重试限制在 2 次 × 2 秒，宁可报错也别静默卡死。
 robocopy $src $dst /E `
-    /XF config.json .rc.cookies .rc.cookies.dev *.log `
-    /XD logs __pycache__ .venv .git .run .deploy-backup .wt /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
+    /XF config.json .rc.cookies .rc.cookies.dev *.log *.log.* `
+    /XD logs __pycache__ .venv .git .run .deploy-backup .wt .pytest-tmp .pytest_cache .tmp `
+    /R:2 /W:2 /NFL /NDL /NJH /NP | Out-Null
 $rc = $LASTEXITCODE
 Say ("sync exit=" + $rc)
 if ($rc -ge 8) { Say 'sync failed'; exit 1 }
