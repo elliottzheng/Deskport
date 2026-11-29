@@ -6,7 +6,46 @@ kimi 的 acp 子命令忽略全局 --model 传参：任务指定了模型时，�
 session/new（或 session/load）之后调用扩展方法 session/set_model
 （等价 set_config_option）。不支持该扩展的旧版 kimi 按原模型继续，
 容错口径与 session/set_mode 一致。
+
+切换模型后补一步 effort：模型的 default_effort 不会随 set_model 自动生效
+（实测切到 glm-5.3-flash 后 thinking 仍是上一个模型的 high），要显式
+session/set_config_option(configId='thinking')。默认值从 kimi 的 config.toml
+读，模型没写 default_effort 就沿用当前值。
 """
+import os
+
+try:
+    import tomllib
+except ImportError:          # Python < 3.11（node 入口有版本守卫，正常不会）
+    tomllib = None
+
+CONFIG_PATH = os.path.join(os.path.expanduser('~'), '.kimi-code', 'config.toml')
+
+
+def defaultEffortFor(model):
+    """模型在 kimi config.toml 里的 default_effort；没有/读不到返回 ''。"""
+    if not model or tomllib is None:
+        return ''
+    try:
+        with open(CONFIG_PATH, 'rb') as f:
+            data = tomllib.load(f)
+        entry = (data.get('models') or {}).get(model) or {}
+        return str(entry.get('default_effort') or '').strip()
+    except (OSError, ValueError):
+        return ''
+
+
+def applyDefaultEffort(request, sessionId, model):
+    """把模型的 default_effort 落到会话上；扩展缺失/不支持按当前值继续。"""
+    effort = defaultEffortFor(model)
+    if not effort:
+        return
+    try:
+        request('session/set_config_option',
+                {'sessionId': sessionId, 'configId': 'thinking',
+                 'value': effort}, timeout=10)
+    except RuntimeError:
+        pass
 
 
 def applyModel(request, sessionId, model):
@@ -22,4 +61,5 @@ def applyModel(request, sessionId, model):
                 {'sessionId': sessionId, 'model': model, 'modelId': model},
                 timeout=10)
     except RuntimeError:
-        pass   # 旧版 kimi 无此扩展：沿用默认模型（CLI --model 在 acp 下无效）
+        return   # 旧版 kimi 无此扩展：沿用默认模型（CLI --model 在 acp 下无效）
+    applyDefaultEffort(request, sessionId, model)

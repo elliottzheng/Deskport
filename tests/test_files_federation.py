@@ -373,6 +373,21 @@ def test_settings_files_policy_roundtrip(tmp_path, monkeypatch, member):
         config._cache.update(mtime=None, data=None)
 
 
+def test_member_folder_zip_handled_locally(member, monkeypatch):
+    """反馈 ac124375：成员文件夹也能下载 ZIP。zip 不向成员转发——守卫放行
+    到本机 /api/files/zip，由 _memberZip 经联邦通道拉文件流打包。"""
+    from modules import files_archive
+    monkeypatch.setattr(files_archive, '_memberZip',
+                        lambda mid, paths: ('ZIP:%s:%s' % (mid, ','.join(paths)), 200))
+    for c in makeHub(monkeypatch, [remoteEntry(member)]):
+        MemberHandler.LAST = {}
+        r = c.post('/api/files/zip',
+                   data={'machine': 'b', 'paths': ['/m/folder']})
+        assert r.status_code == 200
+        assert r.get_data(as_text=True) == 'ZIP:b:/m/folder'
+        assert MemberHandler.LAST == {}      # 没有把 zip 本身转发给成员
+
+
 def test_settings_api_rejects_non_bool_files(tmp_path, monkeypatch, member):
     cfgfile = tmp_path / 'config.json'
     cfgfile.write_text(json.dumps({'port': 6788, 'password': 'test'}), encoding='utf-8')

@@ -275,7 +275,7 @@
             <template v-if="ctxMenu.entry.type === 'folder' || ctxMenu.entry.type === 'drive'">
                 <button class="ctx-item" @click="ctxAction('open')">打开</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="openRelaySend(ctxMenu.entry)">发送到…</button>
-                <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('download')">下载 (ZIP)</button>
+                <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="ctxAction('download')">下载 (ZIP)</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder' && !machine" @click="ctxAction('compress')">压缩</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="ctxAction('term', 'pwsh7')">在终端中打开 (pwsh7)</button>
                 <button class="ctx-item" v-if="ctxMenu.entry.type === 'folder'" @click="ctxAction('term', 'cmd')">在终端中打开 (cmd)</button>

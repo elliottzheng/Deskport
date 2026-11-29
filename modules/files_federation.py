@@ -198,6 +198,10 @@ def _federatedFiles():
         return jsonify({'error': '联邦成员不存在: %s' % mid}), 404
     if not remote.get('files'):
         return jsonify({'error': '成员 %s 未开放文件浏览' % remote['name']}), 403
+    if path == '/api/files/zip':
+        # 成员文件夹 ZIP 不在中枢转发：放行到本机 /api/files/zip，
+        # 由 _memberZip 经联邦通道逐个拉文件流打包（files_archive）
+        return None
     if path in WRITE_PATHS:
         if not _memberWriteAllowed(remote):
             return jsonify({'error': '成员 %s 未开放文件写权限'
