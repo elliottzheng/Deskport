@@ -173,6 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'uptime': _MANAGER.uptime(),
                                     'models': models['models'],
                                     'defaultModel': models['default'],
+                                    'modelEfforts': models.get('efforts') or {},
                                     'os': nodeOs(), 'shells': nodeShells(),
                                     'defaultCwd': defaultCwd(), 'cwdRoots': cwdRoots(),
                                     'modelStatus': modelStatus,
@@ -227,6 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             mode = str(data.get('mode') or 'auto').strip()
             title = str(data.get('title') or '').strip()
             model = str(data.get('model') or '').strip()
+            effort = str(data.get('effort') or '').strip()
             resume = str(data.get('sessionId') or '').strip() or None
             kimiSessionId = str(data.get('kimiSessionId') or '').strip()
             fork = data.get('fork', True)
@@ -234,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 handle = _MANAGER.create(cwd, mode, title, resume, model,
                                          kimi_session_id=kimiSessionId,
-                                         fork=fork,
+                                         fork=fork, effort=effort,
                                          mcp_servers=data.get('mcpServers') or [])
             except RuntimeError as e:
                 return self._json(400, {'error': str(e)})

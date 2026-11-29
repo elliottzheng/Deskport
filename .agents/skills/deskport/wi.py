@@ -66,6 +66,8 @@ def main(argv=None):
     p.add_argument("--spec", required=True, metavar="文件", help="规格文件路径")
     p.add_argument("--impl", required=True, help="实施模型")
     p.add_argument("--verify", required=True, help="验收模型（必须与实施不同）")
+    p.add_argument("--impl-effort", help="实施推理强度（off/low/medium/high/max，按模型支持）")
+    p.add_argument("--verify-effort", help="验收推理强度（off/low/medium/high/max，按模型支持）")
     p.add_argument("--title", help="标题（≤40 字，缺省取规格文件名）")
     p.add_argument("--footprint", nargs="+", required=True, metavar="GLOB",
                    help="预计改动的文件/目录（glob，至少一项；用于防冲突调度）")
@@ -88,6 +90,8 @@ def main(argv=None):
         if a.wi_cmd == "new":
             body = {"projectId": a.project, "specPath": a.spec,
                     "implModel": a.impl, "verifyModel": a.verify,
+                    "implEffort": a.impl_effort or "",
+                    "verifyEffort": a.verify_effort or "",
                     "footprint": a.footprint,
                     "forceParallel": a.force_parallel}
             if a.title:

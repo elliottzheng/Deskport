@@ -124,6 +124,12 @@ def nodeModelsFor(name, entry=None):
     return [], ''
 
 
+def nodeModelEfforts(name, model):
+    """执行点上报的某模型可选 effort 列表；node 未上报返回 []（视为未知）。"""
+    cached = _healthModelsCached().get(name or '', {})
+    return list((cached.get('modelEfforts') or {}).get(model or '') or [])
+
+
 def shutdownNodeSession(nodeName, sessionId):
     """释放 node 侧会话（终止持锁的 kimi 进程），按 sid 或 kimiSessionId。
 
@@ -207,13 +213,14 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
 
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, node='', model='',
-                 kimi_session_id='', fork=True, on_status=None):
+                 kimi_session_id='', fork=True, on_status=None, effort=''):
         self.cwd = cwd
         self.on_update = on_update or (lambda update: None)
         self.on_permission = on_permission or self._defaultPermission
         self.on_status = on_status or (lambda text: None)
         self.mode = mode
         self.model = str(model or '').strip()
+        self.effort = str(effort or '').strip()
         self.kimi_session_id = str(kimi_session_id or '').strip()
         self.fork = bool(fork)
         self.prompt_timeout = prompt_timeout
@@ -398,7 +405,8 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         status, data = nodeRequest(
             self._node(), 'POST', '/api/sessions',
             {'cwd': self.cwd, 'mode': self.mode, 'sessionId': self.session_id,
-             'model': self.model, 'mcpServers': getattr(self, 'mcp_servers', None) or []},
+             'model': self.model, 'effort': self.effort,
+             'mcpServers': getattr(self, 'mcp_servers', None) or []},
             timeout=90)
         if status != 200:
             raise RuntimeError('自动接续失败(%s): %s'
@@ -469,6 +477,7 @@ def remoteClientFactory(task):
     node = task.get('node') or ''
     remoteCwd = task_node.cwdOf(task)
     taskModel = (task.get('model') or task.get('modelEffective') or '')
+    taskEffort = str(task.get('effort') or '')
     # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
     # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     kimiSessionId = task.get('kimiSessionId') or ''
@@ -478,7 +487,8 @@ def remoteClientFactory(task):
                 mode='auto', prompt_timeout=0):
         return RemoteAcpClient(cwd=remoteCwd or cwd, on_update=on_update,
                                on_permission=on_permission, mode=mode, prompt_timeout=prompt_timeout,
-                               node=node, model=taskModel, kimi_session_id=kimiSessionId,
+                               node=node, model=taskModel, effort=taskEffort,
+                               kimi_session_id=kimiSessionId,
                                fork=kimiSessionFork,
                                on_status=agent_busy.taskStatusEmitter(task))
     return factory
@@ -505,6 +515,7 @@ def clientFactoryFor(task):
     """
     nodeName = task_node.of(task)
     taskModel = (task.get('model') or task.get('modelEffective') or '')
+    taskEffort = str(task.get('effort') or '')
     # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
     # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     if not task_node.isLocal(nodeName):
@@ -520,7 +531,8 @@ def clientFactoryFor(task):
                     mode=task.get('mode') or mode,
                     prompt_timeout=prompt_timeout,
                     member=nodeName, first_prompt=firstPrompt,
-                    model=taskModel, policy=task.get('policy') or {},
+                    model=taskModel, effort=taskEffort,
+                    policy=task.get('policy') or {},
                     kimi_session_id=task.get('kimiSessionId') or '',
                     fork=bool(task.get('kimiSessionFork', True)),
                     expects=task.get('expects') or '',
@@ -538,6 +550,7 @@ def clientFactoryFor(task):
                                    on_permission=on_permission,
                                    mode=mode, prompt_timeout=prompt_timeout,
                                    node=nodeName, model=taskModel,
+                                   effort=taskEffort,
                                    on_status=agent_busy.taskStatusEmitter(task))
         return factory
 

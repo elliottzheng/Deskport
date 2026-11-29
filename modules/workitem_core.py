@@ -174,6 +174,7 @@ def _startImpl(wi, project, model='', prompt='', kimiSessionId='', fork=True):
             'node': project.get('node') or 'local',
             'cwd': wi.get('worktree') or '',
             'model': model or wi.get('implModel') or '',
+            'effort': wi.get('implEffort') or '',
             'mode': 'default',
             'policy': project.get('policy') or {},
             'expects': 'impl',

@@ -41,7 +41,14 @@ def discoverModels(configPath=None):
         return {'models': [], 'default': ''}
     raw = data.get('models')
     models = sorted(str(k) for k in raw.keys()) if isinstance(raw, dict) else []
-    return {'models': models, 'default': str(data.get('default_model') or '')}
+    efforts = {}
+    if isinstance(raw, dict):
+        for name, entry in raw.items():
+            if isinstance(entry, dict) and entry.get('support_efforts'):
+                efforts[str(name)] = [str(x) for x in entry['support_efforts']
+                                      if str(x).strip()]
+    return {'models': models, 'default': str(data.get('default_model') or ''),
+            'efforts': efforts}
 
 def nowMs():
     return int(time.time() * 1000)
@@ -177,13 +184,14 @@ def acpCommand(kimi_bin, model=''):
 class AcpSession:
     """托管一个 kimi acp 子进程；update 透传进 ring，权限请求挂起等决策。"""
 
-    def __init__(self, sid, cwd, mode, kimi_bin, title='', model=''):
+    def __init__(self, sid, cwd, mode, kimi_bin, title='', model='', effort=''):
         self.sid = sid
         self.cwd = cwd
         self.mode = mode
         self.kimi_bin = kimi_bin
         self.title = (title or '')[:60]
         self.model = str(model or '').strip()
+        self.effort = str(effort or '').strip()
         self.kimi_session_id = None
         self.replayCount = 0      # session/load 回放的 update 条数（R4-5a）
         self.replayPerms = 0      # 回放中被直接取消的旧审批条数
@@ -367,7 +375,7 @@ class AcpSession:
             self.kimi_session_id = session.get('sessionId')
             if not self.kimi_session_id:
                 raise RuntimeError('session/new 未返回 sessionId')
-        applyModel(self._request, self.kimi_session_id, self.model)
+        applyModel(self._request, self.kimi_session_id, self.model, self.effort)
         if self.mode:
             try:
                 self._request('session/set_mode', {

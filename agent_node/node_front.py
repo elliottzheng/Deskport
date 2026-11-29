@@ -134,7 +134,7 @@ class WorkerRegistry:
     # ---- 对外语义（与旧 SessionManager 同构） ----
 
     def create(self, cwd, mode, title, resume_session_id=None, model='',
-               kimi_session_id='', fork=True, mcp_servers=None):
+               kimi_session_id='', fork=True, mcp_servers=None, effort=''):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做——worker 卡死
             # 不能拖住整个注册表（list/get/删都走同一把锁）。
@@ -172,7 +172,8 @@ class WorkerRegistry:
                         self._save()
         sid = uuid.uuid4().hex[:12]
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
-                'model': model, 'kimiSessionId': kimi_session_id,
+                'model': model, 'effort': str(effort or '').strip(),
+                'kimiSessionId': kimi_session_id,
                 'fork': bool(fork), 'mcpServers': mcp_servers or []}
         proc = self.pool.spawnWorker(sid, spec)
         ok, payload = self.pool.waitWorkerReady(sid)

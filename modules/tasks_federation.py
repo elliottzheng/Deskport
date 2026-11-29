@@ -157,7 +157,7 @@ class FederationTaskClient:
 
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, member='', first_prompt='',
-                 model='', policy=None, kimi_session_id='', fork=True,
+                 model='', effort='', policy=None, kimi_session_id='', fork=True,
                  expects='', on_result=None):
         self.cwd = cwd                      # 不跨机；对端 workspace 自管
         self.on_update = on_update or (lambda update: None)
@@ -165,6 +165,7 @@ class FederationTaskClient:
         self.on_result = on_result          # 批次 G1：对端 result 事件照搬（见 _mirror）
         self.mode = mode
         self.model = str(model or '').strip()
+        self.effort = str(effort or '').strip()
         self.policy = policy if isinstance(policy, dict) else {}
         self.kimi_session_id = str(kimi_session_id or '').strip()
         self.fork = bool(fork)
@@ -210,7 +211,8 @@ class FederationTaskClient:
             status, data = self._call(
                 'POST', '/api/tasks',
                 {'prompt': self.first_prompt, 'mode': self.mode,
-                 'model': self.model, 'policy': self.policy,
+                 'model': self.model, 'effort': self.effort,
+                 'policy': self.policy,
                  'kimiSessionId': self.kimi_session_id,
                  'fork': self.fork, 'expects': self.expects}, timeout=120)
             if status != 202:

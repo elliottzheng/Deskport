@@ -32,6 +32,15 @@ def test_apply_model_sets_default_effort(monkeypatch):
                                'value': 'max'}
 
 
+def test_explicit_effort_overrides_default(monkeypatch):
+    monkeypatch.setattr(m, 'defaultEffortFor', lambda model: 'high')
+    rec = Recorder()
+    m.applyModel(rec, 's1', 'zhipuai-coding-plan/glm-5.3-flash', 'max')
+    assert [c[0] for c in rec.calls] == ['session/set_model',
+                                         'session/set_config_option']
+    assert rec.calls[1][1]['value'] == 'max'
+
+
 def test_no_default_effort_only_switches_model(monkeypatch):
     monkeypatch.setattr(m, 'defaultEffortFor', lambda model: '')
     rec = Recorder()

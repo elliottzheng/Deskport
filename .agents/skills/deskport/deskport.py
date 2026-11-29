@@ -229,7 +229,8 @@ class Deskport:
 
     def create_task(self, prompt: str, node: str = "local", mode: str = "default",
                     cwd: str | None = None, paths: list[str] | None = None,
-                    model: str | None = None, attachments: dict[str, bytes | str] | None = None,
+                    model: str | None = None, effort: str | None = None,
+                    attachments: dict[str, bytes | str] | None = None,
                     kimi_session: str | None = None, fork: bool = True,
                     policy: dict | None = None, title: str | None = None,
                     expects: str | None = None) -> "Task":
@@ -246,6 +247,8 @@ class Deskport:
         body: dict = {"prompt": prompt, "node": node, "mode": mode}
         if model:
             body["model"] = model
+        if effort:
+            body["effort"] = effort
         if kimi_session:
             body["kimiSessionId"] = kimi_session
             if not fork:
@@ -711,6 +714,7 @@ if __name__ == "__main__":
     p.add_argument("-n", "--node", help="执行点（缺省 local）")
     p.add_argument("-m", "--mode", default="default", help="default=危险操作等审批 / auto=全自动")
     p.add_argument("--model", help="执行点支持的模型名（缺省用执行点默认）")
+    p.add_argument("--effort", help="推理强度（off/low/medium/high/max，按模型支持；缺省用模型默认）")
     p.add_argument("--title", help="任务标题（≤40 字，建议 ≤24；派活必须给，留空则按提示词自动生成）")
     p.add_argument("--session", metavar="会话编号", help="接回原 Kimi 会话继续干活（返工/复验复用执行方）：直接接管原会话不用副本，被占用时 409")
     p.add_argument("--expects", choices=["impl", "verify"], default=None,
@@ -858,7 +862,7 @@ if __name__ == "__main__":
                     sys.exit(0)
                 # --session：返工/复验接回原会话继续干活（复用执行方）：直接接管不用副本（kimiSessionId + fork=false），被占用时 409
                 task = dp.create_task(a.prompt, node=a.node or "local", mode=a.mode,
-                                      cwd=_unmangle(a.cwd), model=a.model,
+                                      cwd=_unmangle(a.cwd), model=a.model, effort=a.effort,
                                       title=a.title, kimi_session=a.session,
                                       fork=not a.session, expects=a.expects)
                 print(task.id)

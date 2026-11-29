@@ -160,6 +160,9 @@ POST /api/tasks
   注入 `submit_result` 工具（MCP），执行方完成时必须调它提交（字段见下节）；没交就结束轮次，
   平台自动追发一次，再没有就报主管 `result_missing`。CLI 一行版：
   `python deskport.py task "<描述>" --expects impl`。
+- `effort` 可选（`off/low/medium/high/xhigh/max`，按模型 `support_efforts` 校验；不支持时
+  400 带可选值）：推理强度；缺省用模型在 kimi config.toml 的 `default_effort`。
+  CLI：`python deskport.py task "<描述>" --effort high`。
 
 **收事件（推荐：阻塞 wait，一次请求等到需要你决策为止）**：
 
@@ -267,7 +270,7 @@ POST /api/tasks/<id>/cancel | /close              → 都返回 status；close �
 主仓跑门禁+全量后合并，主管只在需要判断时被叫醒。【平台强制】
 
 ```text
-python deskport.py wi new --project deskport --spec <规格文件>     --impl <实施模型> --verify <验收模型> --footprint <GLOB>... [--title "<标题>"]
+python deskport.py wi new --project deskport --spec <规格文件>     --impl <实施模型> --verify <验收模型> --footprint <GLOB>... [--title "<标题>"] [--impl-effort 强度] [--verify-effort 强度]
 python deskport.py wi ls                                   # 一行一个：阶段/attempt/verdict/在等谁
 python deskport.py wi show <工作项id>                       # 详情（含名下任务与集成日志尾部）
 python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--text "<说明/返工要点>"]

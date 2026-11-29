@@ -9,7 +9,7 @@ import logging
 import os
 
 from modules import tasks_api, workitem_git, workitem_integrate
-from modules import workitem_prompts, workitem_projects, workitem_state
+from modules import task_effort, workitem_prompts, workitem_projects, workitem_state
 from modules import workitem_store, workitem_view
 from modules import workitem_core as core
 
@@ -51,6 +51,15 @@ def create(data):
     lead = str((data or {}).get('lead') or '').strip()
     if lead and not _leadExists(lead):
         return {'error': '主管不存在: %s' % lead}, 400
+    implEffort = str((data or {}).get('implEffort') or '').strip().lower()
+    verifyEffort = str((data or {}).get('verifyEffort') or '').strip().lower()
+    for _label, _model, _effort in (
+            ('实施', clean['implModel'], implEffort),
+            ('验收', clean['verifyModel'], verifyEffort)):
+        err, opts = task_effort.validate(project.get('node') or 'local',
+                                         _model, _effort)
+        if err:
+            return {'error': err, 'efforts': opts}, 400
     wid = workitem_store.newId()
     node = str(project.get('node') or 'local')
     if node == 'local':
@@ -85,6 +94,7 @@ def create(data):
             'specPath': clean['specPath'], 'specText': clean['specText'],
             'branch': branch, 'worktree': worktree,
             'implModel': clean['implModel'], 'verifyModel': clean['verifyModel'],
+            'implEffort': implEffort, 'verifyEffort': verifyEffort,
             'maxAttempts': clean['maxAttempts'],
             'footprint': clean['footprint'],
             'forceParallel': clean['forceParallel'], 'tmpDir': tmpDir})
@@ -238,6 +248,7 @@ def _createVerifyTask(wi, project, target, base, kimiSessionId='', quiet=False,
             'prompt': prompt,
             'node': project.get('node') or 'local',
             'cwd': verifyWorktree, 'model': wi.get('verifyModel') or '',
+            'effort': wi.get('verifyEffort') or '',
             'mode': 'default', 'policy': policy, 'expects': 'verify',
             'title': '%s · 验收' % (wi.get('title') or wi.get('id')),
             'workItemId': wi.get('id') or '',

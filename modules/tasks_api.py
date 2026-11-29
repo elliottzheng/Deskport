@@ -18,7 +18,7 @@ import config
 from modules.kimi_acp import KimiAcp
 from modules import kimi_acp
 from modules import task_activity, task_admission, task_events
-from modules import task_policy
+from modules import task_effort, task_policy
 from modules import task_result, task_result_mcp
 from modules import tasks_runner as runner
 from modules import task_state, task_steer, task_title
@@ -294,6 +294,13 @@ def createTaskResponse(data, start=True):
                         'probedModelStatus': (gateAvail['modelStatus'].get(model))}), 400
     # 实际生效的模型：用户没传就落执行点默认（可追溯"这个结论是哪个模型给的"）
     modelEffective = model or decl['default']
+    effort, effortErr = task_effort.normalize(data.get('effort'))
+    if effortErr:
+        return ({'error': effortErr}), 400
+    if effort:
+        effortErr, effortOptions = task_effort.validate(node, modelEffective, effort)
+        if effortErr:
+            return ({'error': effortErr, 'efforts': effortOptions}), 400
     with store.repo.lock:
         limit = runner.limitFor(node)
         running = [t for t in store.repo.list() if t.get('status') == 'running'
@@ -356,6 +363,7 @@ def createTaskResponse(data, start=True):
         # 批次 Q：派活的主管（令牌绑定）；没绑为 ''，老任务加载时也没有这个键
         'lead': leadId,
         'mode': mode, 'model': model, 'modelEffective': modelEffective,
+        'effort': effort,
         'policy': policy,
         'resume': False, 'closedByUser': False,
         'pendingPermission': '', 'lastActiveAt': 0,

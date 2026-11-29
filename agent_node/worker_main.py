@@ -245,7 +245,8 @@ def run(sid, spec_path, kimi_bin, data_dir):
         spec = json.load(f)
     session = AcpSession(sid, str(spec.get('cwd') or os.path.expanduser('~')),
                          str(spec.get('mode') or 'auto'), kimi_bin,
-                         str(spec.get('title') or ''), str(spec.get('model') or ''))
+                         str(spec.get('title') or ''), str(spec.get('model') or ''),
+                         str(spec.get('effort') or ''))
     state = _State()
     server = ThreadingHTTPServer(('127.0.0.1', 0), _makeHandler(session, state,
                                                               data_dir, sid))

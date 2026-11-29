@@ -392,7 +392,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/tasks | 任务列表 + `running`/`queued` 计数（全局实数）、`limit`（缺省上限）与 `nodes[]`（各执行点 `{name, running, limit}`，按执行点计数） |
-| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, paths, attachments, title?}`，`node` 缺省 `local`，`cwd` 缺省任务目录 |
+| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`，`cwd` 缺省任务目录；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
 | GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
 | PATCH | /api/tasks/<id> | 改名 `{title}`（网页会话与令牌均可；令牌只能改它建的或绑主管名下的）→ `{ok, title, titleSource, task}` |
 | GET | /api/tasks/<id>/events?after=N | 增量事件（`since` 等价接受） |
@@ -411,7 +411,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | GET | /api/tasks/<id>/event/<seq> | 单条事件（按 seq 从流水里取，`assistant_chunk` 不返回；流式参数后到的 `tool.args` 按补丁行还原） |
 | GET | /api/tasks/<id>/log | 全量流水 jsonl（`application/x-ndjson`；`?download=1` 作为附件下载；无日志 404）。流式参数后到（真实 Kimi 形状）时会混入**不带 `seq`** 的 `tool_args_patch` 补丁行：`{"type":"tool_args_patch","targetSeq":<被补事件的 seq>,"args":...,"truncated":...,"at":...}`——它不是事件、不占序号，按 `targetSeq` 应用到对应 `tool` 事件（同目标多次补丁以最后一次为准）；`/events` 与 `/event/<seq>` 返回的已是应用后的形状，`/log` 原样透出，自建解析方按 `type` 跳过即可 |
 | GET | /api/tasks/<id>/download?path= | 取工作区里的结果文件（相对 `workspace` 解析；越界 403、不存在 404） |
-| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, footprint[]必填, title?, maxAttempts?, forceParallel?}` → 201 `{workItem}`。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
+| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验） → 201 `{workItem}`。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
 | GET | /api/workitems/<id> | 工作项详情：brief + 名下任务 + 集成日志尾部 |
 | POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?}`（仅 needs_judgment；越权 403） |

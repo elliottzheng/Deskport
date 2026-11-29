@@ -195,6 +195,7 @@ def platformEntry(data):
     roots = data.get('cwdRoots')
     return {'models': data.get('models') or [],
             'default': data.get('defaultModel') or '',
+            'modelEfforts': data.get('modelEfforts') or {},
             'modelStatus': data.get('modelStatus') or {},
             'usableModels': data.get('usableModels') or [],
             'os': normOs(data.get('os')),

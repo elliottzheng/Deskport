@@ -35,9 +35,8 @@ def defaultEffortFor(model):
         return ''
 
 
-def applyDefaultEffort(request, sessionId, model):
-    """把模型的 default_effort 落到会话上；扩展缺失/不支持按当前值继续。"""
-    effort = defaultEffortFor(model)
+def applyEffort(request, sessionId, effort):
+    """显式 effort 落到会话上；扩展缺失/不支持按当前值继续。"""
     if not effort:
         return
     try:
@@ -48,11 +47,17 @@ def applyDefaultEffort(request, sessionId, model):
         pass
 
 
-def applyModel(request, sessionId, model):
+def applyDefaultEffort(request, sessionId, model):
+    """把模型的 default_effort 落到会话上；没有默认值就不动。"""
+    applyEffort(request, sessionId, defaultEffortFor(model))
+
+
+def applyModel(request, sessionId, model, effort=''):
     """request = AcpSession._request；model 为空不调用。扩展缺失按默认模型。
 
     键名防御：kimi 文档写 'model'（等价 set_config_option 的 configId:'model'），
     ACP 标准写 'modelId'——两个都发，服务端各取所需，错键不再无声失效。
+    effort 显式指定时优先；没指定就套模型在 config.toml 里的 default_effort。
     """
     if not model:
         return
@@ -62,4 +67,7 @@ def applyModel(request, sessionId, model):
                 timeout=10)
     except RuntimeError:
         return   # 旧版 kimi 无此扩展：沿用默认模型（CLI --model 在 acp 下无效）
-    applyDefaultEffort(request, sessionId, model)
+    if effort:
+        applyEffort(request, sessionId, effort)
+    else:
+        applyDefaultEffort(request, sessionId, model)
