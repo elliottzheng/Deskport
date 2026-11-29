@@ -1,13 +1,15 @@
 {
-  "title": "反馈三连修：移动端复制路径 + 失联任务判失败 + 权限文档订正",
+  "title": "成员机文件夹 ZIP 下载 + 模型切换应用 default_effort",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "移动端多选动作单补「复制路径」（与桌面右键菜单对齐，多选按行复制全部路径）；巡检新增失联判定——running 任务没有活客户端（执行进程 defunct/线程已退出）且超过 15 分钟宽限时直接判 failed 并点名，不再永远等；项目配置权限相关文档与注释按批次 REMOTE+ 的实际行为订正（全权令牌可建/改/删项目）。",
+  "summary": "文件页成员机文件夹右键恢复「下载 (ZIP)」：守卫放行到本机 /api/files/zip，由 _memberZip 经联邦通道拉文件流打包；执行端切模型后按 kimi config 的 default_effort 显式设置 thinking（glm-5.3-flash 默认 max、step-5-preview 默认 high），修掉 set_model 不继承 effort 的问题。",
   "changes": [
-    "文件页移动端：多选动作单新增「复制路径」，单选取路径、多选按行复制全部路径（反馈 ed471650）",
-    "task_health M1：无活客户端的 running 任务宽限后判 failed，错误写「执行进程失联」（反馈 53e37c0c）",
-    "测试：新增失联/宽限两例，wedge 测试 25 passed；原「无客户端不归巡检管」用例按新语义重写",
-    "文档：SKILL.md、workitem_api.py、docs/agent-api.md、docs/api.md 订正 /api/settings/projects 写权限与远端 node 支持（反馈 1a8b8755）"
+    "文件页：成员机文件夹右键菜单恢复「下载 (ZIP)」，不再被 !machine 隐藏（反馈 ac124375）",
+    "files_federation：/api/files/zip 带 machine 时放行到本机 _memberZip，不向成员转发 zip 本身",
+    "acp_session_model：切模型成功后读 config.toml 的 default_effort，补 session/set_config_option(thinking)；glm-5.3-flash 默认 max（反馈 5c717b66 的默认值部分）",
+    "测试：成员 ZIP 守卫用例 + effort 四例；结构门禁登记 test_files_federation 415"
   ],
-  "commits": ["cf6d895"]
+  "commits": [
+    "ecf2dea"
+  ]
 }
