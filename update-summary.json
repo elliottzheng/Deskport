@@ -1,15 +1,16 @@
 {
-  "title": "成员机文件夹 ZIP 下载 + 模型切换应用 default_effort",
+  "title": "通用 effort：任务/工作项可指定推理强度",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "文件页成员机文件夹右键恢复「下载 (ZIP)」：守卫放行到本机 /api/files/zip，由 _memberZip 经联邦通道拉文件流打包；执行端切模型后按 kimi config 的 default_effort 显式设置 thinking（glm-5.3-flash 默认 max、step-5-preview 默认 high），修掉 set_model 不继承 effort 的问题。",
+  "summary": "POST /api/tasks 与工作项新增 effort 字段：任务可指定推理强度（off/minimal/low/medium/high/xhigh/max），按执行点上报的模型 support_efforts 校验，不支持时 400 带可选值；节点建会话后经 ACP session/set_config_option(thinking) 落地，未指定时沿用模型 default_effort。工作项加 --impl-effort/--verify-effort，返工/复验沿用原值。",
   "changes": [
-    "文件页：成员机文件夹右键菜单恢复「下载 (ZIP)」，不再被 !machine 隐藏（反馈 ac124375）",
-    "files_federation：/api/files/zip 带 machine 时放行到本机 _memberZip，不向成员转发 zip 本身",
-    "acp_session_model：切模型成功后读 config.toml 的 default_effort，补 session/set_config_option(thinking)；glm-5.3-flash 默认 max（反馈 5c717b66 的默认值部分）",
-    "测试：成员 ZIP 守卫用例 + effort 四例；结构门禁登记 test_files_federation 415"
+    "tasks：effort 解析/存储/校验（modules/task_effort.py），节点/联邦客户端透传（反馈 5c717b66）",
+    "agent node：/health 上报 modelEfforts；/api/sessions 收 effort 并写 worker spec；AcpSession 显式 effort 优先于 default_effort",
+    "工作项：create 收 implEffort/verifyEffort 并按各自模型校验；_startImpl/验收任务带 effort；CLI wi new 加 --impl-effort/--verify-effort",
+    "CLI deskport.py task 加 --effort；SKILL.md/docs/agent-api.md 同步",
+    "测试：task_effort 四例 + ACP effort 显式覆盖；tasks/workitem/acp 相关 86 passed"
   ],
   "commits": [
-    "ecf2dea"
+    "8296f62"
   ]
 }
