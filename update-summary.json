@@ -1,13 +1,11 @@
 {
-  "title": "巡检批 2：续接前清孤儿回合 + 回收 ai-xmyz 僵尸 worker（2 条新反馈）",
+  "title": "巡检批 3：孤儿回合清理按 sessionId 匹配（反馈 a50d0200 复现修复）",
   "urgency": "normal",
   "restart": "full",
-  "summary": "每小时巡检发现的两条：①续接前清掉节点上的孤儿回合——hub 重启后旧 turn 还在跑（可能卡在随旧 hub 死掉的审批），新会话 attach 上去一直「上一轮仍在执行」直到持续忙失败；现在 resume 时若节点报告该会话回合在跑，先 shutdownNodeSession 再 attach（kimi 会话磁盘持久，不丢产出）。②ai-xmyz 上 8h/7h 级的僵尸 worker 已运营回收（精确匹配活任务后经节点 DELETE 连 kimi 子进程一起杀，剩 3 个一对一归属 F2/P2/K2）。",
+  "summary": "上一批的 clearOrphanTurn 没挡住 F2 的复现（a50d0200）：fork 接回后任务卡的 kimiSessionId 是原始会话，节点上活着的 worker 持的是 fork 副本（sessionId）——钩子只按 kimiSessionId 找，永远匹配不到活的那个。现在两个 id 都试，命中节点上跑着的会话才杀。",
   "changes": [
-    "session_adopt.clearOrphanTurn：续接前查节点会话列表，回合在跑且 worker 活着 → 先杀再接（反馈 25ce93fe）",
-    "tasks_runner：resume 分支接线 clearOrphanTurn",
-    "运营：ai-xmyz 回收 c9323adbe6e7/20576a2e78ca 两个僵尸 worker（进程组击杀连 kimi 子进程，反馈 83181413）",
-    "测试：孤儿回合四态回归（running 杀/idle 不杀/dead 不杀/无 kid 不问）+ resume 链路 10 passed"
+    "session_adopt.clearOrphanTurn：匹配 sessionId + kimiSessionId 两个 id（fork 形状下节点上活的是 sessionId）",
+    "测试：fork 形状回归（kimiSessionId=原始/sessionId=活副本 → 杀副本）+ 原四态仍过"
   ],
   "commits": []
 }

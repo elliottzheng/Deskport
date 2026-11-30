@@ -105,7 +105,8 @@ def env(tmp_path, monkeypatch):
     return SimpleNamespace(client=app.test_client(), repo=repo, tmp=tmp_path)
 
 
-def startResume(env, monkeypatch, fake, firstMessage=FOLLOWUP, kimiSession=''):
+def startResume(env, monkeypatch, fake, firstMessage=FOLLOWUP, kimiSession='',
+                sessionId=''):
     """建任务 + 用真 RemoteAcpClient（product 的 on_status 接线）起 resume
     会话线程。返回 (task, holder)。kimiSession：给卡预置 kimiSessionId
     （clearOrphanTurn 的孤儿回合探测要用，反馈 25ce93fe）。"""
@@ -117,6 +118,9 @@ def startResume(env, monkeypatch, fake, firstMessage=FOLLOWUP, kimiSession=''):
         task = env.repo.get(tid)
         if kimiSession:
             task['kimiSessionId'] = kimiSession
+        if sessionId:
+            task['sessionId'] = sessionId
+        if kimiSession or sessionId:
             env.repo.save()
     holder = {}
     monkeypatch.setattr(nodesMod, 'findNode',
@@ -423,9 +427,11 @@ def test_resume_clears_orphan_turn_on_node(env, monkeypatch):
     monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
     fake = FakeNode()
     fake.promptPlan = [202]
-    task, _holder = startResume(env, monkeypatch, fake, kimiSession='k1')
-    # startResume 起的就是 resume 线程：节点报告回合在跑 → 先杀再 attach
+    # fork 接回后的形状：kimiSessionId 是原始会话，节点上活着的却是 fork
+    # 副本（sessionId）——只按 kimiSessionId 找会永远匹配不到（反馈 a50d0200）
+    task, _holder = startResume(env, monkeypatch, fake, kimiSession='k-original',
+                                sessionId='k1')
     assert waitFor(lambda: fake.deleted), '续接前应杀掉节点上的孤儿回合'
-    assert fake.deleted == 'k1'
+    assert fake.deleted == 'k1', '杀的应是节点上活着的 fork 副本'
     assert waitFor(lambda: len(fake.prompts) >= 1), '杀完应照常投递'
     env.client.post('/api/tasks/%s/close' % task['id'], headers=H)

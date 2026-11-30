@@ -89,10 +89,19 @@ def clearOrphanTurn(client, task):
     213–882 秒）。续接 = hub 侧没有在飞回合——节点上还跑着的 turn 定义
     上就是孤儿：先杀再接，别让新会话撞一个永远不会停的旧回合。kimi 会话
     在磁盘上持久，杀掉进程锁后 session/load 照常回放历史，不丢产出。
+
+    匹配两个 id：sessionId（当前活着的会话）与 kimiSessionId（续接目标）。
+    fork 接回后两者不同——kimiSessionId 是原始会话，节点上跑的却是 fork
+    副本；只按 kimiSessionId 找会永远匹配不到活的那个（反馈 a50d0200：
+    F2 重启续接后钩子没生效，就是因为这个）。
     """
     node = str(getattr(client, 'node_name', '') or '').strip()
-    kid = str(task.get('kimiSessionId') or '').strip()
-    if not node or not kid:
+    kids = []
+    for key in ('sessionId', 'kimiSessionId'):
+        val = str(task.get(key) or '').strip()
+        if val and val not in kids:
+            kids.append(val)
+    if not node or not kids:
         return                      # 本机 stdio / 没有既有会话：无从谈起
     from modules import agent_nodes
     entry = agent_nodes.findNode(node)
@@ -106,10 +115,10 @@ def clearOrphanTurn(client, task):
     if status != 200 or not isinstance(data, dict):
         return
     for item in data.get('sessions') or []:
-        if not isinstance(item, dict) or item.get('kimiSessionId') != kid:
+        if not isinstance(item, dict) or item.get('kimiSessionId') not in kids:
             continue
         if item.get('running') and not item.get('dead'):
-            agent_nodes.shutdownNodeSession(node, kid)
+            agent_nodes.shutdownNodeSession(node, item.get('kimiSessionId'))
         return
 
 
