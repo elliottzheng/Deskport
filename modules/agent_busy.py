@@ -18,6 +18,11 @@ import time
 BUSY_RETRY_MAX = 3
 BUSY_POLL_SEC = 2
 BUSY_STATUS_TEXT = '节点上一轮仍在执行，等它结束后再投递这条消息'
+# 回合结束事件落地后向节点确认"真的没在跑"的次数/间隔（反馈 2122234d：
+# 幽灵回合的残留结束事件会让 hub 把在跑的长回合误判为结束——静默判定、
+# 追发、旧回合审批被判孤儿全由此来）
+TURN_END_CONFIRM = 3
+TURN_END_CONFIRM_SEC = 1
 
 
 class BusyPromptMixin:
@@ -46,11 +51,33 @@ class BusyPromptMixin:
         wait = timeout or self.prompt_timeout or None
         if wait == 0:
             wait = None   # 常驻会话：不限时等待回合结束
-        if not self._turnEvent.wait(wait):
-            raise RuntimeError('远端回合超时')
-        if self.exit_code is not None and not self._stopReason:
-            raise RuntimeError('远端 ACP 进程已退出 (code=%s)' % self.exit_code)
-        return {'stopReason': self._stopReason}
+        deadline = None if wait is None else time.monotonic() + wait
+        while True:
+            left = None if deadline is None \
+                else max(0.05, deadline - time.monotonic())
+            if not self._turnEvent.wait(left):
+                raise RuntimeError('远端回合超时')
+            if self.exit_code is not None and not self._stopReason:
+                raise RuntimeError('远端 ACP 进程已退出 (code=%s)' % self.exit_code)
+            if self._turnEndedOnNode():
+                return {'stopReason': self._stopReason}
+            # 节点说回合还在跑：刚收到的结束事件是旧回合残留（幽灵回合
+            # race，反馈 2122234d）——清掉继续等真正的结束
+            self._turnEvent.clear()
+
+    def _turnEndedOnNode(self):
+        """回合结束事件落地后向节点确认"真的没在跑"（反馈 2122234d）。
+
+        节点 worker 先置 running=False 再发 turn_end（acp_session._turnLoop），
+        正常结束一次确认即过；查询失败不阻塞（网络抖动按事件信任，退回旧
+        行为），只有节点明确说还在跑才继续等。
+        """
+        for _ in range(TURN_END_CONFIRM):
+            running = self._queryRunning()
+            if running is not True:
+                return True
+            time.sleep(TURN_END_CONFIRM_SEC)
+        return False
 
     # ---- 409 撞忙：先跟完旧回合再投 ----
 
@@ -94,13 +121,21 @@ class BusyPromptMixin:
 
     def sessionRunning(self):
         """节点会话是否仍在执行回合；查询失败按"不在跑"处理（走定时重试）。"""
+        return self._queryRunning() is True
+
+    def _queryRunning(self):
+        """节点会话 running 三态：True/False；查询失败或非 200 返回 None。
+
+        等待路径必须能区分"查过了，没在跑"与"没查到"——把网络抖动当成
+        回合结束，就是幽灵回合错位的入口（反馈 2122234d）。
+        """
         try:
             status, data = self._nodeRequest(
                 'GET', '/api/sessions/%s' % self.node_sid, timeout=15)
         except Exception:
-            return False
+            return None
         if status != 200:
-            return False
+            return None
         session = (data or {}).get('session') or data or {}
         return bool(session.get('running'))
 
@@ -120,7 +155,9 @@ class BusyPromptMixin:
             sincePoll += 0.2
             if sincePoll >= BUSY_POLL_SEC:
                 sincePoll = 0.0
-                if not self.sessionRunning():
+                # 只有节点明确说没在跑才算旧回合结束；查询失败（None）
+                # 继续等——网络抖动不是回合结束（反馈 2122234d）
+                if self._queryRunning() is False:
                     return waited
         return waited
 

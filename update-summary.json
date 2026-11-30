@@ -1,16 +1,12 @@
 {
-  "title": "巡检批 5：节点连接被掐退避重试 + 验收 worktree 清理节点侧化 + MCP URL 键按会话稳定",
+  "title": "巡检批 6：幽灵回合残响不放行（回合结束向节点确认 meta.running）",
   "urgency": "normal",
   "restart": "full",
-  "summary": "17 时巡检 4 条反馈（全是今天续接/验收链路的回归）。① 449f673a 会话错位式白死：hub 重启后续接第 25 秒（回合在跑的中途），hub→节点连接被掐（WinError 10053），nodeRequest 只立即重试一次、连接仍死就把任务判 failed——白死一轮还多耗一次会话装载。根因是旧重试没有退避：重启窗口连接能死好几秒。新增 modules/node_conn.py（连接类错误判定 + 1s/2s 退避重试 3 次；纯超时不重试），nodeRequest 委托它。② 760c9b7e 验收 worktree 已存在报 already exists：根因是 hub 侧 os.path.isdir 判断远端（Linux）路径永远 False——remove/prune 清理被整个跳过，worktreeRemove 在关闭时也静默 no-op。清理改为执行点侧（test -d / rm -rf 经 node_exec），_ensureVerify 不再用 isdir 分流，一律先试 checkout 复用、失败才走 add 幂等恢复。③ 2fe63903 step-5-preview 续接后 submit_result 丢失：节点实测（new@urlA / load@urlB / load@urlA 三组会话）证明 kimi 的 session/load 只在 MCP URL 与建会话一致时保留工具，换 URL 即丢。MCP URL 键从「worker sid」改为「同一 kimi 会话的首任 worker sid」（husk 查找 + entry.mcpKey + front _liveSid 解析），换 worker 不换 URL。④ 8218f9c6（decision verify 的 WinError 267）经线上复验已由 build 20261130-160752 覆盖，无新代码。",
+  "summary": "18 时巡检 2 条反馈。① 2122234d（最重）：e370809f 的会话错位在无重启场景仍复现——任务 9642b6b5390f 交接接管了节点上回合仍在跑的会话（幽灵回合：前个任务 16:10:12 连接被掐死后回合没被 cancel 掉，仍在跑），hub 的 awaitTurn 把旧回合迟到的结束事件当成本轮结束 → 静默误判（有工具无终稿）→ 追发 submit_result → 同秒开始/结束 → 旧回合审批全被判孤儿自动拒。修复：BusyPromptMixin.awaitTurn 收到结束事件后向节点确认 meta.running——节点说还在跑就清掉事件继续等（查询失败不阻塞、按事件信任，退回旧行为）；waitOldTurnEnd 的轮询把查询失败从「不在跑」改为「未知」继续等（网络抖动不是回合结束）。节点侧 worker 先置 running=False 再发 turn_end，正常结束一次确认即过，不会挂死。② 152b78ba（2fe63903 补证）：step-5-preview 报告会话中途 mcp__deskport__submit_result 被 tools_removed 且无法加载运行时新增工具——证据提交于 16:35，早于巡检批 5 的节点升级（16:58）；该批的 MCP URL 键按 kimi 会话稳定（换 worker 不换 URL）正是对此的修复：节点三组实测证明 load 同 URL 即保留工具，URL 不变就不会 tools_removed。",
   "changes": [
-    "modules/node_conn.py（新）：连接类错误（10053/10054/10061、RemoteDisconnected 等）判定与 1s/2s 退避重试；纯超时保持一次重试",
-    "modules/agent_nodes.py：nodeRequest 委托 node_conn（重建隧道 + 退避重试），不再只立即重试一次",
-    "modules/workitem_git.py：_clearWorktree/_dirExists/_removeDir 按执行点判断与清理（远端走 node_exec），worktreeAdd/AddDetached/Remove 全节点侧化",
-    "modules/workitem_setup.py：_ensureVerify 去掉 hub 侧 isdir 分流，一律先试 checkout 复用、GitError 才走 add 恢复",
-    "agent_node/node_front.py：MCP URL 键按 kimi 会话稳定（husk 查找 + entry.mcpKey），docstring 等价压缩守住 400 预算",
-    "agent_node/front_http.py：_liveSid 把 MCP URL 键解析到当前活 worker（front 重启后 husk 态也接得上）",
-    "测试：node_conn 6 例（分类/次数/退避/非连接类/委托）、远端验收 worktree 复用与清理 2 例、mcp_key 稳定 1 例、_liveSid 1 例"
+    "modules/agent_busy.py：awaitTurn 回合结束事件后向节点确认 meta.running（TURN_END_CONFIRM=3 次 /1s 间隔），在跑则清事件继续等；_queryRunning 三态（True/False/None），waitOldTurnEnd 只认节点明确说没在跑",
+    "tests/test_agent_busy.py（新）：残响不放行 / 查询失败信任事件 / 截止超时 / 轮询失败不当结束 / 三态查询 6 例",
+    "tests/test_r_resume_busy.py：幽灵回合残响 turn_end 不放行集成回归（预算 +21=458）"
   ],
   "commits": []
 }

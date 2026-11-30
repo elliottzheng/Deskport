@@ -435,3 +435,24 @@ def test_resume_clears_orphan_turn_on_node(env, monkeypatch):
     assert fake.deleted == 'k1', '杀的应是节点上活着的 fork 副本'
     assert waitFor(lambda: len(fake.prompts) >= 1), '杀完应照常投递'
     env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
+
+
+def test_turn_end_ignored_while_node_still_running(env, monkeypatch):
+    """反馈 2122234d：节点还在跑时收到的 turn_end 是旧回合残响——不能
+    放行本轮（否则静默误判 + 追发 + 旧回合审批被判孤儿自动拒）。"""
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
+    fake = FakeNode()
+    fake.promptPlan = [202]
+    fake.running = True
+    task, holder = startResume(env, monkeypatch, fake)
+    assert waitFor(lambda: len(fake.prompts) >= 1), 'prelude 后应投递'
+    pushTurnEnd(holder['client'])          # 残响结束事件，节点仍 running
+    time.sleep(0.2 + agent_busy.TURN_END_CONFIRM
+               * agent_busy.TURN_END_CONFIRM_SEC + 0.5)
+    with env.repo.lock:
+        assert task.get('status') == 'running', \
+            '节点还在跑，不得把残响 turn_end 当成本轮结束'
+    fake.running = False                   # 旧回合真正结束
+    pushTurnEnd(holder['client'])
+    assert waitStatus(task, 'waiting')
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
