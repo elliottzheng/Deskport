@@ -14,6 +14,7 @@ HTTP 面/认证/注册表归 front。会话端点语义与旧单进程 node 逐�
 不可达时 MCP 静默丢失，工具清单里直接没有 submit_result），结果经会话
 ring + hub 已开着的 SSE 流回流。
 """
+import hmac
 import json
 import os
 import signal
@@ -88,12 +89,16 @@ def _adopt(session, spec, kimi_bin, state):
         state.stderrTail = '\n'.join(session.stderr_lines[-8:])
 
 
-def _makeHandler(session, state, data_dir, sid, expects=''):
+def _makeHandler(session, state, data_dir, sid, expects='', http_token=''):
     class Handler(BaseHTTPRequestHandler):
         server_version = 'DeskportAgentNodeWorker/1.0'
 
         def log_message(self, fmt, *args):
             sys.stdout.write('[worker %s] %s\n' % (sid[:8], fmt % args))
+
+        def _authed(self):
+            return not http_token or hmac.compare_digest(
+                self.headers.get('X-Worker-Token') or '', http_token)
 
         def _mcp(self, body):
             """提交面（下沉）：执行方的 submit_result 收在本机，协议与
@@ -130,6 +135,8 @@ def _makeHandler(session, state, data_dir, sid, expects=''):
                 return 0
 
         def do_GET(self):
+            if not self._authed():
+                return self._json(401, {'error': '认证失败'})
             path = urlparse(self.path).path
             if path == '/health':
                 return self._json(200, {'ok': True, 'sid': sid,
@@ -187,6 +194,8 @@ def _makeHandler(session, state, data_dir, sid, expects=''):
                 return
 
         def do_POST(self):
+            if not self._authed():
+                return self._json(401, {'error': '认证失败'})
             path = urlparse(self.path).path
             data = self._body()
             if data is None:
@@ -263,14 +272,16 @@ def run(sid, spec_path, kimi_bin, data_dir):
                          str(spec.get('effort') or ''))
     state = _State()
     server = ThreadingHTTPServer(('127.0.0.1', 0), _makeHandler(
-        session, state, data_dir, sid, str(spec.get('expects') or '')))
+        session, state, data_dir, sid, str(spec.get('expects') or ''),
+        str(spec.get('httpToken') or '')))
     server.daemon_threads = True
     port = server.server_address[1]
     wdir = os.path.join(data_dir, 'workers')
     os.makedirs(wdir, exist_ok=True)
     with open(os.path.join(wdir, sid + '.port'), 'w', encoding='utf-8') as f:
         json.dump({'port': port, 'pid': os.getpid(),
-                   'codeStamp': _codeStamp(), 'startedAt': nowMs()}, f)
+                   'codeStamp': _codeStamp(), 'startedAt': nowMs(),
+                   'httpToken': spec.get('httpToken') or ''}, f)
 
     threading.Thread(target=_adopt, args=(session, spec, kimi_bin, state),
                      daemon=True).start()

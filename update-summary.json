@@ -1,12 +1,17 @@
 {
-  "title": "巡检批 6：幽灵回合残响不放行（回合结束向节点确认 meta.running）",
+  "title": "巡检批 7：节点目录默认拒绝 + 每会话 MCP 凭证 + 活回合消息排队/关闭释放 + 暂存区闸门",
   "urgency": "normal",
   "restart": "full",
-  "summary": "18 时巡检 2 条反馈。① 2122234d（最重）：e370809f 的会话错位在无重启场景仍复现——任务 9642b6b5390f 交接接管了节点上回合仍在跑的会话（幽灵回合：前个任务 16:10:12 连接被掐死后回合没被 cancel 掉，仍在跑），hub 的 awaitTurn 把旧回合迟到的结束事件当成本轮结束 → 静默误判（有工具无终稿）→ 追发 submit_result → 同秒开始/结束 → 旧回合审批全被判孤儿自动拒。修复：BusyPromptMixin.awaitTurn 收到结束事件后向节点确认 meta.running——节点说还在跑就清掉事件继续等（查询失败不阻塞、按事件信任，退回旧行为）；waitOldTurnEnd 的轮询把查询失败从「不在跑」改为「未知」继续等（网络抖动不是回合结束）。节点侧 worker 先置 running=False 再发 turn_end，正常结束一次确认即过，不会挂死。② 152b78ba（2fe63903 补证）：step-5-preview 报告会话中途 mcp__deskport__submit_result 被 tools_removed 且无法加载运行时新增工具——证据提交于 16:35，早于巡检批 5 的节点升级（16:58）；该批的 MCP URL 键按 kimi 会话稳定（换 worker 不换 URL）正是对此的修复：节点三组实测证明 load 同 URL 即保留工具，URL 不变就不会 tools_removed。",
+  "summary": "22 时巡检 6 条反馈（安全 2 条优先 + 会话生命周期 3 条 + 工作树完整性 1 条）。安全：① 执行方因旧会话丢 submit_result，Read/Grep 节点代码、Bash 读 worker spec/node.log、Write 脚本读 token——节点目录对执行方默认拒绝（Read/Grep/Bash/Write 命中即 ask，压过 allowCommands/readonlyRoots/read-only）；并修了引号路径被 stripped 剥掉后 allowCommands:^ 先放行的绕过（敏感路径前移到未剥引号原文判定）。② 新会话每会话随机 MCP 令牌（X-Deskport-Session-Token），front /mcp 校验调用方会话；共享 front 令牌不能代别的会话提交。存量会话无令牌走兼容并 WARN（硬切会打断活跃任务）；共享令牌轮换待存量会话退出后单独做。会话：③ waiting 直 wake 前查节点 running 三态——True/未知都入队走 drain，runner 撞忙等待旧回合，不另起回合（deb5de03）。④ close 终态后优先 sessionId、空时用 kimiSessionId 释放节点会话，失败记日志（db1a1f25）。⑤ 节点新 worker spec 修正：有当前会话 id 就加载当前会话且 fork=False（不再普通任务新开会话/fork 任务重新 fork 原始会话）；加载被占用超时时 hub 自动 fork 当前会话接手（fea5a8fb）。工作树：⑥ 实施交付前暂存区不干净 → needs_judgment，不盲目 merge main；同步提示明确禁止 checkout/restore main -- .（e42169d5）。运维：wi-ca5ef6 的 60540af1 陈旧锁已清（PID 已死），主管已通知可重试。",
   "changes": [
-    "modules/agent_busy.py：awaitTurn 回合结束事件后向节点确认 meta.running（TURN_END_CONFIRM=3 次 /1s 间隔），在跑则清事件继续等；_queryRunning 三态（True/False/None），waitOldTurnEnd 只认节点明确说没在跑",
-    "tests/test_agent_busy.py（新）：残响不放行 / 查询失败信任事件 / 截止超时 / 轮询失败不当结束 / 三态查询 6 例",
-    "tests/test_r_resume_busy.py：幽灵回合残响 turn_end 不放行集成回归（预算 +21=458）"
+    "modules/task_policy_readonly.py：SENSITIVE_FILE_RE 增加 deskport-agent-node/.deskport-agent-node 目录边界",
+    "modules/task_policy.py：敏感路径按未剥引号原文前置判定，堵 allowCommands:^ 绕过",
+    "agent_node/mcp_submit.py + node_front.py + front_http.py：新会话每会话 MCP 令牌、front /mcp 校验；存量兼容 WARN",
+    "modules/agent_busy.py + tasks_api.py：waiting 直 wake 前查节点活性，True/未知排队；close 用 kimiSessionId 兜底释放",
+    "modules/session_adopt.py：加载被占用超时自动 fork 当前会话",
+    "agent_node/node_front.py：新 worker 续接加载当前会话（fork=False），不再重新 fork/新开",
+    "modules/workitem_git.py + workitem_flow.py：交付前暂存区闸门；workitem_pipeline.py 同步提示硬化",
+    "测试：安全策略/引号绕过、每会话令牌、消息活性、自动 fork、close 兜底、暂存区闸门等 30+ 例"
   ],
   "commits": []
 }

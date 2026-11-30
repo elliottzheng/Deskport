@@ -51,8 +51,8 @@ def bind(manager, token, prober=None):
     _TOKEN = token
 
 
-def _liveSid(key):
-    """MCP URL 键 → 当前活 worker 的 sid。
+def _liveEntry(key):
+    """MCP URL 键 → 当前活条目（含 mcpToken）；找不到退回原条目/None。
 
     键是首任 worker 的 sid，换 worker（fork/返工/回收后重开）不换键——
     kimi 的 session/load 只在 MCP URL 与建会话一致时保留工具（反馈
@@ -61,11 +61,15 @@ def _liveSid(key):
     """
     entry = _MANAGER.get(key)
     if entry and not entry.get('archived'):
-        return key
+        return entry
     for s in _MANAGER.list():
         if s.get('mcpKey') == key and not s.get('archived'):
-            return s['sid']
-    return key
+            return s
+    return entry
+
+
+def _liveSid(key):
+    return (_liveEntry(key) or {}).get('sid') or key
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 url = 'http://127.0.0.1:%d%s' % (int(info['port']), suffix)
                 req = urllib.request.Request(url)
+                if info.get('httpToken'):
+                    req.add_header('X-Worker-Token', info['httpToken'])
                 try:
                     with _OPENER.open(req, timeout=300) as resp:
                         for raw in resp:
@@ -292,10 +298,21 @@ class Handler(BaseHTTPRequestHandler):
         sid = self._sid()
         if path.endswith('/mcp'):
             # 提交面（下沉）：执行方的 submit_result 落在本机 front，再代理到
-            # 该会话的 worker。认证同其它端点（X-Agent-Token = front 令牌，
-            # 由 MCP 改写注入，见 node_front._localMcpServers）。sid 是 MCP
-            # URL 键（首任 worker 的 sid），先解析到当前活 worker。
-            status, payload = self._proxy(_liveSid(sid), 'POST', '/mcp', data)
+            # 该会话的 worker。认证同其它端点（X-Agent-Token = front 令牌），
+            # 新会话还须 X-Deskport-Session-Token 与条目 mcpToken 相符——
+            # 共享令牌不能代别的会话提交（反馈 415ffdb8②）。存量会话无
+            # mcpToken，走兼容并记 WARN（硬切会打断活跃任务的 submit_result）。
+            entry = _liveEntry(sid)
+            expected = (entry or {}).get('mcpToken') or ''
+            if expected:
+                got = self.headers.get('X-Deskport-Session-Token') or ''
+                if not hmac.compare_digest(got, expected):
+                    return self._json(403, {'error': '会话提交凭证无效'})
+            elif entry:
+                sys.stdout.write('[mcp] WARN legacy session %s shared-token-only\n'
+                                 % sid)
+            status, payload = self._proxy((entry or {}).get('sid') or sid,
+                                          'POST', '/mcp', data)
             return self._json(status, payload)
         if path.endswith('/prompt'):
             status, payload = self._proxy(sid, 'POST', '/prompt', data)

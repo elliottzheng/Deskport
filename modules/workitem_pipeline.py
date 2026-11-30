@@ -225,8 +225,12 @@ def _notifyIntegrated(wi, commit):
         try:
             tasks_api.deliverMessage(
                 task, 'main 已含《%s》（%s），你与本工作项共享足迹：'
-                      '提交前请先 git merge %s'
+                      '提交前请先 git merge %s（让 HEAD 一起前移）；'
+                      '不要用 git checkout/restore %s -- . 或 git reset——'
+                      '那只会刷 index/工作区，HEAD 仍是旧基点，提交会把 main '
+                      '的改动夹带进本分支。'
                       % (wi.get('title') or wi.get('id'), (commit or '')[:12],
+                         core._project(other).get('mainBranch') or 'main',
                          core._project(other).get('mainBranch') or 'main'),
                 'queue', by=core.ENGINE_BY)
         except Exception as e:

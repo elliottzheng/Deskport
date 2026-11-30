@@ -716,6 +716,18 @@ def deliverMessage(task, text, mode='queue', waitSec=None, by='', steer=False):
                          text='部署排空中，消息已排队（第 %d 位，排空结束后自动投递）' % pos)
             return ({'queued': True, 'position': pos, 'steered': False,
                      'draining': True, 'messageId': item.get('id') or ''}), 202
+        # 本地状态 waiting 不代表节点真的空闲：幽灵回合/迟到 turn_end 会让
+        # hub 提前收轮（反馈 deb5de03）。直 wake 前先问节点实况；True 或
+        # 查询失败（None）都走持久队列 + drain，runner 的撞忙等待会等旧
+        # 回合结束再投，绝不另起回合。
+        strict = getattr(agent.get('client'), 'sessionRunningStrict', None)
+        if strict is not None and strict() is not False:
+            item, pos = _enqueueMessage(task, text, by=by)
+            store.repo.append_event(task, 'status',
+                         text='节点回合仍在跑，消息已排队（第 %d 位，本轮结束后投递）' % pos)
+            agent['queue'].put({'type': 'drain'})
+            return ({'queued': True, 'position': pos, 'steered': False,
+                     'messageId': item.get('id') or ''}), 202
         wake = {'type': 'message', 'text': text}
         if by:
             wake['by'] = by       # 补 4：runner 落 user 事件时记发信人
@@ -908,10 +920,14 @@ def closeTaskCore(task):
         task['endedAt'] = store._now()
         store.repo.append_event(task, 'status', text='会话已结束')
     # 批次 DR：终态落地后按 sessionId 补杀节点侧持锁 kimi（幂等；否则锁
-    # 残留，接回即 "in use"——fork 与直接接管都认这把锁）。
-    if task.get('sessionId'):
+    # 残留，接回即 "in use"——fork 与直接接管都认这把锁）。接回失败的任务
+    # 可能还没写下 sessionId，用原始 kimiSessionId 兜底（反馈 db1a1f25）。
+    nodeSession = task.get('sessionId') or task.get('kimiSessionId') or ''
+    if nodeSession:
         from modules.agent_nodes import shutdownNodeSession
-        shutdownNodeSession(task.get('node') or 'local', task['sessionId'])
+        if not shutdownNodeSession(task.get('node') or 'local', nodeSession):
+            log.info('close %s: node session %s not released', taskId,
+                     nodeSession[:20])
     # close 语义：返回终态（已 cancel 的保持 cancelled）
     payload = {'ok': True, 'status': task.get('status')}
     if forced:

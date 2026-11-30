@@ -52,12 +52,14 @@ _REQUIRED = {'impl': ('summary', 'commit', 'tests'),
 
 # ---------------------------------------------------------------- front 侧
 
-def localMcpServers(mcp_servers, sid, port, token):
+def localMcpServers(mcp_servers, sid, port, token, session_token=''):
     """把 hub 注入的 deskport MCP 条目改写到本机 front 的按会话端点。
 
     匹配按名字（deskport）或 url 尾巴（/api/mcp）——hub 的注入形状随版本
-    微调过，两个条件任一命中就改写，不漏。令牌头换成 front 自己的
-    （_authed 认 X-Agent-Token）；无令牌的 front 清空（_authed 放行）。
+    微调过，两个条件任一命中就改写，不漏。X-Agent-Token 是 front 的共享
+    认证；X-Deskport-Session-Token（新会话才有）把提交能力绑到这一条
+    会话链——front /mcp 校验它，持共享令牌的别的进程不能代提交
+    （反馈 415ffdb8②）。存量会话无此头，走兼容并记 WARN。
     """
     out = []
     for entry in mcp_servers or []:
@@ -66,8 +68,11 @@ def localMcpServers(mcp_servers, sid, port, token):
                 str(item.get('name') or '') == MCP_SERVER_NAME
                 or str(item.get('url') or '').endswith('/api/mcp')):
             item['url'] = 'http://127.0.0.1:%d/api/sessions/%s/mcp' % (port, sid)
-            item['headers'] = [{'name': 'X-Agent-Token', 'value': token}] \
-                if token else []
+            headers = [{'name': 'X-Agent-Token', 'value': token}] if token else []
+            if session_token:
+                headers.append({'name': 'X-Deskport-Session-Token',
+                                'value': session_token})
+            item['headers'] = headers
         out.append(item)
     return out
 

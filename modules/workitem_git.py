@@ -180,6 +180,12 @@ def worktreeRemove(repo, worktree):
         log.info('worktree remove skipped %s: %s', worktree, e)
 
 
+def indexDirty(worktree):
+    """暂存区是否有改动（实施交付前闸门，反馈 e42169d5）。"""
+    code, _out = run(worktree, ['diff', '--cached', '--quiet'], check=False)
+    return code != 0
+
+
 def mergeMain(worktree, mainBranch):
     """验收前同步（§2b）：在工作项 worktree 里 git merge <mainBranch>。
 

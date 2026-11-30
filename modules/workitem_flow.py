@@ -41,6 +41,15 @@ def processImplResult(wi, task):
         actual = workitem_git.diffFiles(worktree, base)
         if actual:
             wi['footprintActual'] = actual
+    # 交付前暂存区必须干净（反馈 e42169d5：HEAD 仍是旧基点，但 index/
+    # 工作区被刷成后续 master 内容——merge 会把 main 改动以本分支提交
+    # 形式夹带，污染审查 diff）。fail-closed：交主管处理，不猜。
+    if workitem_git.indexDirty(worktree):
+        core._toJudgment(wi, '实施交付前工作树有已暂存改动（HEAD %s）：'
+                         '平台暂停同步 main，避免把 main 内容以本分支提交形式夹带。'
+                         '请先 git reset --mixed HEAD 或提交后再继续。' % target[:12],
+                         frm=workitem_state.IMPLEMENTING)
+        return
     # 验收前先同步 main（§2b）：有冲突发回实施任务解决（算一次 attempt）
     ok, out = workitem_git.mergeMain(worktree,
                                      project.get('mainBranch') or 'main')

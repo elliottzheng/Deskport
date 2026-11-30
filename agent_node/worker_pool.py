@@ -57,6 +57,8 @@ class WorkerPool:
         data = json.dumps(body, ensure_ascii=False).encode('utf-8') \
             if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
+        if info.get('httpToken'):
+            req.add_header('X-Worker-Token', info['httpToken'])
         if data is not None:
             req.add_header('Content-Type', 'application/json')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

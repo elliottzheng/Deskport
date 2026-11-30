@@ -146,24 +146,35 @@ def startSession(client, task):
     try:
         return client.start(session_id=task.get('sessionId') or None)
     except Exception as e:
+        text = str(e)
         # 'in use' 两种来路：kimi 侧持锁（原文 in use）与节点拒绝接管回合
         # 在跑的会话（2026-11-30 反馈 e370809f，节点侧新加的守卫）
-        if 'in use' not in str(e) or not getattr(client, 'kimi_session_id', ''):
-            raise
-        # 杀的目标用本次续接的 sessionId（节点复用分支就是按它找到那个
-        # busy worker 的）；fork 接回后 client.kimi_session_id 是原始会话，
-        # 按它杀会落空（反馈 a50d0200 同款错位）
-        target = str(task.get('sessionId') or '') \
-            or getattr(client, 'kimi_session_id', '')
-        ensureSessionFree(task.get('node') or 'local', target,
-                          excludeTaskId=task.get('id') or '')
-        try:
-            return client.start(session_id=task.get('sessionId') or None)
-        except Exception as retry:
-            if 'in use' not in str(retry):
-                raise
-            raise _holdersError(
-                target,
-                holdersOf(target, task.get('id') or '',
-                          includeClosed=True),
-                retry)
+        if 'in use' in text and getattr(client, 'kimi_session_id', ''):
+            # 杀的目标用本次续接的 sessionId（节点复用分支就是按它找到那个
+            # busy worker 的）；fork 接回后 client.kimi_session_id 是原始会话，
+            # 按它杀会落空（反馈 a50d0200 同款错位）
+            target = str(task.get('sessionId') or '') \
+                or getattr(client, 'kimi_session_id', '')
+            ensureSessionFree(task.get('node') or 'local', target,
+                              excludeTaskId=task.get('id') or '')
+            try:
+                return client.start(session_id=task.get('sessionId') or None)
+            except Exception as retry:
+                if 'in use' not in str(retry):
+                    raise
+                raise _holdersError(
+                    target,
+                    holdersOf(target, task.get('id') or '',
+                              includeClosed=True),
+                    retry)
+        # 会话被僵尸锁占用：直接 load 超时。续接场景改用 fork 当前会话副本
+        # （换一把锁，保留当前工作；首次接手已经 fork 过，不重复）——反馈
+        # fea5a8fb/db1a1f25：主管侧没有 fork 选项，只能干等 60s。
+        if '会话加载超时' in text and '占用' in text \
+                and task.get('sessionId') and getattr(client, 'node_name', ''):
+            source = str(task.get('sessionId') or '')
+            log.info('startSession 会话被占用，fork 当前会话接手: %s', source[:20])
+            client.kimi_session_id = source
+            client.fork = True
+            return client.start(session_id=None)
+        raise

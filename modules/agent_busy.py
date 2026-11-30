@@ -123,6 +123,11 @@ class BusyPromptMixin:
         """节点会话是否仍在执行回合；查询失败按"不在跑"处理（走定时重试）。"""
         return self._queryRunning() is True
 
+    def sessionRunningStrict(self):
+        """节点 running 三态（True/False/None）。调用方不能把查询失败
+        （None）当成空闲——反馈 deb5de03：waiting 直 wake 前先问节点。"""
+        return self._queryRunning()
+
     def _queryRunning(self):
         """节点会话 running 三态：True/False；查询失败或非 200 返回 None。
 

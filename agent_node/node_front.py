@@ -112,6 +112,7 @@ class WorkerRegistry:
                 'model': str(item.get('model') or ''),
                 'kimiSessionId': item.get('kimiSessionId'),
                 'mcpKey': item.get('mcpKey') or sid,
+                'mcpToken': item.get('mcpToken') or '',
                 'createdAt': item.get('createdAt') or nowMs(),
                 'lastActive': item.get('lastActive') or nowMs(),
                 'running': False, 'dead': True, 'exitCode': None,
@@ -207,17 +208,20 @@ class WorkerRegistry:
                     if stale:
                         self._save()
         sid = uuid.uuid4().hex[:12]
-        # MCP URL 键对同一 kimi 会话稳定：换 worker 不换 URL——session/load
-        # 只在 URL 与建会话一致时保留工具（反馈 2fe63903 实测：换 URL 即丢 submit_result）
-        mcp_key = next((s['sid'] for s in self._sessions.values()
-                        if s.get('kimiSessionId') == (kimi_session_id
-                                                      or resume_session_id)), sid)
+        # MCP URL 键对同一 kimi 会话稳定：换 worker 不换 URL（反馈 2fe63903：URL 变即丢 submit_result）
+        mcp_key, mcp_token = sid, uuid.uuid4().hex
+        if kimi_session_id or resume_session_id:
+            for s in self._sessions.values():
+                if s.get('kimiSessionId') == (kimi_session_id or resume_session_id):
+                    mcp_key, mcp_token = s['sid'], s.get('mcpToken') or ''
+                    break
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                 'model': model, 'effort': str(effort or '').strip(),
-                'kimiSessionId': kimi_session_id,
-                'fork': bool(fork), 'expects': str(expects or '').strip(),
+                'kimiSessionId': resume_session_id or kimi_session_id,
+                'fork': bool(fork) and not resume_session_id,
+                'httpToken': uuid.uuid4().hex, 'expects': str(expects or '').strip(),
                 'mcpServers': _localMcpServers(mcp_servers, mcp_key, self.port,
-                                               self.token)}
+                                               self.token, mcp_token)}
         if spec['expects'] and mcp_servers \
                 and not any(isinstance(e, dict)
                             and str(e.get('url') or '').endswith('/mcp')
@@ -245,7 +249,7 @@ class WorkerRegistry:
         port = self.pool.readPort(sid) or {}
         entry = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                  'model': model, 'kimiSessionId': payload.get('kimiSessionId'),
-                 'mcpKey': mcp_key,
+                 'mcpKey': mcp_key, 'mcpToken': mcp_token,
                  'createdAt': nowMs(), 'lastActive': nowMs(),
                  'running': False, 'dead': False, 'exitCode': None,
                  'seq': 0, 'archived': False,
@@ -288,7 +292,7 @@ class WorkerRegistry:
         return {k: s.get(k) for k in
                 ('sid', 'cwd', 'mode', 'title', 'model', 'kimiSessionId',
                  'createdAt', 'lastActive', 'running', 'dead', 'exitCode',
-                 'seq', 'archived', 'mcpKey')}
+                 'seq', 'archived', 'mcpKey', 'mcpToken')}
 
     def get(self, sid):
         with self._lock:

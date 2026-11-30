@@ -357,6 +357,12 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
         for pattern, label in ENV_DUMP_RES:   # 反馈 f10b6e05：env-dump 一律 ask
             if pattern.search(cmdNoHeredoc):
                 return 'ask', 'danger:' + label
+        # 敏感路径按未剥引号原文先查——引号里的路径会被 stripped 剥掉，
+        # 若等 segments 才查，allowCommands:^ 会先放行（反馈 415ffdb8：
+        # cat "/.../deskport-agent-node/x.py" 实测绕过）。heredoc 已在
+        # cmdNoHeredoc 阶段剥除，不会把文档内容当命令。
+        if any(r.search(cmdNoHeredoc) for r in SENSITIVE_FILE_RE):
+            return 'ask', 'deny:sensitive-file'
         stripped = STRIP_DQ.sub('', STRIP_SQ.sub('', cmdNoHeredoc))
         for exempt in REDIRECT_EXEMPT:
             stripped = stripped.replace(exempt, '')
@@ -393,8 +399,6 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
                 return 'ask', 'danger:xargs'
         if any(r.search(seg) for seg in segments for r in denyRes):
             return 'ask', 'deny:command'
-        if any(r.search(seg) for seg in segments for r in SENSITIVE_FILE_RE):
-            return 'ask', 'deny:sensitive-file'
     else:
         # 非命令工具（Read/Edit/Grep 等）：路径参数命中敏感文件同样 ask
         argsText = args if isinstance(args, str) \

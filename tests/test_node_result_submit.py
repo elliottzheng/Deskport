@@ -105,8 +105,10 @@ def test_create_spec_carries_expects_and_rewritten_mcp(tmp_path, monkeypatch):
     assert spawned['spec']['expects'] == 'impl'
     assert spawned['spec']['mcpServers'][0]['url'] == \
         'http://127.0.0.1:8622/api/sessions/%s/mcp' % spawned['sid']
-    assert spawned['spec']['mcpServers'][0]['headers'] == \
-        [{'name': 'X-Agent-Token', 'value': 'node-tok'}]
+    headers = spawned['spec']['mcpServers'][0]['headers']
+    assert headers[0] == {'name': 'X-Agent-Token', 'value': 'node-tok'}
+    assert headers[1]['name'] == 'X-Deskport-Session-Token'
+    assert len(headers[1]['value']) == 32
 
 
 def test_create_takes_pending_results_of_same_kimi_session(tmp_path,
@@ -229,3 +231,66 @@ def test_worker_mcp_verify_schema(tmp_path):
                                                       'target': 'abc1234'}}})
     assert bad['result']['isError'] is True and 'verdict' in \
         bad['result']['content'][0]['text']
+
+
+# ---------------------------------------------------------------- worker HTTP 认证（反馈 415ffdb8②）
+
+def test_worker_http_requires_token(tmp_path):
+    """worker /mcp 不能绕过 front：每 worker HTTP 令牌，X-Worker-Token
+    缺失/错误 401，正确 200。旧 spec 无令牌仍兼容（_authed 放行）。"""
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    import worker_main
+
+    data_dir = str(tmp_path / 'data')
+    os.makedirs(os.path.join(data_dir, 'workers'), exist_ok=True)
+    session = _StubSession('s-auth', '/tmp', 'auto', 'kimi')
+    session.dead = False
+    handler = worker_main._makeHandler(session, worker_main._State(),
+                                       data_dir, 's-auth', 'impl', 'worker-secret')
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = 'http://127.0.0.1:%d/health' % server.server_address[1]
+    try:
+        try:
+            urllib.request.urlopen(url, timeout=5)
+            assert False, '无令牌必须 401'
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+        req = urllib.request.Request(url, headers={'X-Worker-Token': 'worker-secret'})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+    finally:
+        server.shutdown()
+
+
+def test_worker_request_sends_http_token(tmp_path, monkeypatch):
+    """front→worker 的普通请求从 .port 取 httpToken 带上。"""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import worker_pool
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get('X-Worker-Token'))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{}')
+
+        def log_message(self, fmt, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        pool = worker_pool.WorkerPool('kimi', str(tmp_path))
+        monkeypatch.setattr(pool, 'readPort', lambda sid: {
+            'port': server.server_address[1], 'httpToken': 'tok-worker'})
+        status, _data = pool.workerRequest('s1', 'GET', '/health')
+        assert status == 200 and seen == ['tok-worker']
+    finally:
+        server.shutdown()

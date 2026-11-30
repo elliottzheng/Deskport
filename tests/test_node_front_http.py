@@ -110,11 +110,13 @@ def frontHttp(tmp_path, monkeypatch):
     server.shutdown()
 
 
-def _req(port, method, path, body=None, token='tok-http'):
+def _req(port, method, path, body=None, token='tok-http', extra=None):
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request('http://127.0.0.1:%d%s' % (port, path), data=data,
                                method=method)
     r.add_header('X-Agent-Token', token)
+    for k, v in (extra or {}).items():
+        r.add_header(k, v)
     if data:
         r.add_header('Content-Type', 'application/json')
     try:
@@ -234,3 +236,57 @@ def test_live_sid_resolves_mcp_key_to_live_worker(frontHttp):
     assert front_http._liveSid('s-old') == 's-new'
     assert front_http._liveSid('s-new') == 's-new'
     assert front_http._liveSid('s-gone') == 's-gone'   # 查不到原样返回
+
+
+def test_front_http_mcp_requires_session_token(frontHttp):
+    """反馈 415ffdb8②：新会话的 /mcp 必须带匹配的每会话令牌；共享 front
+    令牌不够，避免别的进程代任务提交。"""
+    import front_http
+
+    class FakeMgr:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, sid):
+            return {'sid': sid, 'archived': False, 'mcpToken': 'session-secret'}
+
+        def list(self):
+            return []
+
+        def workerRequest(self, sid, method, suffix, body=None, timeout=30):
+            self.calls.append(sid)
+            return 200, {'result': {'ok': True}}
+
+    mgr = FakeMgr()
+    front_http.bind(mgr, 'tok-http', None)
+    path = '/api/sessions/s1/mcp'
+    body = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
+    status, _ = _req(frontHttp.port, 'POST', path, body)
+    assert status == 403 and not mgr.calls
+    status, _ = _req(frontHttp.port, 'POST', path, body,
+                     extra={'X-Deskport-Session-Token': 'wrong'})
+    assert status == 403 and not mgr.calls
+    status, out = _req(frontHttp.port, 'POST', path, body,
+                       extra={'X-Deskport-Session-Token': 'session-secret'})
+    assert status == 200 and out['result'] == {'ok': True}
+    assert mgr.calls == ['s1']
+
+
+def test_front_http_mcp_legacy_session_still_accepts(frontHttp):
+    """存量会话无 mcpToken：保持兼容（硬切会打断活跃任务的提交），记 WARN。"""
+    import front_http
+
+    class FakeMgr:
+        def get(self, sid):
+            return {'sid': sid, 'archived': False}
+
+        def list(self):
+            return []
+
+        def workerRequest(self, sid, method, suffix, body=None, timeout=30):
+            return 200, {'result': {'ok': True}}
+
+    front_http.bind(FakeMgr(), 'tok-http', None)
+    status, out = _req(frontHttp.port, 'POST', '/api/sessions/s1/mcp',
+                       {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+    assert status == 200 and out['result'] == {'ok': True}

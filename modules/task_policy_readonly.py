@@ -89,8 +89,11 @@ STRIP_QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'')
 # R5-2 内建 deny：读中枢配置/令牌文件的调用一律 ask——命中即 ask，独立于
 # 调用方 denyCommands（policy 写了 allowCommands 也压不过它）。模式：
 # 中枢/成员 config.json、.agent-token / agent_node_token 类令牌文件、
-# 本机 node 令牌 ~/.deskport-agent-node/token
+# 本机 node 令牌 ~/.deskport-agent-node/token；2026-11-30 反馈 415ffdb8：
+# 节点代码/数据/令牌整个目录对执行方默认拒绝（Read/Grep/Bash/Write 都不
+# 走只读放行）——目录边界匹配，deskport-agent-node-evil 不误伤。
 SENSITIVE_FILE_RE = tuple(re.compile(p, re.I) for p in (
+    r'(?:^|[/\\])\.?deskport-agent-node(?:[/\\]|$)',
     r'config\.json',
     r'\.agent[_-]?token',
     r'agent[_-]?node[_-]?token',
