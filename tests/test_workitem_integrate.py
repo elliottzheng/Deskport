@@ -20,7 +20,7 @@ import config as configMod
 from modules import events as eventsMod
 from modules import workitem_git, workitem_integrate, workitem_pipeline
 from modules import workitem_projects, workitem_state, workitem_store
-from modules import tasks_store as store
+from modules import task_result, tasks_store as store
 from modules.tasks_store import TaskRepository
 from modules import (leads_store, workitem_actions, workitem_setup,
                     workitem_watch)
@@ -208,4 +208,54 @@ def test_integrating_task_ended_goes_to_judgment(env, monkeypatch):
     assert wi['state'] == workitem_state.NEEDS_JUDGMENT
     assert wi['judgmentFrom'] == workitem_state.INTEGRATING
     assert 'failed' in (wi.get('judgmentReason') or '')
+    workitem_actions.decide(wid, 'cancel')
+
+
+def test_integrating_impl_result_resumes_flow(env, monkeypatch):
+    """反馈 3bf99b22：集成阶段冲突解决并交付结果 → 回流到实施流。
+
+    旧行为没人消费：工作项干停 integrating、lastImplCommit 不更新、不重新
+    集成、decide 全 409（wi-bf9f4d 冲突已解决 40 分钟无进展）。
+    """
+    stub = Stub(env)
+    stub.install(monkeypatch)
+    project = _project(env.tmp)
+    payload, _code = workitem_setup.create({
+        'projectId': 'p1', 'title': '冲突已解决', 'specText': 'x',
+        'implModel': IMPL_MODEL, 'verifyModel': VERIFY_MODEL,
+        'footprint': ['*.py']})
+    wid = payload['workItem']['id']
+    wi = workitem_store.repo.get(wid)
+    old = wi['implTask']
+    with env.repo.lock:
+        t = env.repo.get(old)
+        t['status'] = 'closed'
+        env.repo.save()
+    workitem_state.transition(wi, workitem_state.VERIFYING, '去验收')
+    workitem_state.transition(wi, workitem_state.INTEGRATING, '主管决定直接集成')
+    wi = workitem_store.repo.get(wid)
+    assert workitem_actions.handoff(wi, '同步冲突返工') is True
+    wi = workitem_store.repo.get(wid)
+    new = wi['implTask']
+    assert wi['integrateImplTask'] == new
+    # 冲突解决并交付（主管代交也算交付：结果在卡上）
+    worktree = wi['worktree']
+    with open(os.path.join(worktree, 'b.py'), 'w', encoding='utf-8') as f:
+        f.write('b = 1\n')
+    workitem_git.run(worktree, ['add', '-A'])
+    workitem_git.run(worktree, ['commit', '-m', 'conflict resolved'])
+    task = env.repo.get(new)
+    payload2, code = task_result.submit(task, {
+        'summary': '冲突已解决', 'commit': workitem_git.head(worktree),
+        'branch': wi['branch'],
+        'tests': {'passed': 1, 'failed': 0, 'skipped': 0}}, via='test')
+    assert code == 200, payload2
+    # 巡检第一拍：回 implementing；第二拍：消化结果（建验收任务）
+    workitem_watch.sweep()
+    wi = workitem_store.repo.get(wid)
+    assert wi['state'] != workitem_state.INTEGRATING, '交付后不能干停集成态'
+    workitem_watch.sweep()
+    wi = workitem_store.repo.get(wid)
+    assert wi.get('lastImplCommit'), '结果应被消化（lastImplCommit 更新）'
+    assert wi.get('verifyTasks'), '应进入验收'
     workitem_actions.decide(wid, 'cancel')

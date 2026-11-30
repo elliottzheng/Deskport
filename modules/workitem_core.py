@@ -62,6 +62,11 @@ def _implTask(wi):
     return store.repo.get(wi.get('implTask') or '') if wi.get('implTask') else None
 
 
+def taskOf(taskId):
+    """按 id 取任务卡（供流水线各 tick 用；本模块已持 tasks_store）。"""
+    return store.repo.get(taskId) if taskId else None
+
+
 def _verifyTask(wi):
     tasks = [t for t in (wi.get('verifyTasks') or [])
              if store.repo.get(t) is not None]

@@ -45,7 +45,33 @@ def _tickOneBody(wi):
         _implTick(wi)
     elif state == workitem_state.VERIFYING:
         _verifyTick(wi)
-    # integrating：集成作业线程驱动；needs_judgment：等主管
+    elif state == workitem_state.INTEGRATING:
+        _integratingTick(wi)
+    # needs_judgment：等主管
+
+
+def _integratingTick(wi):
+    """集成阶段冒出的实施任务（同步冲突返工 / continue 接回）交付了结果：
+    回 implementing，让正常流水线消费（processImplResult → 验收 → 再集成）。
+
+    旧行为没人消费：工作项干停在 integrating、lastImplCommit 不更新、
+    不重新集成、decide 全 409——主管只能干等（反馈 3bf99b22：wi-bf9f4d
+    冲突已解决 40 分钟无进展）。只认本阶段新派的任务（integrateImplTask），
+    结果没被消化过才动，消化过的不回头（无循环）。
+    """
+    tid = wi.get('integrateImplTask') or ''
+    if not tid:
+        return                  # 本阶段没派过任务：集成作业线程驱动
+    task = core.taskOf(tid)
+    if task is None or not task.get('result'):
+        return
+    if core._resultCount(task) <= core._seen(wi, task):
+        return                  # 已消化过：不重复回跳
+    err = workitem_state.transition(wi, workitem_state.IMPLEMENTING,
+                                    '集成阶段冲突已解决，回到实施流',
+                                    task=tid)
+    if not err:
+        core._save(wi)
 
 
 def _implTick(wi):
