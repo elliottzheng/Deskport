@@ -1,14 +1,11 @@
 {
-  "title": "安全批：事件流密钥打码 + 单条事件清除（反馈 f10b6e05 收尾）",
+  "title": "排期批：终端主机地址副行 + 事件脱敏/清除已上线",
   "urgency": "normal",
   "restart": "full",
-  "summary": "反馈 f10b6e05 的后半段：①写时模式脱敏——键名像凭据（secret/token/password/api key/credential/private key）且值≥8 的赋值/JSON 形态与 PEM 私钥块，在事件落卡前打码（容器 SERVICE_SECRET 明文进流的那类）；键名不像的一律放过，不误伤正常输出。②处理端「清除单条事件」——POST /api/tasks/<id>/events/<seq>/redact（仅网页会话，智能体 403），落 event_redact 补丁行（jsonl 只追加），内存窗口即打码，重启回填与按 seq 读取照旧生效。",
+  "summary": "排期项执行：①终端左侧主机列表加地址副行（user@host:port）——名字起得像时也能区分是哪台机器（反馈 b7a12cb9）；②反馈 f10b6e05 收尾（事件流密钥打码 + 单条事件清除）已在上一批上线；③i7/XMU 已推送并应用最新 build；④GitHub 推送仍因网络不通未完成。",
   "changes": [
-    "sensitive_values：SECRET_ASSIGN_RE/PEM_RE 模式层接入 redactText（tool/tool_result/assistant/permission_request/result 四类事件写时生效）",
-    "task_events：PATCH_TYPES 扩到 event_redact；_applyPatch 打码目标事件的 text/args；readLogTailWithPatches/eventBySeq 认新补丁",
-    "tasks_store：redactEvent(task, seq, by)——补丁行 + 内存即打码 + redactedSeqs 记账",
-    "tasks_api：POST /api/tasks/<id>/events/<seq>/redact（处理者独有；审计 events.log）",
-    "测试：模式正反例 10 条 + 清除/403/回存/读取不见原文；全量 1726 passed（1 例存量失败 test_task_cwd）"
+    "ssh-ui.js：主机按钮加 .upload-host-addr 副行（hostAddr：user@host[:port]，22 省略）；terminal-controls.css 配 flex-wrap 与副行样式",
+    "前端检查：JS 单测 20 文件 OK，frontend 0 errors"
   ],
   "commits": []
 }

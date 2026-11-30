@@ -32,6 +32,12 @@ const SSHUI = (function () {
     // ------------------------------------------------------------------
     // 主机列表 / 表单
     // ------------------------------------------------------------------
+    function hostAddr(h) {
+        const user = h.user ? h.user + '@' : '';
+        const port = h.port && h.port !== 22 ? ':' + h.port : '';
+        return user + (h.host || '') + port;
+    }
+
     async function renderHosts() {
         const data = await api('/api/ssh/hosts');
         hosts = data.hosts || [];
@@ -44,6 +50,10 @@ const SSHUI = (function () {
             btn.innerHTML =
                 Icons.svg('terminal') +
                 '<span class="host-name">' + escapeHtml(h.name) + '</span>' +
+                // 副行给地址（反馈 b7a12cb9：左侧远程无法区分是哪台机器——
+                // 名字起得像时（ai-xmyz / ai-xmyz-old）只看名字分不出）
+                '<span class="upload-host-addr">' +
+                escapeHtml(hostAddr(h)) + '</span>' +
                 (h.favorite ? '<span class="host-fav">' + Icons.svg('star') + '</span>' : '');
             btn.addEventListener('click', () => connectHost(h));
             btn.addEventListener('contextmenu', (e) => {
