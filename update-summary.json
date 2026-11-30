@@ -11,5 +11,8 @@
     "远端项目仓库内 specPath 节点读回；wi --spec-text/--spec MSYS 还原/wi cancel",
     "测试：反馈 50 passed（含撤销回归）；提交面 7 例；全量 1700+"
   ],
-  "commits": []
+  "commits": [
+    "1761649",
+    "HEAD"
+  ]
 }
