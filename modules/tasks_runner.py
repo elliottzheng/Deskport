@@ -505,6 +505,10 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
         # 也走它，start() 内直接喂）
         client.expects = task.get('expects') or ''
         client.on_result = lambda event: handleNodeResult(task, event)
+        if resume:
+            # 续接前清节点上的孤儿回合（反馈 25ce93fe：hub 重启后旧 turn
+            # 还在跑，新会话 attach 上去一直「上一轮仍在执行」直到持续忙失败）
+            session_adopt.clearOrphanTurn(client, task)
         sid = session_adopt.startSession(client, task)
         with store.repo.lock:
             task['sessionId'] = sid

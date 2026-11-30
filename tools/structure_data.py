@@ -31,6 +31,7 @@ LEGACY = {
     'tests/test_agent_api.py': 611,               # 智能体 API 回归集
     'tests/test_r47_remote_adopt.py': 481,        # R47 远端 adopt 回归集
     'tests/test_files_federation.py': 415,        # 2026-11-30 +15=成员文件夹 ZIP 守卫用例（反馈 ac124375）
+    'tests/test_r_resume_busy.py': 431,   # 2026-11-30 +31=孤儿回合清理回归（反馈 25ce93fe）
     'tests/test_leads_inbox_store.py': 434,   # 2026-11-30 +32=failure 落定用例（反馈 c8ab80c6）
     'tests/test_tasks_api.py': 1620, 'tests/test_leads_escalation.py': 481, 'tests/test_task_policy.py': 559, 'tests/test_task_persist_restart.py': 450,  # inbox_store：11-15 合并 A 与 V 后 402，下次改先拆｜tasks_api：任务 API 回归集（面最大）；11-14 +15=P0-1 闸门、+12=wait 超时 leapfrog 修复回归（含三个存量测试改新契约）；+39=wait timeout 0/负数老契约回归（P3b 退回整改）｜leads_escalation：审批上交主管回归集，11-15 +58=escalation 落定（resolved 不计未读/L1 不提醒/grace 不上交 + inbox resolved 字段）；2026-11-30 +6=escalation 幂等回归（反馈 6f821d81）｜task_policy：审批边界回归集，11-15 合并 main（拆出 task_policy_pipe/readonly）后 506：L5 按名字杀进程正反例（含 //IM 双斜杠与 Get-Process 管道返工用例）；2026-11-30 +53=env-dump 与 secret 路径正反例（反馈 f10b6e05）｜persist_restart：批 PS1 新建（378 行）；2026-11-15 +72=批 PS2：开句柄失败两例先关句柄再注入（长开句柄后 open 只在首写/句柄作废后发生）+ 新增 6c 写中途失败作废句柄、重试与恢复
 }

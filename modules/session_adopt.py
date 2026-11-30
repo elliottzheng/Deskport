@@ -80,6 +80,39 @@ def ensureSessionFree(nodeName, kimiSessionId, excludeTaskId='', waitSec=None):
         time.sleep(waitSec)
 
 
+def clearOrphanTurn(client, task):
+    """续接前清掉节点上的孤儿回合（2026-11-30 反馈 25ce93fe）。
+
+    hub 重启/会话线程猝死后，节点侧重启前那个 turn 还在跑——它可能永久
+    卡在等一个随旧 hub 一起死掉的审批决策。续接会话 attach 上去就是
+    「节点上一轮仍在执行」，一路等到「节点会话持续忙」失败（今天多次，
+    213–882 秒）。续接 = hub 侧没有在飞回合——节点上还跑着的 turn 定义
+    上就是孤儿：先杀再接，别让新会话撞一个永远不会停的旧回合。kimi 会话
+    在磁盘上持久，杀掉进程锁后 session/load 照常回放历史，不丢产出。
+    """
+    node = str(getattr(client, 'node_name', '') or '').strip()
+    kid = str(task.get('kimiSessionId') or '').strip()
+    if not node or not kid:
+        return                      # 本机 stdio / 没有既有会话：无从谈起
+    from modules import agent_nodes
+    entry = agent_nodes.findNode(node)
+    if entry is None:
+        return
+    try:
+        status, data = agent_nodes.nodeRequest(entry, 'GET', '/api/sessions',
+                                               timeout=10)
+    except Exception:
+        return                      # 问不到节点：不挡续接，startSession 自己会报
+    if status != 200 or not isinstance(data, dict):
+        return
+    for item in data.get('sessions') or []:
+        if not isinstance(item, dict) or item.get('kimiSessionId') != kid:
+            continue
+        if item.get('running') and not item.get('dead'):
+            agent_nodes.shutdownNodeSession(node, kid)
+        return
+
+
 def startSession(client, task):
     """会话线程的 client.start() 包装：遇节点 "in use"（残留持锁进程）→
     按未关闭占用判定清场（经节点结束会话）后重试一次；仍失败 → 抛错点名

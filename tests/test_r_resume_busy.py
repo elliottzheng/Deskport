@@ -45,12 +45,23 @@ class FakeNode:
         self.running = True
         self.cancels = 0
         self.permissions = []    # (requestId, optionId)
+        self.deleted = ''        # clearOrphanTurn 杀掉的 sid/kimiSessionId
         self.lock = threading.Lock()
 
     def request(self, node, method, path, payload=None, timeout=30):
         if method == 'POST' and path == '/api/sessions':
             return 200, {'sid': 'sn1', 'kimiSessionId': 'k1',
                          'attachSeq': 0, 'replayCount': 0}
+        if method == 'GET' and path == '/api/sessions':
+            # clearOrphanTurn 的孤儿回合探测（反馈 25ce93fe）
+            with self.lock:
+                running = self.running
+            return 200, {'sessions': [
+                {'sid': 'sn1', 'kimiSessionId': 'k1', 'running': running,
+                 'dead': False}]}
+        if method == 'DELETE' and path.startswith('/api/sessions/'):
+            self.deleted = path.rsplit('/', 1)[-1]
+            return 200, {'ok': True}
         if method == 'GET' and path.startswith('/api/sessions/'):
             with self.lock:
                 running = self.running
@@ -94,15 +105,19 @@ def env(tmp_path, monkeypatch):
     return SimpleNamespace(client=app.test_client(), repo=repo, tmp=tmp_path)
 
 
-def startResume(env, monkeypatch, fake, firstMessage=FOLLOWUP):
+def startResume(env, monkeypatch, fake, firstMessage=FOLLOWUP, kimiSession=''):
     """建任务 + 用真 RemoteAcpClient（product 的 on_status 接线）起 resume
-    会话线程。返回 (task, holder)。"""
+    会话线程。返回 (task, holder)。kimiSession：给卡预置 kimiSessionId
+    （clearOrphanTurn 的孤儿回合探测要用，反馈 25ce93fe）。"""
     resp = env.client.post('/api/tasks', headers=H,
                            data=json.dumps({'prompt': '做点事'}),
                            content_type='application/json')
     tid = resp.get_json()['task']['id']
     with env.repo.lock:
         task = env.repo.get(tid)
+        if kimiSession:
+            task['kimiSessionId'] = kimiSession
+            env.repo.save()
     holder = {}
     monkeypatch.setattr(nodesMod, 'findNode',
                         lambda name: {'name': name, 'url': 'http://fake'})
@@ -396,3 +411,21 @@ def test_resume_clears_ended_at(env, monkeypatch):
     assert resumed.get('endedAt') == 0, '续接后 endedAt 必须清零'
     assert resumed.get('status') == 'running'
     env.client.post('/api/tasks/%s/close' % tid, headers=H)
+
+
+def test_resume_clears_orphan_turn_on_node(env, monkeypatch):
+    """反馈 25ce93fe：续接前清掉节点上的孤儿回合。
+
+    hub 重启后节点侧重启前的 turn 还在跑（可能卡在随旧 hub 死掉的审批），
+    新会话 attach 上去一直「上一轮仍在执行」直到持续忙失败。续接 = hub
+    没有在飞回合，节点上还跑着的定义上就是孤儿——先杀再接。
+    """
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
+    fake = FakeNode()
+    fake.promptPlan = [202]
+    task, _holder = startResume(env, monkeypatch, fake, kimiSession='k1')
+    # startResume 起的就是 resume 线程：节点报告回合在跑 → 先杀再 attach
+    assert waitFor(lambda: fake.deleted), '续接前应杀掉节点上的孤儿回合'
+    assert fake.deleted == 'k1'
+    assert waitFor(lambda: len(fake.prompts) >= 1), '杀完应照常投递'
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
