@@ -118,22 +118,22 @@ def inputSchema(expects):
                 'summary': _schemaStr('本次交付摘要（≤300 字）'),
                 'commit': _schemaStr('本地 commit（7–40 位十六进制）'),
                 'branch': _schemaStr('分支名（可选）'),
-                'tests': {'type': 'object',
+                'tests': {'type': ['object', 'string'],
                           'properties': {'passed': {'type': 'integer', 'minimum': 0},
                                          'failed': {'type': 'integer', 'minimum': 0},
                                          'skipped': {'type': 'integer', 'minimum': 0}},
                           'required': ['passed', 'failed', 'skipped'],
                           'description': '测试统计（三项都是整数）'},
-                'gates': {'type': 'object',
+                'gates': {'type': ['object', 'string'],
                           'properties': {'structure': {'type': 'string',
                                                         'enum': ['pass', 'fail', 'skipped', '']},
                                          'frontend': {'type': 'string',
                                                       'enum': ['pass', 'fail', 'skipped', '']}},
                           'description': '门禁结果（可选，pass/fail）'},
-                'risks': {'type': 'array',
+                'risks': {'type': ['array', 'string'],
                           'items': _schemaStr('一条风险（≤200 字）'),
                           'description': '风险与未决事项（可选）'},
-                'questions': {'type': 'array',
+                'questions': {'type': ['array', 'string'],
                               'items': _schemaStr('一个需要主管判断的问题'),
                               'description': '需要主管拍板的问题（有内容即表示需要判断）'},
             },
@@ -148,13 +148,13 @@ def inputSchema(expects):
                             'enum': ['pass', 'rework', 'needs_judgment'],
                             'description': '验收结论'},
                 'target': _schemaStr('被验收的 commit（7–40 位十六进制）'),
-                'mustFix': {'type': 'array',
+                'mustFix': {'type': ['array', 'string'],
                             'items': _schemaStr('一个必须修的问题（≤300 字）')},
-                'suggest': {'type': 'array',
+                'suggest': {'type': ['array', 'string'],
                             'items': _schemaStr('一条建议（≤300 字）')},
-                'evidence': {'type': 'array',
+                'evidence': {'type': ['array', 'string'],
                              'items': _schemaStr('一条证据（≤300 字）')},
-                'unverified': {'type': 'array',
+                'unverified': {'type': ['array', 'string'],
                                'items': _schemaStr('一条没验到的点（≤300 字）')},
             },
             'required': ['verdict', 'target'],
@@ -163,7 +163,7 @@ def inputSchema(expects):
         'type': 'object',
         'properties': {
             'summary': _schemaStr('结果摘要（≤300 字）'),
-            'data': {'type': 'object', 'description': '自由补充数据（≤8KB，可选）'},
+            'data': {'type': ['object', 'string'], 'description': '自由补充数据（≤8KB，可选）'},
         },
         'required': ['summary'],
     }
@@ -181,6 +181,31 @@ def _error(mid, code, message):
 def _toolError(mid, text):
     return _result(mid, {'content': [{'type': 'text', 'text': text}],
                          'isError': True})
+
+
+_OBJECT_FIELDS = ('tests', 'gates', 'data')
+_ARRAY_FIELDS = ('risks', 'questions', 'mustFix', 'suggest', 'evidence',
+                 'unverified')
+
+
+def _normalizeArgs(args):
+    """kimi 有时把嵌套对象/数组序列化成 JSON 字符串再发 MCP（反馈
+    7927d68e：schema 在调用前按 object/array 拒）。schema 已允许 string，
+    这里在落盘前还原成对象/数组；解析失败仍交给 _checkArgs 报错。"""
+    out = dict(args)
+    for key in _OBJECT_FIELDS + _ARRAY_FIELDS:
+        value = out.get(key)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            continue
+        if key in _OBJECT_FIELDS and isinstance(parsed, dict):
+            out[key] = parsed
+        elif key in _ARRAY_FIELDS and isinstance(parsed, list):
+            out[key] = parsed
+    return out
 
 
 def handleCall(body, expects, sid, session, data_dir):
@@ -219,6 +244,7 @@ def handleCall(body, expects, sid, session, data_dir):
     arguments = params.get('arguments')
     if not isinstance(arguments, dict):
         return 200, _toolError(mid, 'arguments 必须是 JSON 对象')
+    arguments = _normalizeArgs(arguments)
     errors = _checkArgs(expects, arguments)
     if errors:
         return 200, _toolError(mid, '结果不符合要求，请按字段改后重交：'

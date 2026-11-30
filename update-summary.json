@@ -1,17 +1,16 @@
 {
-  "title": "巡检批 7：节点目录默认拒绝 + 每会话 MCP 凭证 + 活回合消息排队/关闭释放 + 暂存区闸门",
+  "title": "巡检批 8：MCP 嵌套参数字符串兼容 + 返工旧结果不重验 + 长命令前台限制提示",
   "urgency": "normal",
   "restart": "full",
-  "summary": "22 时巡检 6 条反馈（安全 2 条优先 + 会话生命周期 3 条 + 工作树完整性 1 条）。安全：① 执行方因旧会话丢 submit_result，Read/Grep 节点代码、Bash 读 worker spec/node.log、Write 脚本读 token——节点目录对执行方默认拒绝（Read/Grep/Bash/Write 命中即 ask，压过 allowCommands/readonlyRoots/read-only）；并修了引号路径被 stripped 剥掉后 allowCommands:^ 先放行的绕过（敏感路径前移到未剥引号原文判定）。② 新会话每会话随机 MCP 令牌（X-Deskport-Session-Token），front /mcp 校验调用方会话；共享 front 令牌不能代别的会话提交。存量会话无令牌走兼容并 WARN（硬切会打断活跃任务）；共享令牌轮换待存量会话退出后单独做。会话：③ waiting 直 wake 前查节点 running 三态——True/未知都入队走 drain，runner 撞忙等待旧回合，不另起回合（deb5de03）。④ close 终态后优先 sessionId、空时用 kimiSessionId 释放节点会话，失败记日志（db1a1f25）。⑤ 节点新 worker spec 修正：有当前会话 id 就加载当前会话且 fork=False（不再普通任务新开会话/fork 任务重新 fork 原始会话）；加载被占用超时时 hub 自动 fork 当前会话接手（fea5a8fb）。工作树：⑥ 实施交付前暂存区不干净 → needs_judgment，不盲目 merge main；同步提示明确禁止 checkout/restore main -- .（e42169d5）。运维：wi-ca5ef6 的 60540af1 陈旧锁已清（PID 已死），主管已通知可重试。",
+  "summary": "01 时巡检 3 条反馈。① 7927d68e：F3 实施任务连续 4 次 submit_result 报 Invalid args（tests/gates 必须 object、risks/questions 必须 array），执行方称传的就是对象/数组。错误由 kimi 在发 MCP 请求前按 inputSchema 产生；同模型 P3 同一会话能成功，说明嵌套参数形式不稳定（有时被序列化成 JSON 字符串）。修复：node/hub 两份 schema 的嵌套 object/array 字段允许 string 形式，接收端 json.loads 还原后再做权威校验。② 79e3088e：needs_judgment 下主管 rework 后，流水线立刻拿旧 result 再建验收，验返工前旧 commit。修复：rework 标记当前实施 result 已消费；验方正忙时新 target 记 verifyPending，旧结论先不消费，等当前轮结束按新 target 重验；验收结论 target 与当前目标不符即作废。③ 4c212ce7：长命令 >300s 被 Bash 工具自动转后台后整轮结束、后续轮次秒退。平台规则/实施/验收/重验提示明确：前台约 300s，长命令拆短/相关子集，不得把 terminal_check 全量挂前台，未跑项写 unverified/risks。",
   "changes": [
-    "modules/task_policy_readonly.py：SENSITIVE_FILE_RE 增加 deskport-agent-node/.deskport-agent-node 目录边界",
-    "modules/task_policy.py：敏感路径按未剥引号原文前置判定，堵 allowCommands:^ 绕过",
-    "agent_node/mcp_submit.py + node_front.py + front_http.py：新会话每会话 MCP 令牌、front /mcp 校验；存量兼容 WARN",
-    "modules/agent_busy.py + tasks_api.py：waiting 直 wake 前查节点活性，True/未知排队；close 用 kimiSessionId 兜底释放",
-    "modules/session_adopt.py：加载被占用超时自动 fork 当前会话",
-    "agent_node/node_front.py：新 worker 续接加载当前会话（fork=False），不再重新 fork/新开",
-    "modules/workitem_git.py + workitem_flow.py：交付前暂存区闸门；workitem_pipeline.py 同步提示硬化",
-    "测试：安全策略/引号绕过、每会话令牌、消息活性、自动 fork、close 兜底、暂存区闸门等 30+ 例"
+    "agent_node/mcp_submit.py + modules/task_result_mcp.py：嵌套 object/array schema 允许 string",
+    "agent_node/mcp_submit.py + modules/task_result.py：接收端 JSON 反序列化归一化 tests/gates/risks/questions/mustFix/suggest/evidence/unverified/data",
+    "modules/workitem_actions.py：rework 标记旧 result 已消费，避免立即重验旧 commit",
+    "modules/workitem_setup.py + workitem_pipeline.py：验方正忙时记录 verifyPending，旧结论不消费，结束后按新 target 重验",
+    "modules/workitem_flow.py：验收结论 target 与当前目标不符即作废转 judgment",
+    "modules/workitem_prompts.py：300s 前台限制/拆分命令/未验项说明进入实施与验收提示",
+    "测试：MCP schema/归一化 hub+node、rework/verify 绑定 5 例、长命令提示 3 例"
   ],
   "commits": []
 }

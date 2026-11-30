@@ -203,6 +203,11 @@ def decide(wid, action, text='', target=''):
         if not core._beginAttempt(wi):
             return {'error': '返工次数已达上限（%d/%d）'
                              % (wi.get('attempt'), wi.get('maxAttempts'))}, 409
+        # 旧 result 已在上一轮验收/判断中消费：不标记的话流水线下一拍
+        # 会立刻拿旧 commit 再建验收（反馈 79e3088e）
+        impl = core._implTask(wi)
+        if impl is not None:
+            core._markSeen(wi, impl)
         err = workitem_state.transition(wi, workitem_state.IMPLEMENTING,
                                         '主管退回返工：%s' % note[:120],
                                         attempt=wi.get('attempt'))

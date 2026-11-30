@@ -107,6 +107,16 @@ def _verifyTick(wi):
     if task is None:
         core._toJudgment(wi, '验收任务不见了（可能被手工删除），请主管判断')
         return
+    pending = wi.get('verifyPending') or {}
+    if pending.get('taskId') == task.get('id'):
+        if task.get('status') in ('running', 'queued'):
+            return              # 等当前轮结束；旧结论先不消费
+        wi.pop('verifyPending', None)
+        workitem_setup._ensureVerify(wi, core._project(wi),
+                                     pending.get('target') or '',
+                                     pending.get('base') or '')
+        core._save(wi)
+        return
     if task.get('result') and core._resultCount(task) > core._seen(wi, task):
         workitem_flow.processVerdict(wi, task)
         return

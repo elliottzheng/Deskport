@@ -196,7 +196,14 @@ def _ensureVerify(wi, project, target, base):
     vtask = core._verifyTask(wi)
     if vtask is not None and not core._ended(vtask):
         if vtask.get('status') in ('running', 'queued'):
-            return                  # 验方正忙：等它这轮结束再切
+            # 新交付不能丢：验方正忙时记下待重验目标，等它这轮结束由
+            # pipeline 再切（反馈 79e3088e：验收必须绑定具体 commit）
+            meta = wi.setdefault('verifyMeta', {}).setdefault(vtask['id'], {})
+            if meta.get('target') != target:
+                wi['verifyPending'] = {'taskId': vtask['id'],
+                                       'target': target, 'base': base}
+                core._save(wi)
+            return
         try:
             workitem_git.checkoutDetached(verifyWorktree, target)
         except workitem_git.GitError as e:

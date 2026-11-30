@@ -187,3 +187,36 @@ def test_session_token_registered_for_redaction():
         assert sensitive_values.redactText(token) == token   # 旧令牌已注销
     finally:
         task_result_mcp.revokeTask('task-redact')
+
+
+def test_schema_and_validate_accept_stringified_nested_args():
+    """反馈 7927d68e：kimi 有时把对象/数组序列化成字符串，schema 必须
+    放行并在权威校验前还原。"""
+    schema = task_result_mcp._inputSchema('impl')
+    assert schema['properties']['tests']['type'] == ['object', 'string']
+    assert schema['properties']['risks']['type'] == ['array', 'string']
+    args = dict(IMPL_OK,
+                tests=json.dumps(IMPL_OK['tests']),
+                gates=json.dumps({'structure': 'pass'}),
+                risks=json.dumps(['r1']), questions=json.dumps(['q1']))
+    clean, errors = task_result.validate(args, 'impl')
+    assert not errors, errors
+    assert clean['tests'] == IMPL_OK['tests']
+    assert clean['gates'] == {'structure': 'pass'}
+    assert clean['risks'] == ['r1'] and clean['questions'] == ['q1']
+
+
+def test_mcp_call_normalizes_stringified_nested_args(env):
+    login(env.client)
+    tid = newTask(env, 'impl')
+    token = task_result_mcp.issueToken(tid, 'impl')
+    args = dict(IMPL_OK, tests=json.dumps(IMPL_OK['tests']),
+                gates=json.dumps({'structure': 'pass'}),
+                risks=json.dumps(['r1']), questions=json.dumps([]))
+    out = rpc(env, 'tools/call', {'name': 'submit_result', 'arguments': args},
+              token=token).get_json()
+    assert not out['result'].get('isError'), out
+    result = env.repo.get(tid)['result']
+    assert result['tests'] == IMPL_OK['tests']
+    assert result['gates'] == {'structure': 'pass'}
+    assert result['risks'] == ['r1']

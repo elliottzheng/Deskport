@@ -294,3 +294,25 @@ def test_worker_request_sends_http_token(tmp_path, monkeypatch):
         assert status == 200 and seen == ['tok-worker']
     finally:
         server.shutdown()
+
+
+def test_worker_mcp_normalizes_stringified_nested_args(tmp_path):
+    """反馈 7927d68e：node 侧 schema 允许 string，handleCall 落盘前还原。"""
+    from mcp_submit import inputSchema
+    assert inputSchema('impl')['properties']['tests']['type'] == ['object', 'string']
+    session, data_dir, mcp = _workerMcp(tmp_path, 'impl')
+    args = {'summary': '交付', 'commit': 'abc1234',
+            'tests': json.dumps({'passed': 1, 'failed': 0, 'skipped': 0}),
+            'gates': json.dumps({'structure': 'pass'}),
+            'risks': json.dumps(['r1']), 'questions': json.dumps([])}
+    status, called = mcp(None, {'jsonrpc': '2.0', 'id': 3,
+                                'method': 'tools/call',
+                                'params': {'name': 'submit_result',
+                                           'arguments': args}})
+    assert status == 200 and not called['result'].get('isError'), called
+    saved = json.loads(open(os.path.join(data_dir, 'workers',
+                                         's-mcp.result.json'),
+                            encoding='utf-8').read())
+    assert saved['result']['tests'] == {'passed': 1, 'failed': 0, 'skipped': 0}
+    assert saved['result']['gates'] == {'structure': 'pass'}
+    assert saved['result']['risks'] == ['r1']

@@ -13,6 +13,10 @@ NUDGE_TEXT = '继续；不要用工具自带后台任务，前台跑'
 # 平台强制规则（每个实施/验收提示都带；逐条来自 COLLABORATION §2.4）
 PLATFORM_RULES = """【平台强制规则】
 - 不要使用工具自带的后台任务（run_in_background）——服务端会直接拒绝。
+- Bash 前台命令上限约 300s：长命令必须拆成短命令/与本次 diff 相关的子集，
+  不得把 terminal_check 全量挂在前台。超过时限被工具自动转后台会使整轮
+  异常结束、后续轮次秒退；确实未跑的全量项写入 submit_result 的
+  unverified（验收）或 risks（实施），不要硬等。
 - 服务器类进程一律用 nohup … & 后台启动，不许在前台跑。
 - 任何直接 import modules 的脚本，先把 APPDATA 指到自己的临时目录。
 - 只按进程号结束自己启动的进程；禁止按名字批量结束进程。
@@ -81,7 +85,8 @@ def verifyPrompt(wi, project, specPathInTree, target, base, attempt,
         % ((target or '')[:12], (base or '')[:12], (base or '')[:12],
            (target or '')[:12]),
         '【必做四件事】',
-        '1. 机械门禁（原文贴上，不要只写"通过"）：',
+        '1. 机械门禁（原文贴上，不要只写"通过"；预计超过 300s 的命令必须'
+        '拆成短命令/相关子集，未跑项写入 unverified）：',
         '   %s' % gatesCmd,
         '   %s' % testCmd,
         '2. 逐文件读 diff，回答：为什么必要、有无副作用、是否越界。',
@@ -158,7 +163,8 @@ def reverifyMessage(target, base):
     """返工后再验收（复用同一验收会话）：worktree 已切到新 commit。"""
     return ('【重新验收】实施方已按返工清单修改并交付新 commit %s'
             '（验收 worktree 平台已切到它；diff 基线仍为 %s）。'
-            '请按原流程重新验收（门禁 + 全量 + 逐文件读 diff），'
+            '请按原流程重新验收（门禁 + 全量 + 逐文件读 diff；超过 300s 的'
+            '命令拆短，未跑全量项写入 unverified），'
             '结论用 submit_result 重交（verdict/target 用新 commit）。'
             % ((target or '')[:12], (base or '')[:12]))
 

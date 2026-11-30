@@ -84,6 +84,14 @@ def processImplResult(wi, task):
 def processVerdict(wi, task):
     project = core._project(wi)
     res = task.get('result') or {}
+    expected = (wi.get('verifyMeta') or {}).get(task.get('id') or '', {}).get('target') or ''
+    got = str(res.get('target') or '')
+    if expected and got and not (expected.startswith(got) or got.startswith(expected)):
+        core._markSeen(wi, task)
+        core._toJudgment(wi, '验收结论针对旧提交 %s，当前验收目标 %s，已作废'
+                         % (got[:12], expected[:12]),
+                         frm=workitem_state.VERIFYING)
+        return
     core._markSeen(wi, task)
     wi['lastVerdict'] = dict(res)
     wi['earlyStreak'] = 0            # 验收真交了结论：连续计数清零

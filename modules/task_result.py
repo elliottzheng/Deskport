@@ -182,11 +182,40 @@ def _cleanVerdict(value, errors):
     return text
 
 
+def _normalizeArgs(data):
+    """MCP 客户端有时把嵌套对象/数组序列化成 JSON 字符串（反馈
+    7927d68e）；schema 已兼容 string，这里还原后再做权威校验。"""
+    out = dict(data)
+    for key in ('tests', 'gates', 'data'):
+        value = out.get(key)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, dict):
+            out[key] = parsed
+    for key in ('risks', 'questions', 'mustFix', 'suggest', 'evidence',
+                'unverified'):
+        value = out.get(key)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, list):
+            out[key] = parsed
+    return out
+
+
 def validate(data, expects):
     """按 expects 校验提交体。返回 (clean, errors)：errors 为空才收。"""
     errors = {}
     if not isinstance(data, dict):
         return {}, {'body': '请求体必须是 JSON 对象'}
+    data = _normalizeArgs(data)
     if expects not in _FIELDS:
         # 无 expects：summary 必填 + 自由 data（≤8KB）
         clean = {'summary': _cleanStr(data.get('summary'), 'summary',
