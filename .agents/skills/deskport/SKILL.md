@@ -202,9 +202,10 @@ GET  /api/tasks/<id>          → task.result（最新精简结果）+ task.resu
 POST /api/tasks/<id>/result   → 同一份 schema（HTTP 提交面；认会话令牌/属主/主管令牌/网页会话）
 ```
 
-- CLI 一行版：`python deskport.py task <任务id> --result`（打印结果 JSON）、
-  `python deskport.py result --task <任务id> --json <文件>`（无 MCP 工具时的退路，
-  `-` 读 stdin）。
+- CLI 一行版（在**有技能包的机器**上用，通常是 hub 侧主管端；执行节点上
+  没有这个文件，提交走会话里的 submit_result 工具）：`python deskport.py task
+  <任务id> --result`（打印结果 JSON）、`python deskport.py result --task <任务id>
+  --json <文件>`（`-` 读 stdin）。
 
 **主管通信（令牌绑了主管才有）**：
 

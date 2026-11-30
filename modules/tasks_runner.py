@@ -655,6 +655,8 @@ def _resumeWithMessage(task, text):
         if task.get('resuming'):
             raise RuntimeError('会话正在唤醒，请稍候')
         task['resuming'] = True
+        task['endedAt'] = 0        # 续接 = 复活：清零失败时间戳，依赖 endedAt
+                                   # 判断结束的客户端才不会漏掉这单（反馈 3c0477ff）
         task_state.transition(task, task_state.TaskState.QUEUED)
         store.repo.save()
     def run():

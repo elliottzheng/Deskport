@@ -127,12 +127,25 @@ def _jobBody(wid, project, branch, done):
         tmp = tempfile.mkdtemp(prefix='wi-integrate-')
         status, out = _step(wid, 'gates', project.get('gatesCmd') or 'true',
                             repo, GATES_TIMEOUT, tmp, project)
+        if status == 'timeout':
+            # 门禁超时/被杀 ≠ 代码红：不计返工、不自动派实施，交主管判断
+            # （反馈 00c871b0：并发跑门禁时 pyright 被 Terminated，平台却判
+            # 「gates 不绿」自动返工，复跑全绿）
+            workitem_git.mergeAbort(repo)
+            done(wid, 'timeout', {'step': 'gates',
+                                  'out': out[-REWORK_OUT_MAX:]})
+            return
         if status != 'ok':
             workitem_git.mergeAbort(repo)
             done(wid, 'rework', {'step': 'gates', 'out': out[-REWORK_OUT_MAX:]})
             return
         status, out = _step(wid, 'tests', project.get('testCmd') or 'true',
                             repo, TEST_TIMEOUT, tmp, project)
+        if status == 'timeout':
+            workitem_git.mergeAbort(repo)
+            done(wid, 'timeout', {'step': 'tests',
+                                  'out': out[-REWORK_OUT_MAX:]})
+            return
         if status != 'ok':
             workitem_git.mergeAbort(repo)
             done(wid, 'rework', {'step': 'tests', 'out': out[-REWORK_OUT_MAX:]})

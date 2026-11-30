@@ -361,3 +361,38 @@ def test_load_snapshot_tolerates_missing_and_corrupt(tmp_path):
     assert store_io.loadSnapshot(str(path)) == {}
     path.write_text('{"a": 1}', encoding='utf-8')
     assert store_io.loadSnapshot(str(path)) == {'a': 1}
+
+
+
+def test_resume_clears_ended_at(env, monkeypatch):
+    """反馈 3c0477ff：续接 failed 任务后 endedAt 清零——依赖它判断「任务
+    已结束」的客户端（主管驱动/看板）才不会漏掉续接任务的审批。"""
+    monkeypatch.setattr(task_wake, 'RESUME_BUSY_WAIT_SEC', 1)
+    fake = FakeNode()
+    fake.promptPlan = [202]
+    resp = env.client.post('/api/tasks', headers=H,
+                           data=json.dumps({'prompt': '做点事'}),
+                           content_type='application/json')
+    tid = resp.get_json()['task']['id']
+    monkeypatch.setattr(nodesMod, 'findNode',
+                        lambda name: {'name': name, 'url': 'http://fake'})
+    monkeypatch.setattr(nodesMod, 'nodeRequest', fake.request)
+    monkeypatch.setattr(nodesMod.RemoteAcpClient, '_streamLoop',
+                        lambda self: None)
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['status'] = 'failed'
+        task['error'] = '远端会话创建失败(400)：会话加载超时'
+        task['endedAt'] = 1795997000.0
+        task['sessionId'] = 'session_' + 'a' * 32
+        env.repo.save()
+    # 无 live agent 的 failed 任务发消息 → deliverMessage 的续接分支
+    payload, code = tasks_api.deliverMessage(env.repo.get(tid), FOLLOWUP,
+                                             by='测试')
+    assert code in (200, 202), payload
+    assert waitStatus(env.repo.get(tid), 'running')
+    with env.repo.lock:
+        resumed = env.repo.get(tid)
+    assert resumed.get('endedAt') == 0, '续接后 endedAt 必须清零'
+    assert resumed.get('status') == 'running'
+    env.client.post('/api/tasks/%s/close' % tid, headers=H)

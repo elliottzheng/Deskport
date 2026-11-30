@@ -86,6 +86,10 @@ def transition(wi, to, reason='', **ref):
                     current or '(空)', to, wi.get('id') or '')
         return '状态不允许迁移 %s -> %s' % (current or '(空)', to)
     wi['state'] = to
+    if to == INTEGRATING and current != INTEGRATING:
+        # 重新进集成：清掉上一轮集成阶段的任务标记，watch 才不会拿旧的
+        # 终态任务反复触发 needs_judgment（主管 continue → integrating 循环）
+        wi.pop('integrateImplTask', None)
     entry = {'at': time.time(), 'from': current, 'to': to,
              'reason': str(reason or '')[:300]}
     for key, value in ref.items():

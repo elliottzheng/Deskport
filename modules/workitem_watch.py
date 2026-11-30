@@ -75,9 +75,21 @@ def sweep(now=None):
 
 def _sweepOne(wi, now):
     state = wi.get('state') or ''
-    if state not in (workitem_state.IMPLEMENTING, workitem_state.VERIFYING):
+    if state not in (workitem_state.IMPLEMENTING, workitem_state.VERIFYING,
+                     workitem_state.INTEGRATING):
         return
     verifying = state == workitem_state.VERIFYING
+    if state == workitem_state.INTEGRATING:
+        # 集成阶段只有「本阶段新派的任务」（同步冲突返工 / 主管 continue 接回，
+        # _startImpl 换指针时记在 integrateImplTask）需要救；历史 impl 任务
+        # 本来就是终态，不能碰（反馈 446a91fe）
+        tid = wi.get('integrateImplTask') or ''
+        if not tid:
+            return
+        task = store.repo.get(tid)
+        if task is not None and core._ended(task):
+            _endedIntegratingTask(wi, task)
+        return
     task = core._verifyTask(wi) if verifying else core._implTask(wi)
     if task is None:
         return                      # 任务不见了：pipeline 的 tick 转判断
@@ -98,6 +110,18 @@ def _sweepOne(wi, now):
 
 
 # ---------------------------------------------------------------- 起不来
+
+def _endedIntegratingTask(wi, task):
+    """集成阶段新派的实施任务终态了（反馈 446a91fe）。
+
+    同步冲突返工 / 主管 continue 接回都会在 integrating 里换上新实施任务；
+    它 failed/closed 时集成作业线程不会回头救，工作项永远停在 integrating，
+    主管 decide 任一动作都 409。转 needs_judgment，把现状说清楚。
+    """
+    core._toJudgment(wi, '集成阶段的实施任务 %s 已%s（%s），请主管判断'
+                     % ((task.get('id') or '')[:8], task.get('status') or '结束',
+                        (task.get('error') or '未交付')[:80]))
+
 
 def _endedWithoutResult(wi, task, verifying):
     """任务终态且没有结果：起不来（没起过会话）/ 进程中途退出 / 人关的。"""

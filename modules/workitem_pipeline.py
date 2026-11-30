@@ -152,6 +152,13 @@ def integrationDone(wid, outcome, detail):
                         wi.get('footprintActual') or wi.get('footprint') or [],
                         out), '同步冲突')
             return
+        if outcome == 'timeout':
+            # 门禁/测试超时（被杀≠红）：不消耗返工次数、不自动派实施，
+            # 交主管判断——continue 重新集成（反馈 00c871b0）
+            core._toJudgment(wi, '集成门禁超时（%s，疑似被杀/资源紧）：未计返工，'
+                             '请主管判断（continue=重新集成，可先避开并发门禁）'
+                             % ((detail or {}).get('step') or 'gates'))
+            return
         step = (detail or {}).get('step') or 'gates'
         out = (detail or {}).get('out') or ''
         if not core._beginAttempt(wi):

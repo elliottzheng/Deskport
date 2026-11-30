@@ -20,7 +20,7 @@ import pytest
 import config as configMod
 from modules import agent_nodes as nodesMod
 from modules import events as eventsMod
-from modules import leads_inbox, leads_store
+from modules import leads_escalation, leads_inbox, leads_store
 from modules import tasks_api
 from modules import tasks_runner as runner
 from modules import tasks_store as store
@@ -462,3 +462,20 @@ def test_handed_over_notice_no_promise_when_lead_retired(env):
     results = [e for e in env.repo.get(task['id'])['events']
                if e.get('type') == 'permission_result']
     assert results[-1]['status'] == 'approved' and results[-1]['by'] == '面板'
+
+
+def test_escalate_is_idempotent_per_request(env):
+    """反馈 6f821d81：同一 requestId 只推一条 escalation（续接重放不重复）。"""
+    login(env.client)
+    tok = newToken(env, 'T1')
+    L = newLead(env, '甲')
+    assert bind(env, L, tok['id']).status_code == 200
+    tid = newTask(env, token=tok['token'])
+    task = env.repo.get(tid)
+    assert inboxEntries(env, L) == []
+    assert leads_escalation.escalatePermission(task, 'Bash', {'command': 'ls'}, 'req-1') == L
+    assert leads_escalation.escalatePermission(task, 'Bash', {'command': 'ls'}, 'req-1') == L
+    kinds = [e.get('kind') for e in inboxEntries(env, L)]
+    assert kinds.count('escalation') == 1        # 第二条被幂等挡掉
+    assert leads_escalation.alreadyEscalated(L, 'req-1') is True
+    assert leads_escalation.alreadyEscalated(L, 'req-2') is False

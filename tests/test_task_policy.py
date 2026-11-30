@@ -504,3 +504,56 @@ def test_kill_by_name_overrides_allowing_policy(permEnv):
         from modules import tasks_runner as runner
         runner._denyPendingPermission(agent)
         thread.join(timeout=5)
+
+
+# ---------------------------------------------------------------- 环境变量/密钥抽取（反馈 f10b6e05）
+
+def _eval(cmd, policy=None, cwd=r'C:\ws'):
+    return tp.evaluate(policy or {'allowCommands': [r'^']},
+                                kind='execute', name='Bash',
+                                args={'command': cmd}, cwd=cwd)
+
+
+def test_env_dump_commands_ask_even_when_allowlisted():
+    """printenv/裸 env/裸 set/docker exec env：一律 ask，压过 allowCommands。
+
+    线上实例（f10db77b…f10b6e05）：default 放行
+    `docker exec <容器> printenv | grep -i secret`，容器 SERVICE_SECRET
+    明文进了任务事件流。
+    """
+    for cmd in ('printenv',
+                'printenv | grep -i secret',
+                'docker exec web printenv | grep -i secret',
+                'env',
+                'env | sort',
+                'conda env list',
+                'set'):
+        assert _eval(cmd)[0] == 'ask', cmd
+
+
+def test_env_dump_allows_ordinary_env_usage():
+    """正常的环境变量用法不误伤：赋值前缀、$VAR 引用、.env 之外的普通命令。"""
+    for cmd in ('FOO=bar python x.py',
+                'echo $PATH',
+                'python -c "import os; print(os.environ)"',
+                'git status',
+                'cat README.md'):
+        decision, _rule = _eval(cmd)
+        assert decision != 'ask' or 'env:' not in _rule, cmd
+
+
+def test_secret_paths_ask_even_in_readonly_roots():
+    """.secret_key / token 文件 / credentials：读也问（压过 readonlyRoots）。"""
+    policy = {'allowCommands': [r'^'], 'readonlyRoots': [r'C:\ws']}
+    for cmd in ('cat .secret_key',
+                'md5sum .secret_key',
+                'type config/token.txt',
+                'cat credentials.json',
+                'cat .env'):
+        assert tp.evaluate(
+            policy, kind='execute', name='Bash',
+            args={'command': cmd}, cwd=r'C:\ws')[0] == 'ask', cmd
+    # 普通文件照旧放行（readonlyRoots 自动放行不受影响）
+    assert tp.evaluate(
+        policy, kind='execute', name='Bash',
+        args={'command': 'cat notes.md'}, cwd=r'C:\ws')[0] == 'allow'

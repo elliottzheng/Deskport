@@ -137,8 +137,14 @@ def switchModel(wi):
 
 # ---------------------------------------------------------------- 主管决策
 
-def decide(wid, action, text=''):
-    """POST /api/workitems/<id>/decision：continue/rework/integrate/cancel。"""
+def decide(wid, action, text='', target=''):
+    """POST /api/workitems/<id>/decision：continue/rework/integrate/cancel。
+
+    target（continue 专用，反馈 e1d5eae0）：'impl' | 'verify' 显式指定主管
+    说明投给哪个会话。缺省按 judgmentFrom（旧行为）——返工满上限、judgmentFrom
+    =verifying 时主管写给实施方的话会被投进验收会话、验收方当即开始动手改，
+    就是这个默认值惹的；主管写给人看的说明，就由主管点名给谁。
+    """
     with core._lock:
         wi = workitem_store.repo.get(wid)
         if wi is None:
@@ -153,6 +159,9 @@ def decide(wid, action, text=''):
         if action == 'cancel':
             return _cancelLocked(wi, '主管取消')
         note = str(text or '').strip()[:800]
+        want = str(target or '').strip().lower()
+        if want and want not in ('impl', 'verify'):
+            return {'error': 'target 只能是 impl / verify'}, 400
         if action == 'integrate':
             err = workitem_state.transition(wi, workitem_state.INTEGRATING,
                                             '主管决定直接集成')
@@ -170,12 +179,12 @@ def decide(wid, action, text=''):
             core._save(wi)
             if err:
                 return {'error': err}, 409
-            target = core._verifyTask(wi) if frm == workitem_state.VERIFYING \
-                else core._implTask(wi)
-            if note and target is not None:
-                _sendToTask(target, wi, '【主管说明】%s' % note, '主管放行',
-                            kind='verify' if frm == workitem_state.VERIFYING
-                            else 'impl')
+            toVerify = (want == 'verify') if want \
+                else frm == workitem_state.VERIFYING
+            who = core._verifyTask(wi) if toVerify else core._implTask(wi)
+            if note and who is not None:
+                _sendToTask(who, wi, '【主管说明】%s' % note, '主管放行',
+                            kind='verify' if toVerify else 'impl')
             return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
         if not core._beginAttempt(wi):
             return {'error': '返工次数已达上限（%d/%d）'

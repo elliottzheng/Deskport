@@ -61,6 +61,34 @@ def _argsSummary(args, cap=MAX_ARGS_SUMMARY):
     return '「%s」' % text if text else '「(无参数)」'
 
 
+def alreadyEscalated(leadId, requestId):
+    """该 requestId 是否已经落过 escalation（续接/重放防重复推送）。
+
+    反馈 6f821d81：主管批完后，重启续接的会话把挂起审批又推成一条 live
+    escalation，收件箱里同一条审批躺两份。 escalation 是「通知一次」的
+    语义，重复推只会制造已处理的假待办。
+    """
+    entries, _last = leads_inbox.entriesAfter(leadId, 0, 'up')
+    return any(e.get('kind') == 'escalation'
+               and str((e.get('ref') or {}).get('requestId') or '')
+               == str(requestId or '')
+               for e in entries)
+
+
+def alreadyResolved(task, requestId):
+    """该 requestId 是否已落定（主管批过/拒过/超时补标）。
+
+    grace notice（「审批已上交用户」）发出前的复核用：另一个等待循环
+    （续接重放起来的）有自己的 decision 字典，看不到主管在第一个循环里
+    已落定的决定——落定状态记在主管记录里，这里查它（反馈 6f821d81：
+    已批准的审批 300 秒后仍被告知「主管未决定」）。
+    """
+    lead = leads_store.get(str((task or {}).get('lead') or ''))
+    if not isinstance(lead, dict):
+        return False
+    return str(requestId or '') in (lead.get('resolvedRequests') or {})
+
+
 def escalatePermission(task, title, args, requestId):
     """落一条 escalation 条目并立即唤醒托管主管。返回 leadId（'' = 没写）。
 
@@ -76,6 +104,8 @@ def escalatePermission(task, title, args, requestId):
         if not leadId:
             noticeOwnPermission(task, title, args)
             return ''
+        if alreadyEscalated(leadId, requestId):
+            return leadId        # 已推过：不重复（反馈 6f821d81）
         text = '任务 %s 请求审批：%s，参数 %s（requestId %s）' % (
             str(task.get('id') or '')[:8], str(title or '工具调用')[:60],
             _argsSummary(args), str(requestId or '')[:40])

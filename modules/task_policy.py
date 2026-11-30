@@ -51,7 +51,8 @@ import os
 import re
 
 from modules import task_policy_pipe
-from modules.task_policy_readonly import SENSITIVE_FILE_RE, segmentsReadonly, underAny
+from modules.task_policy_readonly import (ENV_DUMP_RES, SENSITIVE_FILE_RE,
+                                         segmentsReadonly, underAny)
 
 READONLY_KINDS = {'read'}
 WRITE_KINDS = {'edit', 'delete'}
@@ -91,7 +92,6 @@ KILL_BY_NAME_RES = (
     (re.compile(r'(?:^|[\s;&|(])pkill\b', re.I), 'pkill'),
     (re.compile(r'(?:^|[\s;&|(])killall\b', re.I), 'killall'),
 )
-
 
 DEFAULT_POLICY = {'allowPaths': [], 'allowCommands': [], 'denyCommands': [],
                   'default': 'ask', 'timeoutSec': None, 'allowBackground': False}
@@ -354,6 +354,9 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
         # L5：按名字批量杀进程——内建询问压过 allowCommands/default（一律 ask）
         if killByNameHit(args):
             return 'ask', 'danger:kill-by-name'
+        for pattern, label in ENV_DUMP_RES:   # 反馈 f10b6e05：env-dump 一律 ask
+            if pattern.search(cmdNoHeredoc):
+                return 'ask', 'danger:' + label
         stripped = STRIP_DQ.sub('', STRIP_SQ.sub('', cmdNoHeredoc))
         for exempt in REDIRECT_EXEMPT:
             stripped = stripped.replace(exempt, '')

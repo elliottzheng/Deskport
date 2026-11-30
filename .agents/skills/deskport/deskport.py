@@ -689,7 +689,7 @@ def _waitTask(task, seconds, allow, deny):
 
 
 def _unmangle(p):
-    """还原 Git Bash(MSYS) 把 /mnt 之类路径改写到 Git 安装目录下的改写（wi.py 的 --spec 复用，反馈 8530447f）。"""
+    """还原 MSYS 把 /mnt 之类路径改写到 Git 安装目录下的改写（wi.py 的 --spec 复用）。"""
     if not p or not (len(p) > 2 and p[1] == ":" and p[2] in "/\\"):
         return p
     import shutil
@@ -734,6 +734,7 @@ if __name__ == "__main__":
     p.add_argument("--effort", help="推理强度（off/low/medium/high/max，按模型支持；缺省用模型默认）")
     p.add_argument("--title", help="任务标题（≤40 字，建议 ≤24；派活必须给，留空则按提示词自动生成）")
     p.add_argument("--session", metavar="会话编号", help="接回原 Kimi 会话继续干活（返工/复验复用执行方）：直接接管原会话不用副本，被占用时 409")
+    p.add_argument("--fork", action="store_true", help="配合 --session：fork 副本接手（免 60s 占用超时，反馈 77933914）")
     p.add_argument("--expects", choices=["impl", "verify"], default=None,
                    help="要求结构化交付（批次 G1）：impl=实施 / verify=验收；执行方须调 submit_result 提交")
     p.add_argument("--result", action="store_true", help="不建任务：把 positional 当任务 id，打印它的最新结构化结果 JSON")
@@ -865,7 +866,8 @@ if __name__ == "__main__":
                 task = dp.create_task(a.prompt, node=a.node or "local", mode=a.mode,
                                       cwd=_unmangle(a.cwd), model=a.model, effort=a.effort,
                                       title=a.title, kimi_session=a.session,
-                                      fork=not a.session, expects=a.expects)
+                                      fork=bool(a.fork) if a.session else True,
+                                      expects=a.expects)
                 print(task.id)
             else:
                 task = dp.task(a.tid)

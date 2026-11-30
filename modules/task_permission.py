@@ -283,10 +283,13 @@ def handleAcpPermission(task, agent, params, requestId):
                 break
         if graceAt is not None and not handedOver and store._now() >= graceAt:
             # 主控追加：锁外重读一次决定——正好在这一瞬落定（主管批了/任务
-            # 关了）就不再补「已上交用户」，那条 notice 会是假的
+            # 关了）就不再补「已上交用户」，那条 notice 会是假的。续接重放
+            # 会另起一个等待循环（自己的 decision 字典），主管在第一个循环
+            # 里的落定记在主管记录上——一并查（反馈 6f821d81）
             with store.repo.lock:
                 settled = decision['value'] is not None \
-                    or task.get('closedByUser') or task.get('status') == 'closed'
+                    or task.get('closedByUser') or task.get('status') == 'closed' \
+                    or leads_escalation.alreadyResolved(task, str(requestId))
             if not settled:
                 handedOver = True
                 leads_escalation.escalationHandedOver(task, str(requestId),

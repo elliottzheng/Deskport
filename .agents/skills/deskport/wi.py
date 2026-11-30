@@ -84,6 +84,9 @@ def main(argv=None):
     p.add_argument("wid")
     p.add_argument("action", choices=["continue", "rework", "integrate", "cancel"])
     p.add_argument("--text", help="继续的说明 / 返工要点")
+    p.add_argument("--target", choices=["impl", "verify"],
+                   help="continue 的说明投给谁（缺省按判定来源；反馈 e1d5eae0："
+                        "写给实施方的话别靠默认值，显式指名）")
 
     p = sub.add_parser("cancel", help="取消工作项（排队中/实施中等任何非终态）")
     p.add_argument("wid")
@@ -137,8 +140,10 @@ def main(argv=None):
             print(json.dumps(w, ensure_ascii=False, indent=1))
             return 0
         if a.wi_cmd == "decide":
-            out = _request(dp, "POST", "/api/workitems/%s/decision" % a.wid,
-                           {"action": a.action, "text": a.text or ""})
+            body = {"action": a.action, "text": a.text or ""}
+            if a.target:
+                body["target"] = a.target
+            out = _request(dp, "POST", "/api/workitems/%s/decision" % a.wid, body)
             w = out.get("workItem") or {}
             print("%s -> %s（%s）" % (a.wid, w.get("state") or "",
                                      STAGE_TEXT.get(w.get("stage"), "")))

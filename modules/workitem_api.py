@@ -90,7 +90,8 @@ def decideWorkitem(wid):
     if _forbidden(wi):
         return jsonify({'error': '只能决策自己名下的工作项'}), 403
     payload, code = workitem_actions.decide(wid, action,
-                                            str(data.get('text') or ''))
+                                            str(data.get('text') or ''),
+                                            str(data.get('target') or ''))
     if code < 400:
         events.log('workitem.decision', wid, 'ok', action,
                    request.remote_addr)

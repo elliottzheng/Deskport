@@ -297,3 +297,36 @@ def test_projects_readable_by_agent_token(env):
     assert posted.status_code == 200, posted.get_json()
     removed = call(env, 'delete', '/api/settings/projects/x', token=token)
     assert removed.status_code == 200, removed.get_json()
+
+
+def test_decision_continue_target_routes_note(env, monkeypatch):
+    """反馈 e1d5eae0：continue 的说明按 target 显式投递，不靠 judgmentFrom。
+
+    返工满上限、judgmentFrom=verifying 时，主管写给实施方的话旧行为会投进
+    验收会话、验收方当即开始动手改——现在 target=impl 指名给实施会话。
+    """
+    login(env.client)
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    task = env.repo.get(wi['implTask'])
+    worktree = wi['worktree']
+    with open(os.path.join(worktree, 'a.py'), 'w', encoding='utf-8') as f:
+        f.write('a = 1\n')
+    from modules import workitem_git, workitem_pipeline
+    workitem_git.run(worktree, ['add', '-A'])
+    workitem_git.run(worktree, ['commit', '-m', 'a'])
+    task_result.submit(task, {
+        'summary': 's', 'commit': workitem_git.head(worktree),
+        'tests': {'passed': 1, 'failed': 0, 'skipped': 0},
+        'questions': ['用哪个库？']}, via='test')
+    workitem_pipeline.tick()
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.NEEDS_JUDGMENT
+    # 非法 target → 400
+    resp = call(env, 'post', '/api/workitems/%s/decision' % wid,
+                {'action': 'continue', 'target': 'nope'})
+    assert resp.status_code == 400
+    # 合法：状态回 implementing（judgmentFrom 缺省 implementing）
+    resp = call(env, 'post', '/api/workitems/%s/decision' % wid,
+                {'action': 'continue', 'target': 'impl', 'text': '按 A 方案'})
+    assert resp.status_code == 200, resp.get_json()
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.IMPLEMENTING

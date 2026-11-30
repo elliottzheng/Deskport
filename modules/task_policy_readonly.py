@@ -95,7 +95,40 @@ SENSITIVE_FILE_RE = tuple(re.compile(p, re.I) for p in (
     r'\.agent[_-]?token',
     r'agent[_-]?node[_-]?token',
     r'deskport-agent-node[/\\]token',
+    # 2026-11-30 反馈 f10b6e05：线上 default 放行了 `md5sum .secret_key`、
+    # 读写应用密钥签会话 cookie 的脚本。凭据类文件名按边界匹配（分隔符含
+    # 空白——`cat credentials.json` 的词前是空格），宁多问：tokenizer.py
+    # 不命中，secret_key / .env / credentials.json 命中。readonlyRoots
+    # 自动放行同样被它压住（segmentsReadonly 复用本表）。
+    r'(?:^|[/\\._\s-])secret(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])secrets(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])token(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])tokens(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])credential(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])credentials(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])password(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])passwd(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])api[_-]?key(?:$|[/\\._\s-])',
+    r'(?:^|[/\\._\s-])key(?:$|[/\\._\s-])',
+    r'\.env(?:$|[/\\._\s-])',
+    r'\.pem\b',
+    r'id_rsa',
+    r'\.keystore',
 ))
+
+
+# 环境变量/密钥抽取（2026-11-30 反馈 f10b6e05）：printenv / 裸 env / 裸 set /
+# docker exec 里跑 env——一律 ask，压过 allowCommands / default / readonlyRoots。
+# 线上实例：内置规则放行 `docker exec <容器> printenv | grep -i secret`，
+# 容器 SERVICE_SECRET 明文进了任务事件流；同一任务还被放行读 .secret_key。
+# 与 kill-by-name 同族：段首判定（引号内文本同样参与，宁多问）。
+ENV_DUMP_RES = (
+    (re.compile(r'(?:^|[\s;&|(])printenv\b', re.I), 'env:printenv'),
+    (re.compile(r'(?:^|[\s;&|(])env\b'), 'env:env'),
+    (re.compile(r'(?:^|[\s;&|(])set\s*$', re.M), 'env:set'),
+    (re.compile(r'\bdocker\s+exec\b[^\r\n]*\b(?:printenv|env)\b', re.I),
+     'env:docker-exec'),
+)
 
 
 def underAny(path, allowPaths):

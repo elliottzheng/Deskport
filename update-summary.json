@@ -1,18 +1,19 @@
 {
-  "title": "撤销反馈频控 + 提交面下沉 + 十条反馈修复",
+  "title": "第二批：9 条新反馈修复（安全/集成/续接/路由）+ 撤销反馈频控",
   "urgency": "normal",
   "restart": "full",
-  "summary": "反馈提交面的频控（智能体 5/分钟、20/天，超限 429）整体撤销——单密码系统里这个额度只会堵死真正在提反馈的人（智能体代提时尤其），防滥用交给幂等键与处理端删除。同集合成提交面下沉：submit_result 改提交到本机 node front 的 127.0.0.1 端点并经 SSE 回流，节点→hub 跨网不可达时不再静默丢工具；外加今天 10 条反馈的修复（工作项卡死、反斜杠路径、足迹误判、孤儿 worker、续接 fork、failure 落定、远端项目规格传法）。",
+  "summary": "外部主管今天后续提的 9 条反馈一次修完：integrating 阶段任务终态不再卡死（自动转 needs_judgment）、decide continue 说明按 target 显式投递不再误进验收会话、续接 failed 任务清零 endedAt、escalation 按 requestId 幂等且已决不上交、门禁超时单独标注不计返工、重启续接撞忙自动改 fork + CLI --fork 入口、env-dump与 secret 路径一律询问（线上容器密钥明文进事件流的根因）、追发文案不再指向节点上不存在的 CLI、验收 worktree 残留自动恢复。另按主人要求撤销反馈提交频控。",
   "changes": [
-    "反馈：删除 feedback_rate 模块与 submit 端点的 429 分支；幂等键/删除权不变；docs/SKILL/结构表同步",
-    "提交面下沉：agent_node/mcp_submit.py（front URL 改写 + worker JSON-RPC/schema/轻校验）；结果经 SSE 回流，rid 去重",
-    "工作项死锁修复 + 主管可对 failed/interrupted 任务代交；验收 worktree posixpath；足迹字面量精确判定",
-    "worker 回收杀进程组；_revive 默认 fork；换手成功落定 failure 条目 + notice 带新任务 id",
-    "远端项目仓库内 specPath 节点读回；wi --spec-text/--spec MSYS 还原/wi cancel",
-    "测试：反馈 50 passed（含撤销回归）；提交面 7 例；全量 1700+"
+    "工作项：integrating 阶段新派任务终态 → needs_judgment（integrateImplTask 标记 + watch 救援；反馈 446a91fe）",
+    "工作项：decide continue 加 target=impl|verify（API + CLI wi decide --target；反馈 e1d5eae0）",
+    "任务：续接清零 endedAt（_resumeWithMessage；反馈 3c0477ff）；task --session --fork 入口（反馈 77933914）",
+    "收件箱：escalation 按 requestId 幂等；grace notice 前复核已决（反馈 6f821d81）",
+    "集成：门禁/测试超时 → outcome=timeout → 判断不返工（反馈 00c871b0）；验收 worktree 残留走 add 幂等恢复（反馈 f9f05963）",
+    "安全：env-dump（printenv/env/set/docker exec env）与 secret/key/token 路径一律 ask，压过 allowCommands/readonlyRoots（反馈 f10b6e05）",
+    "追发文案改成本机 node 注入口径，不再让执行方去磁盘找 deskport.py（反馈 8cb17c32）",
+    "反馈频控撤销（删除 feedback_rate 模块与 429 分支；幂等键/删除权不变）",
+    "运营：ai-xmyz 上 9 个反斜杠时代残留 worktree 已清理（git 0/磁盘 0）",
+    "测试：env-dump/secret 正反例、escalation 幂等、endedAt、门禁超时、worktree 恢复、integrating 救援、decide target"
   ],
-  "commits": [
-    "1761649",
-    "HEAD"
-  ]
+  "commits": []
 }

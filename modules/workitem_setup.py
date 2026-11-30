@@ -225,7 +225,15 @@ def _ensureVerify(wi, project, target, base):
     # "already exists"（实测：2026-11-15 流水线首跑）
     try:
         if os.path.isdir(verifyWorktree):
-            workitem_git.checkoutDetached(verifyWorktree, target)
+            try:
+                workitem_git.checkoutDetached(verifyWorktree, target)
+            except workitem_git.GitError:
+                # 目录在但 git 不认它（反斜杠时代的残留 / 崩坏的 worktree
+                # 注册）：走 add 的幂等恢复（remove --force + prune + add），
+                # 别让 checkout 撞「already exists」把二次验收堵死
+                # （反馈 f9f05963：同一工作项第二次进验收必失败 exit=128）
+                workitem_git.worktreeAddDetached(
+                    project.get('repoPath') or '', verifyWorktree, target)
         else:
             workitem_git.worktreeAddDetached(project.get('repoPath') or '',
                                              verifyWorktree, target)

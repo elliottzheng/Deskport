@@ -187,6 +187,11 @@ def _startImpl(wi, project, model='', prompt='', kimiSessionId='', fork=True):
         return None
     oldImpl = wi.get('implTask') or ''
     wi['implTask'] = (payload.get('task') or {}).get('id') or ''
+    if (wi.get('state') or '') == workitem_state.INTEGRATING:
+        # 集成阶段新派/接回的实施任务（同步冲突返工、主管 continue 接回）：
+        # 记下 id，watch 只救这一个——它终态时转 needs_judgment，
+        # 否则工作项永远停在 integrating、主管 decide 全 409（反馈 446a91fe）
+        wi['integrateImplTask'] = wi['implTask']
     if oldImpl and oldImpl != wi['implTask']:
         # 自动换手成功（handoff/接回/重试/换模型都经这里）：旧实施任务的
         # failure 条目落定，并留一条 notice 说明交接到哪——主管不再看到
