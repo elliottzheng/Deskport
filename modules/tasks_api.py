@@ -522,6 +522,27 @@ def taskEvents(task, taskId):
                     'mode': task.get('mode') or 'auto'})
 
 
+@blueprint.route('/api/tasks/<taskId>/events/<int:seq>/redact',
+                 methods=['POST'])
+@taskRoute
+def taskEventRedact(task, taskId, seq):
+    """处理端清除一条事件的内容（反馈 f10b6e05 的事后补救）。
+
+    只归处理者：网页会话。智能体令牌 403——执行方不能抹自己的日志。
+    密钥泄进流里后写时脱敏已来不及，这条给主管/用户一个「清除这条」的口子；
+    jsonl 落 event_redact 补丁（只追加），重启回填与按 seq 读取照旧生效。
+    """
+    if str(getattr(g, 'agentTokenName', '') or ''):
+        return jsonify({'error': '清除事件内容只归处理者（网页会话）'}), 403
+    ok, why = store.repo.redactEvent(task, seq, by='面板')
+    if not ok:
+        return jsonify({'error': why}), 400
+    events.log('task.event.redact', taskId, 'ok', 'seq=%s' % seq,
+               request.remote_addr or '')
+    return jsonify({'ok': True, 'seq': seq,
+                    'text': task_events.REDACTED_TEXT})
+
+
 @blueprint.route('/api/tasks/<taskId>/events/stream')
 @taskRoute
 def taskEventStream(task, taskId):

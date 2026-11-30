@@ -300,3 +300,67 @@ def test_events_and_log_api_never_leak_token(webEnv):
                             headers=H).get_data(as_text=True)
     assert TOKEN not in log
     assert '<redacted:remotes.' in log
+
+
+def test_pattern_redaction_masks_suspected_secrets():
+    """模式脱敏（反馈 f10b6e05）：键名像凭据 + 值 ≥8 → 打码；不像的放过。"""
+    assert sv.redactText('export SERVICE_SECRET=abc123def456') == \
+        'export SERVICE_SECRET=<redacted:suspected-secret>'
+    assert sv.redactText('"api_key": "sk-9f8e7d6c5b"') == \
+        '"api_key": "<redacted:suspected-secret>"'
+    assert sv.redactText('PASSWORD_HINT=remember') == \
+        'PASSWORD_HINT=<redacted:suspected-secret>'
+    # 值太短 / 键名不像 / 普通输出：原样
+    assert sv.redactText('TOKEN=short') == 'TOKEN=short'
+    assert sv.redactText('monkey_business = triangle') == 'monkey_business = triangle'
+    assert sv.redactText('KEYBOARD_LAYOUT=qwertyuiop') == 'KEYBOARD_LAYOUT=qwertyuiop'
+    assert sv.redactText('user=admin action=login') == 'user=admin action=login'
+    # PEM 私钥块整体脱敏
+    pem = ('-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n'
+           '-----END RSA PRIVATE KEY-----')
+    assert sv.redactText(pem) == '<redacted:suspected-secret>'
+
+
+def test_event_redact_patch_clears_and_survives_rehydrate(webEnv, monkeypatch,
+                                                        tmp_path):
+    """处理端清除单条事件：卡内即打码；jsonl 补丁让重启回填后依然打码。"""
+    cfgfile = tmp_path / 'config.json'
+    cfgfile.write_text(json.dumps({'password': 'pw-123456'}), encoding='utf-8')
+    monkeypatch.setattr(configMod, 'CONFIG_PATH', str(cfgfile))
+    monkeypatch.setattr(configMod, 'load',
+                        lambda: json.loads(cfgfile.read_text(encoding='utf-8')))
+    assert webEnv.client.post('/login',
+                              data={'password': 'pw-123456'}).status_code == 302
+    resp = webEnv.client.post('/api/tasks', headers=H,
+                              data=json.dumps({'prompt': 'x'}),
+                              content_type='application/json')
+    tid = resp.get_json()['task']['id']
+    task = webEnv.repo.get(tid)
+    webEnv.repo.append_event(task, 'tool_result',
+                             text='SERVICE_SECRET=abc123def456 leaked',
+                             callId='c1', name='Bash')
+    secretSeq = task['events'][-1]['seq']
+    # 智能体令牌不能清除自己的日志：403（用无 cookie 的新 client 打）
+    fresh = webEnv.client.application.test_client()
+    r = fresh.post('/api/tasks/%s/events/%d/redact' % (tid, secretSeq),
+                   headers=H, data='{}', content_type='application/json')
+    assert r.status_code == 403
+    # 网页会话（处理者）清除
+    r = webEnv.client.post('/api/tasks/%s/events/%d/redact' % (tid, secretSeq),
+                           data='{}', content_type='application/json')
+    assert r.status_code == 200, r.get_data(as_text=True)
+    cleared = [e for e in task['events'] if e.get('seq') == secretSeq][0]
+    assert cleared['text'] == '<redacted:event-cleared>'
+    assert cleared.get('cleared') is True
+    # jsonl 里有 event_redact 补丁行；模拟重启回填后仍打码
+    logPath = webEnv.repo.log_path(task)
+    assert 'event_redact' in open(logPath, encoding='utf-8').read()
+    freshTask = {'id': tid, 'status': task.get('status'), 'seq': task.get('seq')}
+    from modules import task_events
+    task_events.hydrateEvents(freshTask, logPath)
+    rehydrated = [e for e in freshTask['events'] if e.get('seq') == secretSeq]
+    assert rehydrated and rehydrated[0]['text'] == '<redacted:event-cleared>'
+    # 读取端点也不见原文
+    body = webEnv.client.get('/api/tasks/%s/events' % tid,
+                             headers=H).get_data(as_text=True)
+    assert 'abc123def456' not in body

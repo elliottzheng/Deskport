@@ -388,6 +388,38 @@ class TaskRepository:
             self.evCond.notify_all()   # 唤醒 /wait 阻塞订阅者（R4-3）
         return event
 
+    def redactEvent(self, task, seq, by=''):
+        """处理端清除一条事件的内容（2026-11-30 反馈 f10b6e05 的事后补救）。
+
+        密钥泄进事件流后，写时脱敏已来不及——给处理者（网页会话）一个
+        「清除这条」的口子：落一条不带 seq 的 event_redact 补丁行（与
+        tool_args_patch 同一机制，jsonl 只追加不改写，补丁即真相），内存
+        窗口里同一条立即打码；重启回填与 /event/<seq> 按 targetSeq 照旧
+        生效。返回 (ok, 说明)。"""
+        try:
+            target = int(seq)
+        except (TypeError, ValueError):
+            return False, 'seq 必须是整数'
+        with self.lock:
+            hit = None
+            for event in task.get('events') or []:
+                if event.get('seq') == target:
+                    hit = event
+                    break
+            if hit is None:
+                return False, '事件 seq=%s 不在当前窗口（可能已被挤出）' % target
+            self.log_write(task, {'type': 'event_redact',
+                                  'targetSeq': target,
+                                  'by': str(by or '')[:40],
+                                  'at': _now()})
+            from modules import task_events
+            task_events._applyPatch(hit, {'type': 'event_redact'})
+            redacted = task.setdefault('redactedSeqs', [])
+            if target not in redacted:
+                redacted.append(target)
+            self.save()
+        return True, ''
+
     def summaryBrief(self, task):
         """列表精简摘要（R4-0）：调用方读到的每个字节都占上下文，
         默认只给索引/判态所需字段，完整摘要用 summary()。"""

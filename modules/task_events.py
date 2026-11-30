@@ -30,6 +30,7 @@ import time
 log = logging.getLogger('tasks')
 
 MAX_EVENTS = 2000        # 内存事件窗口（只数非 chunk 事件）
+REDACTED_TEXT = '<redacted:event-cleared>'   # 处理端清除后的占位（反馈 f10b6e05）
 MAX_TEXT = 8000          # assistant / tool args / plan 的落卡上限
 MAX_TOOL_RESULT = 4000   # tool_result 的落卡上限
 
@@ -96,8 +97,11 @@ def _parseLine(raw):
     return obj
 
 
+PATCH_TYPES = ('tool_args_patch', 'event_redact')
+
+
 def _parsePatch(raw):
-    """一行 jsonl → tool_args_patch 补丁 dict；不是补丁行/坏行返回 None。
+    """一行 jsonl → 补丁 dict（tool_args_patch / event_redact）；不是补丁行/坏行返回 None。
 
     补丁行由 _backfillToolArgs 追加（流式参数后到的回填记录），**不带 seq**
     ——不占事件序号：seq 校正、/event/<seq> 的按 seq 扫描都按无 seq 行跳过。
@@ -106,7 +110,7 @@ def _parsePatch(raw):
         obj = json.loads(raw.strip().decode('utf-8'))
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(obj, dict) or obj.get('type') != 'tool_args_patch':
+    if not isinstance(obj, dict) or obj.get('type') not in PATCH_TYPES:
         return None
     return obj
 
@@ -139,7 +143,7 @@ def readLogTailWithPatches(path, want):
                         events.append(obj)
                         if len(events) >= want:
                             break
-                    elif b'tool_args_patch' in raw:
+                    elif b'tool_args_patch' in raw or b'event_redact' in raw:
                         # 廉价预筛（批 PS2 建议）：事件行已被 _parseLine 收走，
                         # 走到这里的只有 chunk/坏行/补丁行——不含该子串的连
                         # json.loads 都不必做（事件正文里提到这个词也安全：
@@ -151,7 +155,7 @@ def readLogTailWithPatches(path, want):
                 obj = _parseLine(partial)
                 if obj is not None:
                     events.append(obj)
-                elif b'tool_args_patch' in partial:
+                elif b'tool_args_patch' in partial or b'event_redact' in partial:
                     patch = _parsePatch(partial)
                     if patch is not None:
                         patches.append(patch)
@@ -179,6 +183,13 @@ def _applyPatch(event, patch):
     「args/truncated 有就覆盖」，合并到这一处；同一 targetSeq 多次补丁以
     最后一次为准由调用方保证（先筛出 last 再应用）。
     """
+    if patch.get('type') == 'event_redact':
+        # 处理端清除（反馈 f10b6e05）：正文与参数一并打码，事件形状保留
+        event['text'] = REDACTED_TEXT
+        if 'args' in event:
+            event['args'] = REDACTED_TEXT
+        event['cleared'] = True
+        return event
     if 'args' in patch:
         event['args'] = patch['args']
     if 'truncated' in patch:
@@ -224,13 +235,13 @@ def eventBySeq(path, seq):
                 line = line.strip()
                 if not line:
                     continue
-                if target is not None and 'tool_args_patch' not in line:
+                if target is not None and 'tool_args_patch' not in line                         and 'event_redact' not in line:
                     continue   # 目标已到手：只剩它的补丁行还要看（预筛省解析）
                 try:
                     obj = json.loads(line)
                 except ValueError:
                     continue
-                if obj.get('type') == 'tool_args_patch':
+                if obj.get('type') in PATCH_TYPES:
                     if obj.get('targetSeq') == seq:
                         patch = obj
                     continue
