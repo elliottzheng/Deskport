@@ -15,5 +15,10 @@
     "运营：ai-xmyz 上 9 个反斜杠时代残留 worktree 已清理（git 0/磁盘 0）",
     "测试：env-dump/secret 正反例、escalation 幂等、endedAt、门禁超时、worktree 恢复、integrating 救援、decide target"
   ],
-  "commits": []
+  "commits": [
+    "1761649",
+    "202da55",
+    "bda063f",
+    "HEAD"
+  ]
 }
