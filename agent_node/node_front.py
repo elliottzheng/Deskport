@@ -192,6 +192,9 @@ class WorkerRegistry:
                         if s is not None:
                             s['lastActive'] = nowMs()
                     if kid:
+                        if meta.get('running'):
+                            raise RuntimeError(
+                                '会话正在执行中，不能接管（in use）：先结束或杀掉再续接')
                         # 活 worker 复用也捡一次落盘结果：hub 重启重接时
                         # attachSeq 之前的 ring 事件不会重送，文件里的副本
                         # 是唯一补救（hub 按 rid 去重，不会双算）

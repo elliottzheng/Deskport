@@ -211,7 +211,25 @@ def test_front_create_reuses_live_worker(tmp_path, monkeypatch):
                             AssertionError('活 worker 不应新起进程')))
     h = mgr.create('/x', 'auto', '', kid, '')
     assert h.sid == 's-old' and h.kimi_session_id == kid
-    assert h.attachSeq == 7
+def test_front_create_refuses_running_worker_reuse(tmp_path, monkeypatch):
+    """反馈 e370809f：回合在跑的活 worker 不许接管，否则会话错位。"""
+    mgr = _registry(tmp_path)
+    kid = 'session_live-2'
+    mgr._sessions['s-old'] = {'sid': 's-old', 'cwd': '/x', 'mode': 'auto',
+                              'title': '', 'model': '', 'kimiSessionId': kid,
+                              'createdAt': 1, 'lastActive': 1, 'running': True,
+                              'dead': False, 'exitCode': None, 'seq': 0,
+                              'archived': False, 'worker': {'port': 1}}
+    monkeypatch.setattr(mgr.pool, 'workerAlive', lambda sid: {'port': 1})
+    monkeypatch.setattr(mgr.pool, 'workerRequest',
+                        lambda sid, m, p, timeout=30: (200, {'running': True,
+                                                             'attachSeq': 7}))
+    monkeypatch.setattr(mgr.pool, 'spawnWorker',
+                        lambda sid, spec: (_ for _ in ()).throw(
+                            AssertionError('忙 worker 不应新起进程')))
+    with pytest.raises(RuntimeError) as e:
+        mgr.create('/x', 'auto', '', kid, '')
+    assert 'in use' in str(e.value)
 
 
 def test_front_create_archives_dead_worker_entry(tmp_path, monkeypatch):

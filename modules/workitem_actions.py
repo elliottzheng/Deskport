@@ -73,8 +73,15 @@ def _revive(wi, task, instruction, why, kind='impl'):
             or {}
         target = meta.get('target') or wi.get('lastImplCommit') or ''
         if target:
-            workitem_setup._ensureVerify(wi, core._project(wi), target,
-                                         meta.get('base') or '')
+            # _ensureVerify 里跑 git（worktree add/checkout）——本函数可能被
+            # API 线程直调（主管 decision continue(target=verify) → _sendToTask
+            # → 本路径），没有 pipeline tick 的 useNode 上下文，git 会落到
+            # hub 本机：Windows 上拿 Linux 路径报 [WinError 267]（反馈
+            # 33c86cad）。这里补上执行点上下文。
+            project = core._project(wi)
+            with workitem_git.useNode(project.get('node')):
+                workitem_setup._ensureVerify(wi, project, target,
+                                             meta.get('base') or '')
             return True
         core._toJudgment(wi, '验收任务 %s 需要重建但找不到被验收 commit'
                          % ((task or {}).get('id') or '')[:8])

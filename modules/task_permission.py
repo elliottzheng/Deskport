@@ -234,10 +234,18 @@ def handleAcpPermission(task, agent, params, requestId):
         store.repo.evCond.notify_all()
     if killRule:
         rule = 'danger:kill-by-name'
+    # permKey：requestId 在续接后会重编号（kimi 的 ACP 序号从 0 重来），
+    # 同一任务事件流里会出现同号多条——按 (task, requestId) 去重会永远跳过
+    # 新请求（反馈 0dbb540b）。事件 seq 任务内唯一且跨续接单调，拼成任务内
+    # 唯一的审批键。store.repo.lock 是可重入锁：锁内先算 seq 再 append，
+    # 与落盘用同一个值，不会错位。
+    with store.repo.lock:
+        permSeq = int(task.get('seq') or 0) + 1
     ev = store.repo.append_event(task, 'permission_request', requestId=str(requestId),
                       text='等待你授权：' + title, name=title, options=options,
                       callId=callId, args=argsForEvent, paths=paths,
                       rule=rule,
+                      permKey='%s#%d' % (requestId, permSeq),
                       allowlist=task_permission_args.allowlistHits(policy, rawInput))
     with store.repo.lock:
         if agent.get('perm'):

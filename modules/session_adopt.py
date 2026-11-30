@@ -6,9 +6,12 @@
 直接接管都认这把锁。这里按节点已有的结束会话接口（DELETE /api/sessions）
 清场后重试一次；仍有未关闭任务在用时不杀，错误里点名是谁。
 """
+import logging
 import time
 
 from modules import tasks_store as store
+
+log = logging.getLogger('session-adopt')
 
 KILL_WAIT_SEC = 2.0      # 进程终止后等锁释放的秒数（kimi 锁随进程死亡释放）
 UNCLOSED = ('closed', 'cancelled')   # 这两个状态不算占用
@@ -110,16 +113,29 @@ def clearOrphanTurn(client, task):
     try:
         status, data = agent_nodes.nodeRequest(entry, 'GET', '/api/sessions',
                                                timeout=10)
-    except Exception:
+    except Exception as e:
+        log.info('clearOrphanTurn %s: 问不到节点 %s（%s），跳过',
+                 task.get('id'), node, str(e)[:80])
         return                      # 问不到节点：不挡续接，startSession 自己会报
     if status != 200 or not isinstance(data, dict):
+        log.info('clearOrphanTurn %s: 节点 %s 列表异常（%s），跳过',
+                 task.get('id'), node, status)
         return
     for item in data.get('sessions') or []:
         if not isinstance(item, dict) or item.get('kimiSessionId') not in kids:
             continue
         if item.get('running') and not item.get('dead'):
+            log.info('clearOrphanTurn %s: 节点会话 %s 回合在跑，杀'
+                     % (task.get('id'), str(item.get('kimiSessionId'))[:24]))
             agent_nodes.shutdownNodeSession(node, item.get('kimiSessionId'))
+        else:
+            log.info('clearOrphanTurn %s: 节点会话 %s 未在跑（running=%s），'
+                     '不杀' % (task.get('id'),
+                               str(item.get('kimiSessionId'))[:24],
+                               item.get('running')))
         return
+    log.info('clearOrphanTurn %s: 节点 %s 列表里没有 %s 的会话',
+             task.get('id'), node, kids)
 
 
 def startSession(client, task):
@@ -130,10 +146,16 @@ def startSession(client, task):
     try:
         return client.start(session_id=task.get('sessionId') or None)
     except Exception as e:
+        # 'in use' 两种来路：kimi 侧持锁（原文 in use）与节点拒绝接管回合
+        # 在跑的会话（2026-11-30 反馈 e370809f，节点侧新加的守卫）
         if 'in use' not in str(e) or not getattr(client, 'kimi_session_id', ''):
             raise
-        kimiSessionId = getattr(client, 'kimi_session_id', '')
-        ensureSessionFree(task.get('node') or 'local', kimiSessionId,
+        # 杀的目标用本次续接的 sessionId（节点复用分支就是按它找到那个
+        # busy worker 的）；fork 接回后 client.kimi_session_id 是原始会话，
+        # 按它杀会落空（反馈 a50d0200 同款错位）
+        target = str(task.get('sessionId') or '') \
+            or getattr(client, 'kimi_session_id', '')
+        ensureSessionFree(task.get('node') or 'local', target,
                           excludeTaskId=task.get('id') or '')
         try:
             return client.start(session_id=task.get('sessionId') or None)
@@ -141,7 +163,7 @@ def startSession(client, task):
             if 'in use' not in str(retry):
                 raise
             raise _holdersError(
-                kimiSessionId,
-                holdersOf(kimiSessionId, task.get('id') or '',
+                target,
+                holdersOf(target, task.get('id') or '',
                           includeClosed=True),
                 retry)

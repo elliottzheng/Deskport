@@ -1,11 +1,14 @@
 {
-  "title": "巡检批 3：孤儿回合清理按 sessionId 匹配（反馈 a50d0200 复现修复）",
+  "title": "巡检批 4：拒绝接管回合在跑的会话 + permKey + 验收 worktree 执行点上下文",
   "urgency": "normal",
   "restart": "full",
-  "summary": "上一批的 clearOrphanTurn 没挡住 F2 的复现（a50d0200）：fork 接回后任务卡的 kimiSessionId 是原始会话，节点上活着的 worker 持的是 fork 副本（sessionId）——钩子只按 kimiSessionId 找，永远匹配不到活的那个。现在两个 id 都试，命中节点上跑着的会话才杀。",
+  "summary": "16 时许 4 条反馈，全是今天续接改动的回归。① e370809f/456849b0 会话错位（最重）：hub 重启后续接复用了节点上「回合在跑」的活 worker——新会话 prompt 0.3 秒结束、0 工具调用，旧回合的审批全被判孤儿自动拒。根因是节点 create 的复用分支不看 worker 忙闲。现在 meta.running 为真直接拒绝接管（消息带 in use，命中 hub 既有重试条件），hub startSession 的重试杀会话同步改用 task['sessionId']（fork 接回后 client.kimi_session_id 是原始会话，按它杀不到节点上活着的副本）。② 0dbb540b：续接后 kimi 的 ACP requestId 从 0 重编号，同任务事件流出现同号多条 permission_request。permission_request 事件现在带 permKey=requestId#permSeq，permSeq 在 store.repo.lock 内递增。③ 33c86cad：decision continue(target=verify) 的 _ensureVerify 跑在 API 线程、没有 useNode 上下文，git 落到 hub 本机（Windows）报 WinError 267。已包 useNode(project.node)，worktree 准备回到节点执行。④ clearOrphanTurn 四个分支补 log.info，下次没杀成功可直接诊断。",
   "changes": [
-    "session_adopt.clearOrphanTurn：匹配 sessionId + kimiSessionId 两个 id（fork 形状下节点上活的是 sessionId）",
-    "测试：fork 形状回归（kimiSessionId=原始/sessionId=活副本 → 杀副本）+ 原四态仍过"
+    "agent_node/node_front.py：create 复用分支 meta.running 为真时拒绝接管（in use），交由 hub 杀会话重试",
+    "modules/session_adopt.py：startSession 重试杀会话改用 task['sessionId']；clearOrphanTurn 四分支补日志",
+    "modules/task_permission.py：permission_request 事件带 permKey=requestId#permSeq（锁内递增，续接重编号不再撞号）",
+    "modules/workitem_actions.py：_revive verify 分支包 useNode(project.node)，验收 worktree 准备回到节点",
+    "测试：node_front 忙 worker 拒绝接管回归用例"
   ],
   "commits": []
 }
