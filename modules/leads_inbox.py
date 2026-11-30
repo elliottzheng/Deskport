@@ -132,19 +132,61 @@ def entriesAfter(leadId, after=0, direction='up'):
 
 
 def entryResolved(lead, entry):
-    """条目是否已落定（主控追加：目前只有 escalation 有落定概念）。
+    """条目是否已落定（主控追加，收件箱只追加不改写）。
 
-    审批出结果时 runner 调 leads_escalation.resolvePermission 在主管记录
-    里记一笔（收件箱只追加不改写）；读侧（L1/指挥台/inbox 接口）只把未落定
-    的 escalation 当待处理，客户端对已落定的显示「（已处理）」。
+    escalation：审批出结果时 runner 调 leads_escalation.resolvePermission 在
+    主管记录里记一笔（requestId→{at, by}）；failure：任务失败后平台自动恢复
+    （换手/接回）时记 'failure:<任务id>'→{at, by=新任务指针}（2026-11-30
+    反馈 c8ab80c6/3e731a4a：自动交接后 failure 仍是 resolved:false，主管
+    误以为要人工介入）。读侧只把未落定的当待处理，客户端对已落定的显示
+    「（已处理）」。
     """
-    if (entry or {}).get('kind') != 'escalation':
-        return False
+    kind = (entry or {}).get('kind') or ''
     ref = entry.get('ref')
-    requestId = str((ref or {}).get('requestId') or '') if isinstance(ref, dict) else ''
-    if not requestId:
+    if not isinstance(ref, dict):
         return False
-    return requestId in ((lead or {}).get('resolvedRequests') or {})
+    if kind == 'escalation':
+        key = str(ref.get('requestId') or '')
+    elif kind == 'failure':
+        key = 'failure:' + str(ref.get('task') or '')
+    else:
+        return False
+    if not key or key == 'failure:':
+        return False
+    return key in ((lead or {}).get('resolvedRequests') or {})
+
+
+def resolveFailure(task, note=''):
+    """任务失败后平台自动恢复（换手/接回成功）→ 对应 failure 条目标落定。
+
+    与 leads_escalation.resolvePermission 同款形状：落定状态记主管记录
+    （resolvedRequests，键 'failure:<任务id>'，by 截 40 字带新任务指针），
+    收件箱 JSONL 只追加不改写。没有对应条目就不写（没绑主管/从没失败过）。
+    由 workitem_core._startImpl 在换手成功时调（所有自动恢复的汇集点）。
+    返回标记了几个（0/1）。
+    """
+    try:
+        leadId = triggerLead(task)
+        if not leadId:
+            return 0
+        lead = leads_store.get(leadId)
+        if not isinstance(lead, dict):
+            return 0
+        taskId = str((task or {}).get('id') or '')
+        key = 'failure:%s' % taskId
+        entries, _last = entriesAfter(leadId, 0, 'up')
+        hit = [e for e in entries
+               if e.get('kind') == 'failure'
+               and str((e.get('ref') or {}).get('task') or '') == taskId]
+        if not hit:
+            return 0        # 从没上报过失败（无主管等）：不留垃圾标记
+        if key in (lead.get('resolvedRequests') or {}):
+            return 0        # 已落定（幂等）
+        leads_store.setResolved(leadId, key, by=(note or 'auto-recovered')[:40])
+        return 1
+    except Exception as e:
+        log.warning('lead inbox resolve failure failed: %s', e)
+        return 0
 
 # ---------------------------------------------------------------- 触发点
 

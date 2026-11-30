@@ -313,3 +313,43 @@ def test_adopt_skips_when_worker_request_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(mgr.pool, 'workerRequest', boom)
     assert mgr.adoptLiveWorkers() == 0
     assert mgr.get('s-x')['archived'] is True
+
+
+# ---------------------------------------------------------------- C. worker 回收
+
+def test_kill_by_pid_takes_down_process_group(monkeypatch):
+    """杀 worker 必须杀整个进程组（反馈 bb9c2eba：孤儿 kimi 继续持锁）。
+
+    worker 是组头（spawnWorker 的 start_new_session）：单杀 pid 会留下它
+    拉起的 kimi 子进程，下一次 create 撞「会话加载超时：可能正被其他 Kimi
+    进程占用」，同一工作树叠出两个 worker。Linux 走 killpg；组已空（组头
+    先退）退回单杀；Windows 走 taskkill /T。
+    """
+    from types import SimpleNamespace as NS
+
+    import worker_pool
+    killed = []
+    fake_os = NS(name='posix',
+                 killpg=lambda pgid, sig: killed.append(('pg', pgid, sig)),
+                 kill=lambda pid, sig: killed.append(('p', pid, sig)))
+    monkeypatch.setattr(worker_pool, 'os', fake_os)
+    worker_pool.WorkerPool._killByPid(4242)
+    assert killed == [('pg', 4242, 9)]
+
+    killed.clear()
+
+    def gone(pgid, sig):
+        killed.append(('pg', pgid, sig))
+        raise ProcessLookupError()
+
+    fake_os.killpg = gone
+    worker_pool.WorkerPool._killByPid(4243)
+    assert killed == [('pg', 4243, 9), ('p', 4243, 9)]
+
+    killed.clear()
+    runs = []
+    fake_os.name = 'nt'
+    monkeypatch.setattr(worker_pool.subprocess, 'run',
+                        lambda cmd, **kw: runs.append(cmd))
+    worker_pool.WorkerPool._killByPid(4244)
+    assert runs == [['taskkill', '/PID', '4244', '/F', '/T']]

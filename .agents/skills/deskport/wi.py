@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from deskport import Deskport, DeskportError  # noqa: E402
+from deskport import Deskport, DeskportError, _unmangle  # noqa: E402
 
 
 def _client(a):
@@ -63,7 +63,8 @@ def main(argv=None):
 
     p = sub.add_parser("new", help="建工作项并派实施（开发类活必须走这里）")
     p.add_argument("--project", required=True, help="项目 id（GET /api/settings/projects）")
-    p.add_argument("--spec", required=True, metavar="文件", help="规格文件路径")
+    p.add_argument("--spec", metavar="文件", help="规格文件路径（本机项目用；远端项目仓库内的路径服务端会经节点读回）")
+    p.add_argument("--spec-text", metavar="文本|-", help="规格全文（- 读 stdin；远端项目/仓库外规格用它）")
     p.add_argument("--impl", required=True, help="实施模型")
     p.add_argument("--verify", required=True, help="验收模型（必须与实施不同）")
     p.add_argument("--impl-effort", help="实施推理强度（off/low/medium/high/max，按模型支持）")
@@ -88,15 +89,35 @@ def main(argv=None):
     dp = _client(a)
     try:
         if a.wi_cmd == "new":
-            body = {"projectId": a.project, "specPath": a.spec,
+            if bool(a.spec) == bool(a.spec_text):
+                print("错误：--spec 与 --spec-text 必须二选一（远端项目/仓库外规格用 --spec-text，- 读 stdin）",
+                      file=sys.stderr)
+                return 2
+            body = {"projectId": a.project,
                     "implModel": a.impl, "verifyModel": a.verify,
                     "implEffort": a.impl_effort or "",
                     "verifyEffort": a.verify_effort or "",
                     "footprint": a.footprint,
                     "forceParallel": a.force_parallel}
+            if a.spec_text:
+                body["specText"] = (sys.stdin.read() if a.spec_text == "-"
+                                    else a.spec_text)
+            else:
+                # MSYS 会把 /mnt 之类的路径改写到 Git 安装目录下，先还原再发
+                body["specPath"] = _unmangle(a.spec)
             if a.title:
                 body["title"] = a.title
-            out = _request(dp, "POST", "/api/workitems", body)
+            try:
+                out = _request(dp, "POST", "/api/workitems", body)
+            except DeskportError as e:
+                print("派工失败：%s" % e, file=sys.stderr)
+                if a.spec and not a.spec_text:
+                    print("提示：规格路径是 %s——若项目在远端执行点上，仓库内的路径服务端会经节点读回；"
+                          "仓库外的规格请用 --spec-text（- 读 stdin）传全文。在 Git Bash 里跑时 "
+                          "/mnt 之类的路径会被 MSYS 改写到 Git 安装目录下，已自动还原；仍失败就"
+                          "先 scp 到本机再用 --spec。"
+                          % a.spec, file=sys.stderr)
+                return 1
             w = out.get("workItem") or {}
             print("%s  %s  %s" % (w.get("id"), w.get("title") or "",
                                   STAGE_TEXT.get(w.get("stage"), "")))

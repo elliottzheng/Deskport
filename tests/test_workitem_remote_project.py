@@ -125,3 +125,55 @@ def test_node_exec_decodes_bytes(ssh):
     state['out'] = b'__repo_ok__\n'
     ok, why = node_exec.probeRepo('ai-xmyz', '/mnt/sda1/yinglin/talent')
     assert ok, why
+
+
+def test_node_exec_read_text_roundtrip(ssh, monkeypatch):
+    """readText：base64 回传解回原文；文件不在（exit≠0）→ ('', exit)。"""
+    import base64 as b64
+
+    from modules import node_exec
+    calls, state = ssh
+    text = "# P0 规格\n中文与引号 \" ' ` $ 都在\n"
+    state['out'] = b64.b64encode(text.encode('utf-8')).decode('ascii') + '\n'
+    code, got = node_exec.readText('ai-xmyz', '/mnt/sda1/yinglin/course/P0.md')
+    assert code == 0 and got == text
+    assert calls[-1]['command'].startswith('base64 ')
+
+    state['exit'], state['out'] = 1, 'base64: no such file\n'
+    code, got = node_exec.readText('ai-xmyz', '/mnt/none.md')
+    assert code == 1 and got == ''
+
+
+def test_remote_spec_text_reads_in_repo_file(monkeypatch):
+    """反馈 8530447f：远端项目仓库内的 specPath 经节点读回当 specText。"""
+    from modules import workitem_setup as setup
+    project = {'id': 'course', 'node': 'ai-xmyz',
+               'repoPath': '/mnt/sda1/yinglin/course'}
+    seen = {}
+
+    def fakeRead(node, path):
+        seen['node'], seen['path'] = node, path
+        return 0, '# P0 规格全文\n'
+
+    monkeypatch.setattr('modules.node_exec.readText', fakeRead)
+    text, err = setup._remoteSpecText(project,
+                                      '/mnt/sda1/yinglin/course/.workitems/P0.md')
+    assert err == '' and text == '# P0 规格全文\n'
+    assert seen == {'node': 'ai-xmyz',
+                    'path': '/mnt/sda1/yinglin/course/.workitems/P0.md'}
+
+
+def test_remote_spec_text_errors_are_actionable(monkeypatch):
+    """读不到 / 超长：错误说明点名路径与替代传法（不抛裸异常）。"""
+    from modules import workitem_setup as setup
+    project = {'id': 'course', 'node': 'ai-xmyz',
+               'repoPath': '/mnt/sda1/yinglin/course'}
+    spec = '/mnt/sda1/yinglin/course/.workitems/P0.md'
+    monkeypatch.setattr('modules.node_exec.readText',
+                        lambda node, path: (1, ''))
+    text, err = setup._remoteSpecText(project, spec)
+    assert text == '' and 'ai-xmyz' in err and 'specText' in err
+    monkeypatch.setattr('modules.node_exec.readText',
+                        lambda node, path: (0, 'x' * 9000))
+    text, err = setup._remoteSpecText(project, spec)
+    assert text == '' and '超长' in err

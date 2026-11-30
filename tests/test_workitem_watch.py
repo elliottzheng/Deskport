@@ -18,9 +18,11 @@ from modules import task_state
 from modules import workitem_core as core
 from modules import workitem_git, workitem_pipeline, workitem_projects
 from modules import workitem_state, workitem_store, workitem_watch
+from modules import leads_inbox
 from modules import workitem_actions, workitem_setup
 
-from test_workitem_engine import Stub, makeRepo
+from test_workitem_engine import (IMPL_MODEL, VERIFY_MODEL, Stub,
+                                 implDelivers, makeRepo)
 
 
 class FakeTime:
@@ -291,7 +293,10 @@ def test_ended_task_rework_readopts(env, monkeypatch):
     workitem_actions.sendToImpl(wi, '【验收退回】修', '返工')
     adopted = [d for d in stub.created
                if d.get('kimiSessionId') == oldSession]
-    assert adopted and adopted[0]['fork'] is False
+    assert adopted
+    # fork=True（2026-11-30 反馈 3e731a4a）：旧会话进程可能还占着锁，
+    # 直接 load 撞 60s 超时；fork 副本换一把锁照常接续
+    assert adopted[0]['fork'] is True
 
 
 def test_acp_process_exit_readopts_and_resends(env, monkeypatch):
@@ -308,7 +313,7 @@ def test_acp_process_exit_readopts_and_resends(env, monkeypatch):
     adopted = [d for d in stub.created
                if d.get('kimiSessionId') == oldSession]
     assert adopted, 'ACP 退出后没有接回原会话'
-    assert adopted[0]['fork'] is False
+    assert adopted[0]['fork'] is True   # 反馈 3e731a4a：默认 fork，免 60s 占用超时
     assert '【规格】加一行' in adopted[0]['prompt']   # 未完成的指令重发
     wi = workitem_store.repo.get(wid)
     assert wi['state'] == workitem_state.IMPLEMENTING
@@ -335,3 +340,41 @@ def test_acp_exit_twice_switches_model(env, monkeypatch):
     alt = [d for d in stub.created
            if d.get('expects') == 'impl' and d.get('model') == 'kimi-alt']
     assert alt, '连续退出后没有换备选模型'
+
+
+def test_ended_impl_task_with_seen_result_goes_to_judgment(env, monkeypatch):
+    """反馈 bdad9a5c：实施任务 failed 且结果早已处理过 → 自动转
+    needs_judgment。旧行为两边互相 defer（watch 见「有结果」退给
+    pipeline、pipeline 见 ended 退给 watch），工作项永久卡 implementing：
+    主管既不能代交（任务已结束 409）也不能决策（implementing 不需要
+    判断 409），无路可走。"""
+    stub = Stub(env)
+    stub.install(monkeypatch)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', monkeypatch)
+    lead, _err = leads_store.create('甲主管')
+    payload, _code = workitem_setup.create({
+        'projectId': 'p1', 'title': '卡死复现', 'specText': 'x',
+        'lead': lead['id'], 'implModel': IMPL_MODEL,
+        'verifyModel': VERIFY_MODEL, 'footprint': ['*.py']})
+    wid = payload['workItem']['id']
+    wi = workitem_store.repo.get(wid)
+    implDelivers(env, wi, stub)          # 交付过一次（结果已处理）
+    wi = workitem_store.repo.get(wid)
+    tid = wi['implTask']
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['status'] = 'failed'
+        task['error'] = '远端会话持续繁忙：会话已归档，请用 sessionId 新建并 resume'
+        env.repo.save()
+    # 结果处理水位置成已看过（= 流程真的消化过这次交付）
+    wi['resultSeen'] = {tid: 1}
+    workitem_store.repo.save()
+    # 巡检：watch 先扫（见「有结果」退给 pipeline）→ pipeline 的 tick 收
+    workitem_watch.sweep()
+    wi = workitem_store.repo.get(wid)
+    assert wi['state'] == workitem_state.NEEDS_JUDGMENT, wi.get('history')[-3:]
+    assert wi['judgmentFrom'] == workitem_state.IMPLEMENTING
+    assert 'failed' in (wi.get('judgmentReason') or '')
+    # 主管不再无路可走：decision 放行（cancel 收尾）
+    _payload, code = workitem_actions.decide(wid, 'cancel')
+    assert code == 200

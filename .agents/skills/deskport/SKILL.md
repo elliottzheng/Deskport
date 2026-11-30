@@ -270,7 +270,8 @@ POST /api/tasks/<id>/cancel | /close              → 都返回 status；close �
 主仓跑门禁+全量后合并，主管只在需要判断时被叫醒。【平台强制】
 
 ```text
-python deskport.py wi new --project deskport --spec <规格文件>     --impl <实施模型> --verify <验收模型> --footprint <GLOB>... [--title "<标题>"] [--impl-effort 强度] [--verify-effort 强度]
+python deskport.py wi new --project course --spec <执行点上仓库内的规格文件> --impl <实施模型> --verify <验收模型> --footprint <GLOB>... [--title "<标题>"] [--impl-effort 强度] [--verify-effort 强度]
+python deskport.py wi new --project course --spec-text -          # 规格全文走 stdin（仓库外规格/手写规格）
 python deskport.py wi ls                                   # 一行一个：阶段/attempt/verdict/在等谁
 python deskport.py wi show <工作项id>                       # 详情（含名下任务与集成日志尾部）
 python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--text "<说明/返工要点>"]
@@ -280,6 +281,11 @@ python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--t
   不并行实施——后来者排队，`wi ls` 显示在等谁、共享什么；要强行并行加
   `--force-parallel`（记 history）。
 - `--verify` 必须与 `--impl` 不同（同一模型 = 同一种盲区，创建时校验）。
+- 规格两种传法（二选一）：`--spec <文件>` 或 `--spec-text <文本|->`（`-` 读
+  stdin）。**远端项目**（node 不是 local）：仓库内的 `--spec` 路径服务端会经
+  节点通道读回，照常用即可；仓库外的规格用 `--spec-text`。在 Git Bash 里跑
+  时 `/mnt` 之类的路径会被 MSYS 改写到 Git 安装目录下，CLI 已自动还原；
+  还原不了（或路径只存在于执行点上）就 `--spec-text -` 贴全文。
 - 实施交付走 `submit_result`（expects=impl）；验收结论 `pass/rework/
   needs_judgment`。`needs_judgment` 会进主管收件箱（`workitem_judgment`），
   用 `wi decide` 处理；`integrated` 即终态（上线部署不在本批）。

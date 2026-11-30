@@ -185,6 +185,17 @@ def _startImpl(wi, project, model='', prompt='', kimiSessionId='', fork=True):
         _toJudgment(wi, '建实施任务失败（%s）：%s'
                     % (code, (payload or {}).get('error') or ''))
         return None
+    oldImpl = wi.get('implTask') or ''
     wi['implTask'] = (payload.get('task') or {}).get('id') or ''
+    if oldImpl and oldImpl != wi['implTask']:
+        # 自动换手成功（handoff/接回/重试/换模型都经这里）：旧实施任务的
+        # failure 条目落定，并留一条 notice 说明交接到哪——主管不再看到
+        # 「failed 未处理」的幽灵条目以为要人工介入（2026-11-30 反馈
+        # c8ab80c6/3e731a4a）
+        old = store.repo.get(oldImpl) or {'id': oldImpl,
+                                          'lead': wi.get('lead') or ''}
+        leads_inbox.resolveFailure(old, '已交接至 %s' % wi['implTask'][:8])
+        leads_inbox.emit(old, 'notice', '任务 %s 失败后已自动恢复：交接至 %s'
+                         % (oldImpl[:8], wi['implTask'][:8]))
     _save(wi)
     return payload

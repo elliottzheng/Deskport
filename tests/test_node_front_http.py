@@ -46,12 +46,12 @@ class _StubManager:
         self.kimi_bin = 'kimi'
 
     def create(self, cwd, mode, title, resume, model, kimi_session_id='',
-               fork=True, mcp_servers=None):
+               fork=True, mcp_servers=None, effort='', expects=''):
         self.created = {'cwd': cwd, 'mode': mode, 'sessionId': resume,
                         'kimiSessionId': kimi_session_id, 'fork': fork,
-                        'mcpServers': mcp_servers}
+                        'mcpServers': mcp_servers, 'expects': expects}
         return SimpleNamespace(sid='s-http', kimi_session_id='session_x',
-                               attachSeq=1, replayCount=0)
+                               attachSeq=1, replayCount=0, pendingResults=[])
 
     def list(self):
         return [{'sid': 's-http', 'dead': False, 'createdAt': 1}]
@@ -127,13 +127,35 @@ def _req(port, method, path, body=None, token='tok-http'):
 def test_front_http_create_body_reaches_registry(frontHttp):
     status, body = _req(frontHttp.port, 'POST', '/api/sessions', {
         'cwd': '/mnt/x', 'mode': 'default', 'sessionId': 'session_a',
-        'kimiSessionId': 'session_a', 'fork': False,
+        'kimiSessionId': 'session_a', 'fork': False, 'expects': 'impl',
         'mcpServers': [{'name': 'deskport'}]})
     assert status == 200 and body['sid'] == 's-http'
     assert frontHttp.stub.created == {'cwd': '/mnt/x', 'mode': 'default',
                                       'sessionId': 'session_a',
                                       'kimiSessionId': 'session_a', 'fork': False,
-                                      'mcpServers': [{'name': 'deskport'}]}
+                                      'mcpServers': [{'name': 'deskport'}],
+                                      'expects': 'impl'}
+    # 提交面下沉（2026-11-30）：响应带 pendingResults，
+    # 换手时捡回旧 worker 死前落盘的结果
+    assert body['pendingResults'] == []
+
+
+def test_front_http_mcp_route_proxies_to_worker(frontHttp):
+    """POST /api/sessions/<sid>/mcp 代理到 worker（提交面下沉）。"""
+    seen = {}
+
+    def record(sid, method, suffix, body=None, timeout=30):
+        seen.update(sid=sid, method=method, suffix=suffix, body=body)
+        return 200, {'jsonrpc': '2.0', 'id': 1, 'result': {'ok': True}}
+
+    frontHttp.stub.workerRequest = record
+    status, body = _req(frontHttp.port, 'POST',
+                           '/api/sessions/s-http/mcp',
+                           {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+    assert status == 200 and body['result'] == {'ok': True}
+    assert seen == {'sid': 's-http', 'method': 'POST', 'suffix': '/mcp',
+                    'body': {'jsonrpc': '2.0', 'id': 1,
+                             'method': 'tools/list'}}
 
 
 def test_front_http_auth_required(frontHttp):

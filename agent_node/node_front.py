@@ -20,10 +20,10 @@ import uuid
 
 from acp_session import nowMs
 import front_http
+from mcp_submit import localMcpServers as _localMcpServers
 from worker_pool import WorkerPool
 
 _CreateHandle = front_http.CreateHandle   # create() 返回形状（HTTP 契约）
-
 
 class WorkerRegistry:
     """会话注册表：sessions.json（旧格式兼容）+ 活 worker 定位（委托 pool）。
@@ -32,9 +32,11 @@ class WorkerRegistry:
     锁纪律：_save() 自己拿锁，任何持锁 section 不得调它（非重入锁）。
     """
 
-    def __init__(self, kimi_bin, data_dir):
+    def __init__(self, kimi_bin, data_dir, port=0, token=''):
         self.kimi_bin = kimi_bin
         self.data_dir = data_dir
+        self.port = int(port or 0)        # front 自己的端口：MCP 改写用
+        self.token = str(token or '')     # front 的令牌：MCP 改写注入
         os.makedirs(self.data_dir, exist_ok=True)
         self.started_at = nowMs()
         self.pool = WorkerPool(kimi_bin, data_dir)
@@ -133,8 +135,43 @@ class WorkerRegistry:
 
     # ---- 对外语义（与旧 SessionManager 同构） ----
 
+    def _takePendingResults(self, kimi_session_id):
+        """接手同一 kimi 会话时捡回旧 sid 落盘的结果（worker 先死没送到的）。
+
+        worker 提交时写 <sid>.result.json；经 SSE 送到 hub 后文件本身不删
+        （删的时机只能是"被消费"）——这里换手新 worker 时按 kimiSessionId
+        匹配一次性捡走，随 create 响应交回 hub 补交。匹配不上的一直留着，
+        由 pruneLoop 的残留清理兜底（同 .port/.spec.json）。
+        """
+        if not kimi_session_id:
+            return []
+        wdir = os.path.join(self.data_dir, 'workers')
+        out = []
+        try:
+            names = os.listdir(wdir)
+        except OSError:
+            return []
+        for name in names:
+            if not name.endswith('.result.json'):
+                continue
+            try:
+                with open(os.path.join(wdir, name), 'r', encoding='utf-8') as f:
+                    item = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(item, dict) \
+                    or item.get('kimiSessionId') != kimi_session_id:
+                continue
+            out.append(item)
+            try:
+                os.remove(os.path.join(wdir, name))
+            except OSError:
+                pass
+        return out
+
     def create(self, cwd, mode, title, resume_session_id=None, model='',
-               kimi_session_id='', fork=True, mcp_servers=None, effort=''):
+               kimi_session_id='', fork=True, mcp_servers=None, effort='',
+               expects=''):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做——worker 卡死
             # 不能拖住整个注册表（list/get/删都走同一把锁）。
@@ -155,9 +192,13 @@ class WorkerRegistry:
                         if s is not None:
                             s['lastActive'] = nowMs()
                     if kid:
-                        return _CreateHandle(cand, kid,
-                                             int(meta.get('attachSeq') or 0),
-                                             int(meta.get('replayCount') or 0))
+                        # 活 worker 复用也捡一次落盘结果：hub 重启重接时
+                        # attachSeq 之前的 ring 事件不会重送，文件里的副本
+                        # 是唯一补救（hub 按 rid 去重，不会双算）
+                        return _CreateHandle(
+                            cand, kid, int(meta.get('attachSeq') or 0),
+                            int(meta.get('replayCount') or 0),
+                            self._takePendingResults(kid))
                 else:
                     # 已死：就地转 husk，避免同一 kimiSessionId 留僵尸登记项。
                     # _save 自己拿锁，绝不能在持锁时调（非重入锁，会死锁）。
@@ -174,7 +215,20 @@ class WorkerRegistry:
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                 'model': model, 'effort': str(effort or '').strip(),
                 'kimiSessionId': kimi_session_id,
-                'fork': bool(fork), 'mcpServers': mcp_servers or []}
+                'fork': bool(fork), 'expects': str(expects or '').strip(),
+                'mcpServers': _localMcpServers(mcp_servers, sid, self.port,
+                                               self.token)}
+        if spec['expects'] and mcp_servers \
+                and not any(isinstance(e, dict)
+                            and str(e.get('url') or '').endswith('/mcp')
+                            for e in spec['mcpServers']):
+            # 注入了 expects 却没有可改写的 deskport 条目（hub 注入形状变了）：
+            # kimi 会静默拿到一个没有 submit_result 的会话——打印醒目告警，
+            # 别让「每轮 0 工具」这种无声故障再跑满一天（反馈 2f76dbd2/cac16aef）
+            print('[agent-node] WARN：任务 expects=%s 但注入的 mcpServers 里'
+                  '没有可改写的 deskport 条目（%s 项）——执行方将没有 '
+                  'submit_result，请检查 hub 的 task_result_mcp.mcpServersFor'
+                  % (spec['expects'], len(mcp_servers or [])), flush=True)
         proc = self.pool.spawnWorker(sid, spec)
         ok, payload = self.pool.waitWorkerReady(sid)
         if not ok:
@@ -201,7 +255,8 @@ class WorkerRegistry:
         self._save()
         return _CreateHandle(sid, entry['kimiSessionId'],
                              int(payload.get('attachSeq') or 0),
-                             int(payload.get('replayCount') or 0))
+                             int(payload.get('replayCount') or 0),
+                             self._takePendingResults(kimi_session_id))
 
     def list(self):
         out = []
@@ -270,7 +325,9 @@ class WorkerRegistry:
             self._save()
 
     def pruneLoop(self):
-        """每分钟：活 worker 失联 → 标记死亡；无登记的 port/spec 残留 → 清并杀进程。"""
+        """每分钟：活 worker 失联 → 标记死亡；
+
+        .result.json 只在两种情况下消失：被 _takePendingResults 消费（换手补交）或是这里清无登记 sid 的残留；已知 sid 的结果文件一直留着（是"提交过 hub 还没消化"的唯一副本）。"""
         while True:
             time.sleep(60)
             try:
@@ -285,7 +342,7 @@ class WorkerRegistry:
                         # front 崩在 create 中途等留下的孤儿：按 pid 杀再清文件
                         info = self.pool.readPort(sid) or {}
                         self.pool.killByPid(info.get('pid'))
-                        for suffix in ('.port', '.spec.json'):
+                        for suffix in ('.port', '.spec.json', '.result.json'):
                             try:
                                 os.remove(os.path.join(wdir, sid + suffix))
                             except OSError:
@@ -323,7 +380,7 @@ def run(kimi_bin, data_dir, port, token, prober=None):
     （拆分生命线；旧单进程 node 的"全停"语义由 worker 自行管理）。
     """
     from http.server import ThreadingHTTPServer
-    manager = WorkerRegistry(kimi_bin, data_dir)
+    manager = WorkerRegistry(kimi_bin, data_dir, port, token)
     revived = manager.adoptLiveWorkers()
     if revived:
         print('[agent-node] adopted %d live worker(s) after restart' % revived,

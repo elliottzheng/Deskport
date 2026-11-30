@@ -8,6 +8,11 @@ front 按需 detached 拉起本进程（见 node_front._spawnWorker）；本进�
 职责边界（设计稿 §3）：kimi 管道、turn queue、ring、权限闸门归 worker；
 HTTP 面/认证/注册表归 front。会话端点语义与旧单进程 node 逐字一致。
 纯标准库；本地/远程/联邦成员同一份代码（节点等价原则）。
+
+提交面（2026-11-30 下沉）：/mcp 端点把执行方的 submit_result 收在本机，
+协议与 schema 在 mcp_submit.py——kimi 不再指向 hub 地址（节点→hub 跨网
+不可达时 MCP 静默丢失，工具清单里直接没有 submit_result），结果经会话
+ring + hub 已开着的 SSE 流回流。
 """
 import json
 import os
@@ -21,6 +26,7 @@ from urllib.parse import urlparse, parse_qs
 
 from acp_session import AcpSession, IDLE_KILL_SECONDS, nowMs, \
     forkKimiSession, kimiSessionWorkDir
+from mcp_submit import handleCall as mcpHandleCall
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
@@ -82,12 +88,18 @@ def _adopt(session, spec, kimi_bin, state):
         state.stderrTail = '\n'.join(session.stderr_lines[-8:])
 
 
-def _makeHandler(session, state, data_dir, sid):
+def _makeHandler(session, state, data_dir, sid, expects=''):
     class Handler(BaseHTTPRequestHandler):
         server_version = 'DeskportAgentNodeWorker/1.0'
 
         def log_message(self, fmt, *args):
             sys.stdout.write('[worker %s] %s\n' % (sid[:8], fmt % args))
+
+        def _mcp(self, body):
+            """提交面（下沉）：执行方的 submit_result 收在本机，协议与
+            schema 在 mcp_submit.handleCall——结果写 ring 经 SSE 回流 hub，
+            并落一份 result.json 供 front 换手捡回。"""
+            return mcpHandleCall(body, expects, sid, session, data_dir)
 
         def _json(self, code, payload):
             body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
@@ -184,6 +196,8 @@ def _makeHandler(session, state, data_dir, sid):
                 threading.Thread(target=_cleanExit, args=(session, data_dir, sid),
                                  daemon=True).start()
                 return self._json(200, {'ok': True})
+            if path.endswith('/mcp'):
+                return self._json(*self._mcp(data))
             if path.endswith('/prompt'):
                 if session.dead:
                     return self._json(410, {'error': '进程已回收，请用 sessionId 重新接续'})
@@ -248,8 +262,8 @@ def run(sid, spec_path, kimi_bin, data_dir):
                          str(spec.get('title') or ''), str(spec.get('model') or ''),
                          str(spec.get('effort') or ''))
     state = _State()
-    server = ThreadingHTTPServer(('127.0.0.1', 0), _makeHandler(session, state,
-                                                              data_dir, sid))
+    server = ThreadingHTTPServer(('127.0.0.1', 0), _makeHandler(
+        session, state, data_dir, sid, str(spec.get('expects') or '')))
     server.daemon_threads = True
     port = server.server_address[1]
     wdir = os.path.join(data_dir, 'workers')

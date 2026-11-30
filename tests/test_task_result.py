@@ -312,3 +312,42 @@ def test_unbound_task_no_inbox(env):
     tid = newTask(env, expects='impl')
     call(env, 'post', '/api/tasks/%s/result' % tid, IMPL_OK)
     assert not os.path.isdir(os.path.join(str(env.tmp), 'state', 'lead_inbox'))
+
+
+def test_delegate_submits_for_failed_task(env):
+    """反馈 bdad9a5c：任务自己 failed（非用户关闭）后，属主/主管/网页
+    会话可代交结果——工作项卡死时主管唯一的推进路；执行方会话令牌仍
+    409（不放过期的交付），用户显式关闭的仍 409（test_task_result_close
+    的两个窗口用例不变）。"""
+    login(env.client)
+    owner = newToken(env, 'owner-tok')
+    tid = newTask(env, expects='impl', token=owner['token'])
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['status'] = 'failed'
+        task['error'] = ('远端会话持续繁忙：会话已归档，'
+                         '请用 sessionId 新建并 resume')
+        env.repo.save()
+    # 属主令牌代交：放行并落库
+    resp = call(env, 'post', '/api/tasks/%s/result' % tid, IMPL_OK,
+                token=owner['token'])
+    assert resp.status_code == 200
+    assert env.repo.get(tid).get('resultCount') == 1
+    # 网页会话同样可代交
+    tid2 = newTask(env, expects='impl')
+    with env.repo.lock:
+        t2 = env.repo.get(tid2)
+        t2['status'] = 'interrupted'
+        env.repo.save()
+    assert call(env, 'post', '/api/tasks/%s/result' % tid2,
+                IMPL_OK).status_code == 200
+    # 执行方会话令牌：任务已结束 → 409
+    tid3 = newTask(env, expects='impl')
+    with env.repo.lock:
+        t3 = env.repo.get(tid3)
+        t3['status'] = 'failed'
+        env.repo.save()
+    stok = task_result_mcp.issueToken(tid3, 'impl')
+    resp = call(env, 'post', '/api/tasks/%s/result' % tid3, IMPL_OK,
+                headers={task_result_mcp.TOKEN_HEADER: stok})
+    assert resp.status_code == 409

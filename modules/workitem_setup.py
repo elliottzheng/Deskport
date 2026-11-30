@@ -16,6 +16,38 @@ from modules import workitem_core as core
 log = logging.getLogger('workitem-setup')
 
 
+def _worktreePath(project, name):
+    """按执行点拼 worktree 路径。
+
+    本机执行点用 os.path.join；远端是 POSIX 路径——hub 跑在 Windows 上，
+    os.path.join('/mnt/.../.wt', 'wi-x.verify') 会拼出反斜杠，在节点上
+    变成字面量目录名（2026-11-30 反馈 d91dd251）。
+    """
+    root = str(project.get('worktreeRoot') or '')
+    if str(project.get('node') or 'local') == 'local':
+        return os.path.join(root, name)
+    return root.rstrip('/') + '/' + name
+
+
+def _remoteSpecText(project, specPath):
+    """远端项目 + 仓库内 specPath：经节点通道读回规格全文。
+
+    返回 (text, '') 或 ('', 错误说明)。路径已过 specInsideProject（在仓库内、
+    对端有对应物）才会走到这里；读不到/超长都给出可操作说明（反馈
+    8530447f：主管照 talent 的用法 `wi new --spec /mnt/.../P0.md` 直接可用）。
+    """
+    from modules import node_exec
+    code, text = node_exec.readText(project.get('node'), specPath)
+    if code != 0:
+        return '', ('读不到执行点 %s 上的规格文件 %s（exit=%s）：确认路径在该'
+                    '机器上；或改用 specText 传规格全文'
+                    % (project.get('node'), specPath, code))
+    if len(text) > workitem_state.SPEC_TEXT_MAX:
+        return '', ('规格全文超长（%d > %d 字）：请精简或拆分，或改用 specText '
+                    '传精华版' % (len(text), workitem_state.SPEC_TEXT_MAX))
+    return text, ''
+
+
 def create(data):
     """POST /api/workitems 的核心。返回 (payload, status)。
 
@@ -44,10 +76,15 @@ def create(data):
                 '属于被派工的仓库；请用绝对路径，仓库外规格改用 specText '
                 '传全文' % (project.get('id'), project.get('repoPath'))}, 400
     if str(project.get('node') or 'local') != 'local' and clean['specPath']:
-        # 远端项目的 repo 在节点上：规格全文由服务端经 SSH 写入 worktree，
-        # 不收本机相对文件引用（本机 specPath 在远端没有对应物）
-        return {'error': '远端项目（node=%s）请用 specText 传规格全文，'
-                '不支持本机 specPath 引用' % project.get('node')}, 400
+        # 远端项目的 repo 在节点上。仓库内的规格文件（path 已过
+        # specInsideProject，对端有对应物）经节点通道读回当 specText——
+        # 主管照 talent 的用法 `wi new --spec /mnt/.../P0.md` 直接可用
+        # （2026-11-30 反馈 8530447f）；仓库外的一律不收，提示改传全文。
+        text, specErr = _remoteSpecText(project, clean['specPath'])
+        if specErr:
+            return {'error': specErr}, 400
+        clean['specPath'] = ''
+        clean['specText'] = text
     lead = str((data or {}).get('lead') or '').strip()
     if lead and not _leadExists(lead):
         return {'error': '主管不存在: %s' % lead}, 400
@@ -61,12 +98,7 @@ def create(data):
         if err:
             return {'error': err, 'efforts': opts}, 400
     wid = workitem_store.newId()
-    node = str(project.get('node') or 'local')
-    if node == 'local':
-        worktree = os.path.join(project.get('worktreeRoot') or '', wid)
-    else:
-        # 远端是 POSIX 路径：不能用 os.path.join（Windows 会拼成反斜杠）
-        worktree = (project.get('worktreeRoot') or '').rstrip('/') + '/' + wid
+    worktree = _worktreePath(project, wid)
     branch = 'wi/%s' % wid
     repo = project.get('repoPath') or ''
     with core._lock:
@@ -158,8 +190,8 @@ def _ensureVerify(wi, project, target, base):
       接回失败才新开会话（平台验方模板自含规格/target/基线/次数）；
     - 从没有过验收任务：按平台验方模板新建（--detach 到 target）。
     """
-    verifyWorktree = wi.get('verifyWorktree') or os.path.join(
-        project.get('worktreeRoot') or '', '%s.verify' % wi.get('id'))
+    verifyWorktree = wi.get('verifyWorktree') or _worktreePath(
+        project, '%s.verify' % wi.get('id'))
     wi['verifyWorktree'] = verifyWorktree
     vtask = core._verifyTask(wi)
     if vtask is not None and not core._ended(vtask):

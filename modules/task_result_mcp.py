@@ -194,16 +194,24 @@ def hubMcpUrl(node):
     return ''
 
 
+# 提交面下沉（2026-11-30）的占位 URL：推不出中枢地址时注入它。新版节点
+# front 会把 deskport 条目改写成 127.0.0.1 的按会话端点（提交落在本机，
+# 经 SSE 回流），占位地址本身永远不为真——旧节点没有改写逻辑，注入它等于
+# 今天"推不出地址就不注入"的无工具态，但新版节点从此不再依赖节点→hub 的
+# 跨网可达（隧道 IP 失效/网段变动/防火墙都会让 MCP 静默丢失）。
+NODE_LOCAL_MCP_URL = 'http://127.0.0.1:1/api/mcp'
+
+
 def mcpServersFor(task):
     """会话建立时注入的 mcpServers（ACP http 形式，令牌放 header）。
 
-    无 expects / 推不出中枢地址 → 空列表（调用方据此落状态事件）。
+    优先中枢地址（旧节点直连 hub 的路径，保持兼容）；推不出（远端执行点
+    没配 agentMcpUrl/lanAddress）时注入节点本地占位 URL——新版节点 front
+    改写后提交面落在本机，与 hub 地址无关。无 expects → 空列表。
     """
     if not task.get('expects'):
         return []
-    url = hubMcpUrl(task_node.of(task))
-    if not url:
-        return []
+    url = hubMcpUrl(task_node.of(task)) or NODE_LOCAL_MCP_URL
     token = issueToken(task.get('id') or '', task.get('expects') or '')
     return [{'type': 'http', 'name': MCP_SERVER_NAME, 'url': url,
              'headers': [{'name': TOKEN_HEADER, 'value': token}]}]

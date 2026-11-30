@@ -53,17 +53,23 @@
 | 外部智能体 ↔ 中枢 | `X-Agent-Token` + JSON / SSE | 同一套任务 API |
 | 中枢 ↔ node | `X-Agent-Token` + JSON / SSE | 直连或 SSH direct-tcpip 隧道 |
 | node ↔ kimi | ACP JSON-RPC over stdio | 进程内管道 |
-| node 的 kimi ↔ 中枢（批 G1） | MCP over HTTP（`X-Deskport-Session-Token`） | `submit_result` 注入时按 `agentMcpUrl`/`lanAddress` 指向中枢 |
+| node 的 kimi ↔ node front（提交面下沉，2026-11-30） | MCP over HTTP（`127.0.0.1` 按会话端点，front 令牌） | `submit_result` 落本机，结果经 hub↔node 的 SSE 流回中枢 |
 
 原则：**外部世界只看到 REST + SSE；ACP 协议只存在于 node 与 kimi 之间**。
 防火墙不可达时，SSH 只承载字节流（隧道），语义仍是 HTTP + token，
 零防火墙改动。
 
-结构化交付（批次 G1）：kimi ACP 握手声明 `mcpCapabilities={http,sse}`（无 stdio），
-故有 `expects` 的任务建会话时注入 http 形式的 `mcpServers`（URL 指向中枢
-`/api/mcp`，每任务一个随机会话令牌放 header，只许提交本任务结果、关闭即吊销）。
-中枢地址推导：`config.agentMcpUrl` 显式覆盖 > `lanAddress` 推导 > 本机执行点回环；
-远端执行点两者都没配时不注入（落状态事件提示走技能包 `result` 子命令退路）。
+结构化交付（批次 G1，2026-11-30 提交面下沉）：kimi ACP 握手声明
+`mcpCapabilities={http,sse}`（无 stdio），故有 `expects` 的任务建会话时注入
+http 形式的 `mcpServers`。**URL 不再指向中枢**——新版 node front 在 create 时把
+deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`（按会话
+端点，header 换 front 自己的令牌），kimi 的提交从此只跟本机说话：节点→hub 跨网
+不可达时（隧道 IP 失效/网段变动/防火墙）MCP 不再静默丢失。worker 收下结果写进入
+会话 ring，经 hub↔node 已开着的 SSE 流（穿 SSH 隧道）回流，任务层走与 HTTP/MCP
+同一个 `task_result.submit`——存储、收件箱、工作项流水线零新链路。worker 先死没
+送到的结果落 `<sid>.result.json`，换手时经 create 响应的 `pendingResults` 补交
+（按 rid 去重）。旧版 node 没有改写逻辑，注入的 URL 原样透传（hubMcpUrl 按
+`agentMcpUrl`/`lanAddress` 推导），行为与升级前一致。
 
 ## 三、任务生命周期
 

@@ -58,7 +58,18 @@ def _implTick(wi):
         workitem_flow.processImplResult(wi, task)
         return
     if core._ended(task):
-        return                      # 起不来/提前收工/接回归 watch 处理
+        # 已结束且结果早已处理过（或从没有过结果）：watch 的
+        # _endedWithoutResult 见「有结果」就退回这里，两边互相 defer 会把
+        # 工作项永久卡在 implementing——主管既不能代交（任务已结束 409）
+        # 也不能决策（implementing 不需要判断 409），无路可走
+        # （2026-11-30 反馈 bdad9a5c：wi-12c9cd）。没结果的仍交 watch
+        # 走接回/重试，这里只收「有结果但已处理过」的死锁情形。
+        if task.get('result') \
+                and core._resultCount(task) <= core._seen(wi, task):
+            core._toJudgment(wi, '实施任务已%s（%s）且结果已处理过，请主管判断'
+                             % (task.get('status') or '结束',
+                                (task.get('error') or '')[:80]))
+        return
     if task.get('status') == 'waiting' and task.get('resultNudged') \
             and not task.get('result'):
         core._toJudgment(wi, '实施方被追发一次后仍未提交结构化结果（任务 %s）'
@@ -74,7 +85,14 @@ def _verifyTick(wi):
         workitem_flow.processVerdict(wi, task)
         return
     if core._ended(task):
-        return                      # 接回归 watch 处理
+        # 同 _implTick：验收任务已结束且结论已处理过 → 交主管判断，
+        # 不留在 verifying 里和 watch 互相 defer（反馈 bdad9a5c 同族）
+        if task.get('result') \
+                and core._resultCount(task) <= core._seen(wi, task):
+            core._toJudgment(wi, '验收任务已%s（%s）且结论已处理过，请主管判断'
+                             % (task.get('status') or '结束',
+                                (task.get('error') or '')[:80]))
+        return
     if task.get('status') == 'waiting' and task.get('resultNudged') \
             and not task.get('result'):
         core._toJudgment(wi, '验收方被追发一次后仍未提交结论（任务 %s）'

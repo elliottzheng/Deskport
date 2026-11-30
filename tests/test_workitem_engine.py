@@ -302,10 +302,10 @@ def test_rework_after_impl_task_closed_readopts_session(env, monkeypatch):
     workitem_pipeline.tick()
     wi = workitem_store.repo.get(wid)
     assert wi['state'] == workitem_state.IMPLEMENTING
-    # 新任务卡接回了原 kimi 会话（fork=false），且是同一 worktree
+    # 接回原 kimi 会话（fork=true：旧进程可能还占锁，免 60s 超时，反馈 3e731a4a）
     adopted = [d for d in stub.created if d.get('kimiSessionId') == oldSession]
     assert adopted, '没有用 kimiSessionId 接回原会话'
-    assert adopted[0]['fork'] is False
+    assert adopted[0]['fork'] is True
     assert adopted[0]['cwd'] == wi['worktree']
     assert wi['implTask'] != implTask['id']
 

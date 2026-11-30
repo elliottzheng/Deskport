@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import config as configMod
 from modules import agent_nodes, events as eventsMod
 from modules import task_result, tasks_api, tasks_store as store
-from modules import workitem_git, workitem_pipeline, workitem_projects
+from modules import leads_inbox, leads_store
+from modules import workitem_actions, workitem_git, workitem_pipeline, workitem_projects
 from modules import workitem_state, workitem_store
 from modules import workitem_setup
 
@@ -203,3 +204,44 @@ def test_integrated_notifies_overlapping_workitem(env):
     assert notes, '集成后没有通知共享足迹的工作项'
     assert commit[:12] in notes[0][1]
     assert 'merge main' in notes[0][1]
+
+
+
+
+def test_handoff_resolves_failure_entry(env, monkeypatch):
+    """反馈 c8ab80c6：自动交接成功 → 旧任务的 failure 落定 + notice 带新任务 id。
+
+    主管此前看到「failed 未处理」的幽灵条目以为要人工介入；现在换手成功
+    （_startImpl 换指针时）落定并留一条「已自动恢复：交接至 …」。
+    """
+    stub = Stub(env)
+    stub.install(monkeypatch)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', monkeypatch)
+    lead, _err = leads_store.create('甲主管')
+    payload, _code = workitem_setup.create({
+        'projectId': 'p1', 'title': '换手落定', 'specText': 'x',
+        'lead': lead['id'], 'implModel': IMPL_MODEL,
+        'verifyModel': VERIFY_MODEL, 'footprint': ['*.py']})
+    wid = payload['workItem']['id']
+    wi = workitem_store.repo.get(wid)
+    old = wi['implTask']
+    with env.repo.lock:
+        task = env.repo.get(old)
+        task['status'] = 'failed'
+        task['lead'] = lead['id']      # 桩建卡不带 lead：补上才有收件箱条目
+        env.repo.save()
+    leads_inbox.emit(task, 'failure', '任务 %s failed' % old[:8])
+    inbox = env.tmp / 'state' / 'lead_inbox' / (lead['id'] + '.jsonl')
+    before = [json.loads(l) for l in inbox.read_text(encoding='utf-8').splitlines()]
+    assert not any(leads_inbox.entryResolved(leads_store.get(lead['id']), e)
+                   for e in before)
+    # 自动换手（接回失败 → handoff 新开会话）
+    assert workitem_actions.handoff(wi, '会话加载超时') is True
+    new = workitem_store.repo.get(wid)['implTask']
+    assert new and new != old
+    after = [json.loads(l) for l in inbox.read_text(encoding='utf-8').splitlines()]
+    fail = [e for e in after if e.get('kind') == 'failure'][0]
+    assert leads_inbox.entryResolved(leads_store.get(lead['id']), fail) is True
+    note = [e for e in after if e.get('kind') == 'notice']
+    assert note and old[:8] in note[-1]['text'] and new[:8] in note[-1]['text']
+    workitem_actions.decide(wid, 'cancel')

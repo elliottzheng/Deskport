@@ -130,7 +130,15 @@ class WorkerPool:
                                capture_output=True, timeout=10,
                                creationflags=CREATE_NO_WINDOW)
             else:
-                os.kill(int(pid), 9)
+                # worker 是组头（spawnWorker 的 start_new_session）：杀组才能
+                # 连同它拉起的 kimi 子进程一起收。只杀 worker 自己会留下孤儿
+                # kimi 继续持会话锁——下一次 create 撞「会话加载超时：可能正被
+                # 其他 Kimi 进程占用」，同一工作树叠出两个 worker
+                # （2026-11-30 反馈 bb9c2eba）
+                try:
+                    os.killpg(int(pid), 9)
+                except (ProcessLookupError, PermissionError):
+                    os.kill(int(pid), 9)   # 组已空（组头先退）：退回单杀
         except Exception:
             pass
 

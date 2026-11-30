@@ -28,13 +28,19 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 class CreateHandle:
     """建会话的返回形状（与旧 AcpSession 的 sid/kimi_session_id/attachSeq 同构），
-    front 的 create() 产出、HTTP 层序列化。"""
+    front 的 create() 产出、HTTP 层序列化。
 
-    def __init__(self, sid, kimi_session_id, attachSeq, replayCount):
+    pendingResults：换手时从旧 sid 捡回的结果记录（提交面下沉的补救通道，
+    见 node_front._takePendingResults）；没有就是空列表。
+    """
+
+    def __init__(self, sid, kimi_session_id, attachSeq, replayCount,
+                 pendingResults=None):
         self.sid = sid
         self.kimi_session_id = kimi_session_id
         self.attachSeq = attachSeq
         self.replayCount = replayCount
+        self.pendingResults = pendingResults or []
 
 
 def bind(manager, token, prober=None):
@@ -237,6 +243,7 @@ class Handler(BaseHTTPRequestHandler):
                 handle = _MANAGER.create(cwd, mode, title, resume, model,
                                          kimi_session_id=kimiSessionId,
                                          fork=fork, effort=effort,
+                                         expects=data.get('expects') or '',
                                          mcp_servers=data.get('mcpServers') or [])
             except RuntimeError as e:
                 return self._json(400, {'error': str(e)})
@@ -245,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {'sid': handle.sid,
                                     'kimiSessionId': handle.kimi_session_id,
                                     'attachSeq': handle.attachSeq,
-                                    'replayCount': handle.replayCount})
+                                    'replayCount': handle.replayCount,
+                                    'pendingResults': handle.pendingResults})
         if path == '/api/probe-models':
             models = data.get('models')
             if models is not None and (
@@ -265,6 +273,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {'queued': len(queuedModels),
                                     'models': queuedModels})
         sid = self._sid()
+        if path.endswith('/mcp'):
+            # 提交面（下沉）：执行方的 submit_result 落在本机 front，再代理到
+            # 该会话的 worker。认证同其它端点（X-Agent-Token = front 令牌，
+            # 由 MCP 改写注入，见 node_front._localMcpServers）。
+            status, payload = self._proxy(sid, 'POST', '/mcp', data)
+            return self._json(status, payload)
         if path.endswith('/prompt'):
             status, payload = self._proxy(sid, 'POST', '/prompt', data)
             return self._json(status, payload)

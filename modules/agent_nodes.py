@@ -213,14 +213,17 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
 
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, node='', model='',
-                 kimi_session_id='', fork=True, on_status=None, effort=''):
+                 kimi_session_id='', fork=True, on_status=None, effort='',
+                 expects='', on_result=None):
         self.cwd = cwd
         self.on_update = on_update or (lambda update: None)
         self.on_permission = on_permission or self._defaultPermission
         self.on_status = on_status or (lambda text: None)
+        self.on_result = on_result or (lambda event: None)
         self.mode = mode
         self.model = str(model or '').strip()
         self.effort = str(effort or '').strip()
+        self.expects = str(expects or '').strip()
         self.kimi_session_id = str(kimi_session_id or '').strip()
         self.fork = bool(fork)
         self.prompt_timeout = prompt_timeout
@@ -255,9 +258,11 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
     # ---- lifecycle ----
     def start(self, session_id=None):
         node = self._node()
-        # 批次 G1：runner 置的 mcp_servers（submit_result 注入）随会话创建透传到 node
+        # 批次 G1：mcp_servers 透传到 node；新版 front 改写 deskport 条目为
+        # 127.0.0.1 按会话端点（提交面下沉，2026-11-30）
         payload = {'cwd': self.cwd, 'mode': self.mode, 'sessionId': session_id or '',
-                   'model': self.model, 'mcpServers': getattr(self, 'mcp_servers', None) or []}
+                   'model': self.model, 'expects': self.expects,
+                   'mcpServers': getattr(self, 'mcp_servers', None) or []}
         if self.kimi_session_id:
             # R4-7 远端接手：fork/加载由节点侧执行（回放走 node 门禁）
             payload['kimiSessionId'] = self.kimi_session_id
@@ -271,6 +276,9 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         self.session_id = data.get('kimiSessionId') or ''
         if not self.node_sid or not self.session_id:
             raise RuntimeError('远端会话创建返回不完整: %s' % data)
+        # 换手补救：旧 worker 落盘没送到的结果，走同一回调（rid 去重在任务层）
+        for record in (data.get('pendingResults') or []):
+            self.on_result(record)
         # R4-5a：attachSeq = 接手时刻 ring 的水位——进程复用（live）时 ring
         # 里是完整旧历史，事件流从水位之后取，旧事件不得涌入任务卡
         self.attachSeq = int(data.get('attachSeq') or 0)
@@ -333,6 +341,12 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         kind = event.get('type')
         if kind == 'ready':
             self.agent_info = event.get('agentInfo') or {}
+        elif kind == 'result':
+            # 提交面下沉（2026-11-30）：本机提交经 ring 随 SSE 回流（去重在任务层）
+            try:
+                self.on_result(event)
+            except Exception:
+                pass
         elif kind == 'update':
             if event.get('replay'):
                 return   # resume 重放的历史，任务卡里已有

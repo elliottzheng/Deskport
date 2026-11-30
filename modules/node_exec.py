@@ -77,6 +77,22 @@ def writeText(node, path, text):
     return run(node, command, 30)
 
 
+def readText(node, path):
+    """读 node 上的文本文件（base64 回传，与 writeText 对称）。
+
+    返回 (0, text)；文件不存在/读不了返回 (exit, '')——调用方据此给错误。
+    只用于小文件（规格全文 ≤8KB）：run 的输出上限 64KB，超了会静默截断。
+    """
+    command = 'base64 {p}'.format(p=shlex.quote(path))
+    code, out = run(node, command, 30)
+    if code != 0:
+        return code, ''
+    try:
+        return 0, base64.b64decode(''.join(out.split())).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return 1, ''
+
+
 def appendLine(node, path, line):
     """往 node 上的文件追加一行（用于 worktree 的 .git/info/exclude）。"""
     directory = path.rsplit('/', 1)[0] or '/'

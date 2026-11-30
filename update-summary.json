@@ -1,16 +1,18 @@
 {
-  "title": "通用 effort：任务/工作项可指定推理强度",
+  "title": "提交面下沉 + 十条反馈修复：submit_result 落本机节点",
   "urgency": "normal",
-  "restart": "web-only",
-  "summary": "POST /api/tasks 与工作项新增 effort 字段：任务可指定推理强度（off/minimal/low/medium/high/xhigh/max），按执行点上报的模型 support_efforts 校验，不支持时 400 带可选值；节点建会话后经 ACP session/set_config_option(thinking) 落地，未指定时沿用模型 default_effort。工作项加 --impl-effort/--verify-effort，返工/复验沿用原值。",
+  "restart": "full",
+  "summary": "执行方的 submit_result 不再直连中枢：新版 agent node front 把 hub 注入的 deskport MCP 条目改写成 127.0.0.1 的按会话端点，结果写进入会话 ring 后经 hub↔node 已开着的 SSE 流（穿 SSH 隧道）回流，走与 HTTP/MCP 同一个 task_result.submit——节点→hub 跨网不可达时（隧道 IP 失效/网段变动/防火墙）MCP 不再静默丢失、工具清单里不再没有 submit_result。同批修掉外部主管今天提的 10 条反馈：工作项卡死（ended 任务互相 defer）、验收 worktree 反斜杠路径、足迹相交误判、孤儿 worker 不回收（杀进程组）、续接默认 fork、自动恢复后 failure 落定、远端项目仓库内 specPath 经节点读回、wi CLI --spec-text 与 MSYS 路径还原。",
   "changes": [
-    "tasks：effort 解析/存储/校验（modules/task_effort.py），节点/联邦客户端透传（反馈 5c717b66）",
-    "agent node：/health 上报 modelEfforts；/api/sessions 收 effort 并写 worker spec；AcpSession 显式 effort 优先于 default_effort",
-    "工作项：create 收 implEffort/verifyEffort 并按各自模型校验；_startImpl/验收任务带 effort；CLI wi new 加 --impl-effort/--verify-effort",
-    "CLI deskport.py task 加 --effort；SKILL.md/docs/agent-api.md 同步",
-    "测试：task_effort 四例 + ACP effort 显式覆盖；tasks/workitem/acp 相关 86 passed"
+    "提交面下沉：agent_node/mcp_submit.py（front URL 改写 + worker JSON-RPC/schema/轻校验）；结果落 ring + <sid>.result.json，换手经 pendingResults 补交（rid 去重）；hub 侧 RemoteAcpClient 收 expects/result 事件，tasks_runner.handleNodeResult 落库（反馈 3ad741d9/cac16aef/2f76dbd2 的根治）",
+    "工作项死锁：_implTick/_verifyTick 对「已结束且结果已处理过」的任务自动转 needs_judgment，不再和 watch 互相 defer；属主/主管/网页会话可对 failed/interrupted 任务代交结果（用户显式关闭的仍 409）（反馈 bdad9a5c）",
+    "远端路径：验收 worktree 按执行点拼（posixpath），Windows hub 上不再拼出反斜杠目录名（反馈 d91dd251）",
+    "足迹调度：footprintsIntersect 在一方是全字面量时按 footprintHits 口径精确判，不再无脑判相交（反馈 9edc39eb）",
+    "worker 回收：killWorker 杀整个进程组（start_new_session 的组头），孤儿 kimi 不再继续持锁叠出第二个 worker；_revive 默认 fork=true 免 60s 占用超时（反馈 bb9c2eba/3e731a4a）",
+    "自动恢复落定：换手成功（_startImpl 换指针）→ 旧任务 failure 条目标 resolved（by 带新任务 id）+ 一条 notice 说明交接到哪（反馈 c8ab80c6）",
+    "远端项目规格：仓库内 specPath 经 node_exec.readText 读回当 specText；wi new 加 --spec-text（- 读 stdin）、--spec 经 _unmangle 还原 MSYS 改写、错误提示可操作（反馈 8530447f）",
+    "旧节点兼容：没有改写逻辑的 front 原样透传注入 URL，行为与升级前一致；推不出中枢地址时注入节点本地占位 URL（新版节点改写后可用）",
+    "测试：提交面 7 例 + 死锁/代交 3 例 + 足迹 8 例 + 进程组击杀 + fork 契约 + 落定 2 例 + 远端规格 3 例；全量 1700+"
   ],
-  "commits": [
-    "8296f62"
-  ]
+  "commits": []
 }

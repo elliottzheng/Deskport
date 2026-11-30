@@ -245,8 +245,13 @@ def test_token_dies_at_close_while_session_alive(env):
     assert env.repo.get(tid)['status'] == 'closed'
 
 
-def test_missing_hub_url_skips_injection(env):
-    """远端执行点且没配中枢地址：不注入 + 状态事件说明退路。"""
+def test_missing_hub_url_injects_node_local_marker(env):
+    """远端执行点且没配中枢地址：注入节点本地占位 URL（提交面下沉，2026-11-30）。
+
+    新版节点 front 会把 deskport 条目改写成 127.0.0.1 的按会话端点，提交落在
+    本机、经 SSE 回流——注入不再依赖节点→hub 跨网可达。旧节点没有改写逻辑，
+    注入它等于无工具态（与旧的「不注入」后果一致）。
+    """
     login(env.client)
     StubKimi.instances = []
     env.monkeypatch.setattr(task_result_mcp, 'hubMcpUrl', lambda node: '')
@@ -260,10 +265,10 @@ def test_missing_hub_url_skips_injection(env):
     while time.time() < deadline and not StubKimi.instances:
         time.sleep(0.05)
     stopThread(env, tid, th)
-    assert StubKimi.instances[0].mcp_servers == []
-    with env.repo.lock:
-        texts = [e.get('text') or '' for e in env.repo.get(tid).get('events') or []]
-    assert any('未注入 submit_result' in t for t in texts)
+    servers = StubKimi.instances[0].mcp_servers
+    assert len(servers) == 1
+    assert servers[0]['name'] == task_result_mcp.MCP_SERVER_NAME
+    assert servers[0]['url'] == task_result_mcp.NODE_LOCAL_MCP_URL
 
 
 # ---------------------------------------------------------------- 远端节点路径
@@ -357,3 +362,36 @@ def test_node_side_passes_mcp_to_kimi(tmp_path, monkeypatch):
 
     finally:
         sys.path.pop(0)
+
+
+def test_handle_node_result_submits_and_dedups(env):
+    """提交面下沉（2026-11-30）：节点本地结果经 SSE 回流 → 真落库；
+    同一 rid 只算一次（换手补交与 ring 重送不双算）。"""
+    login(env.client)
+    tid = newTask(env, 'impl')
+    runner.handleNodeResult(env.repo.get(tid),
+                            {'rid': 'r-001', 'result': dict(IMPL_OK)})
+    with env.repo.lock:
+        assert env.repo.get(tid).get('resultCount') == 1
+        assert env.repo.get(tid).get('nodeResultIds') == ['r-001']
+    runner.handleNodeResult(env.repo.get(tid), {'result': dict(IMPL_OK),
+                                                'rid': 'r-001'})
+    with env.repo.lock:
+        assert env.repo.get(tid).get('resultCount') == 1   # 同一份不双算
+    runner.handleNodeResult(env.repo.get(tid),
+                            {'rid': 'r-002', 'result': dict(IMPL_OK)})
+    with env.repo.lock:
+        assert env.repo.get(tid).get('resultCount') == 2
+
+
+def test_handle_node_result_reject_leaves_status_event(env):
+    """hub 侧权威校验不过：落状态事件（执行方看得见），不炸回调线程。"""
+    login(env.client)
+    tid = newTask(env, 'impl')
+    runner.handleNodeResult(env.repo.get(tid), {
+        'rid': 'r-bad', 'result': {'summary': '缺 commit 和 tests'}})
+    with env.repo.lock:
+        task = env.repo.get(tid)
+    assert not task.get('resultCount')
+    assert any('节点本地提交被拒' in (e.get('text') or '')
+               for e in task.get('events') or [])

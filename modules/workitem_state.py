@@ -210,12 +210,21 @@ def _literalDisjoint(restA, restB):
     return restA[0] != restB[0]
 
 
+def _isLiteral(pattern):
+    """整条都是字面量（没有任何 glob 元字符）——可精确判定，不用保守法。"""
+    return not any(ch in pattern for ch in '*?[')
+
+
 def footprintsIntersect(patternA, patternB):
     """两个足迹 glob 是否可能命中同一文件（§2b 调度判定）。
 
     判定：相同；静态前缀互相包含（一方目录覆盖另一方文件）；前缀相同则
     看尾部是否可证不相交。fnmatch 的 * 跨分隔符，故 `a/*/b.py` 与
     `a/c/d/b.py` 算相交（宁可多排队，不漏判）。
+
+    一方是全字面量时按 footprintHits 的口径精确判（fnmatch + 目录前缀），
+    不再无脑判相交——`homework/db.py` 与 `homework/test_board*.py` 命中集
+    不重叠（2026-11-30 反馈 9edc39eb：误判把 K0 全部文件列为共享而排队）。
     """
     a = str(patternA or '').strip().replace('\\', '/')
     b = str(patternB or '').strip().replace('\\', '/')
@@ -227,7 +236,15 @@ def footprintsIntersect(patternA, patternB):
     if not (_pathPrefix(headA, headB) or _pathPrefix(headB, headA)):
         return False
     if headA != headB:
-        return True         # 一方的静态段落在另一方通配区里：必相交
+        # 一方的静态段落在另一方通配区里。有一方是全字面量（无通配符）
+        # 时按 footprintHits 的口径精确判：互为「模式 vs 路径」两个方向
+        # 都试（fnmatch 或目录前缀覆盖）。`homework/db.py` 与
+        # `homework/test_board*.py` 命中集不重叠——旧代码无脑判相交，把
+        # K0 全部文件列为共享而排队（2026-11-30 反馈 9edc39eb）。
+        if _isLiteral(a) or _isLiteral(b):
+            return (fnmatch.fnmatchcase(a, b) or _pathPrefix(b, a)
+                    or fnmatch.fnmatchcase(b, a) or _pathPrefix(a, b))
+        return True         # 双方都含通配符：保守判相交
     return not _literalDisjoint(a[len(headA):], b[len(headB):])
 
 

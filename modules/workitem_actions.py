@@ -77,8 +77,11 @@ def _revive(wi, task, instruction, why, kind='impl'):
         return False
     if kimiId:
         try:
+            # fork 优先（2026-11-30 反馈 3e731a4a）：旧会话的 kimi 进程可能
+            # 还占着锁（孤儿未退），直接 load 会撞 60s「会话加载超时」；
+            # fork 副本地换一把锁，省掉超时和一条 failure 收件箱噪音
             if core._startImpl(wi, core._project(wi), prompt=instruction,
-                               kimiSessionId=kimiId, fork=False):
+                               kimiSessionId=kimiId, fork=True):
                 return True
         except Exception as e:
             log.info('readopt %s failed: %s', kimiId[:20], e)

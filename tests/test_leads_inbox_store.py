@@ -400,3 +400,35 @@ def test_own_lead_fallback_by_taskid(env):
     assert env.repo.get(other).get('lead') == ''
     assert leads_inbox.ownLead(env.repo.get(other)) is None
     assert leads_inbox.ownLead({'id': 'no-such-task'}) is None
+
+
+def test_resolve_failure_marks_auto_recovered(env):
+    """自动恢复后 failure 落定（2026-11-30 反馈 c8ab80c6/3e731a4a）。
+
+    旧行为：工作项自动交接成功，收件箱的 failure 仍是 resolved:false，主管
+    误以为要人工介入。现在 resolveFailure 在主管记录里记
+    'failure:<任务id>'（by 带新任务指针），读侧只把未落定的 failure 当待处理。
+    """
+    login(env.client)
+    tok = newToken(env, 'T1')
+    L = newLead(env, '甲')
+    assert bind(env, L, tok['id']).status_code == 200
+    tid = newTask(env, token=tok['token'])
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['status'] = 'failed'
+        env.repo.save()
+    leads_inbox.emit(task, 'failure', '任务 %s failed' % tid[:8])
+    lead = leads_store.get(L)
+    entries, _ = inboxEntries(env, L)
+    assert leads_inbox.entryResolved(lead, entries[0]) is False
+    # 自动换手成功：落定 + by 带新任务指针
+    assert leads_inbox.resolveFailure(task, '已交接至 80642ba0') == 1
+    lead = leads_store.get(L)
+    assert leads_inbox.entryResolved(lead, entries[0]) is True
+    assert lead['resolvedRequests']['failure:%s' % tid]['by'] == '已交接至 80642ba0'
+    # 幂等；没有对应条目不写垃圾标记
+    assert leads_inbox.resolveFailure(task, 'again') == 0
+    other = {'id': 'no-entry', 'lead': L}
+    assert leads_inbox.resolveFailure(other, 'x') == 0
+    assert 'failure:no-entry' not in leads_store.get(L)['resolvedRequests']

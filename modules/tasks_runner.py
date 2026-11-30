@@ -13,8 +13,8 @@ import time
 import config
 from modules import leads_inbox, sensitive_values
 from modules import (session_adopt, task_admission, task_bg_procs, task_drain,
-                     task_permission, task_permission_args, task_result_mcp,
-                     task_turn_guard, task_wake)
+                     task_permission, task_permission_args, task_result,
+                     task_result_mcp, task_turn_guard, task_wake)
 from modules import tasks_store as store
 from modules import task_events, task_state, task_node
 from modules import task_engines
@@ -440,6 +440,42 @@ def _drainQueuedMessages(task, client):
         n += 1
 
 
+def handleNodeResult(task, event):
+    """节点本地提交面的结果（提交面下沉，2026-11-30）。
+
+    执行方在本机 node 上调 submit_result → worker 写进入会话 ring → SSE
+    回流到这里（或换手时经 create 的 pendingResults 补交）。走与 HTTP/
+    MCP 面同一个 task_result.submit：存储、事件、主管收件箱、工作项流水线
+    全部复用，规则只有一份。
+
+    rid 去重：pendingResults 与 ring 可能带同一份记录（worker 死前提交、
+    hub 重启重接），task 卡上记已处理的 rid（带上限，防无限增长）。
+    """
+    if not isinstance(event, dict):
+        return
+    rid = str(event.get('rid') or '').strip()
+    data = event.get('result') or {}
+    if not isinstance(data, dict) or not data:
+        return
+    with store.repo.lock:
+        live = store.repo.get(task.get('id') or '')
+        if live is None:
+            return
+        if rid:
+            seen = [str(x) for x in (live.get('nodeResultIds') or [])]
+            if rid in seen:
+                return                  # 同一份提交：补交与 ring 重送都只算一次
+            seen.append(rid)
+            live['nodeResultIds'] = seen[-20:]
+    payload, code = task_result.submit(live, dict(data), via='node-mcp')
+    if code != 200:
+        store.repo.append_event(
+            live, 'status',
+            text='节点本地提交被拒（%s）：%s' % (
+                code, json.dumps(payload.get('fields') or payload,
+                                 ensure_ascii=False)[:300]))
+
+
 def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactory=KimiAcp):
     """一个任务 = 一个常驻 ACP 会话；每轮 prompt 结束后继续等用户消息。"""
     taskId = task['id']
@@ -460,14 +496,15 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
             store.repo.setRunning(taskId, client)
             store.repo.setAgent(taskId, agent)
         # 批次 G1：按 expects 注入 submit_result 的 MCP 服务（http 形式，
-        # 每任务一个会话令牌）。推不出中枢地址（远端执行点且没配
-        # agentMcpUrl/lanAddress）时不注入，落一条状态事件说明退路
+        # 每任务一个会话令牌）。推不出中枢地址时注入节点本地占位 URL——
+        # 新版节点 front 改写成 127.0.0.1 的按会话端点（提交面下沉，
+        # 2026-11-30），注入从此不依赖节点→hub 的跨网可达
         client.mcp_servers = task_result_mcp.mcpServersFor(task)
-        if task.get('expects') and not client.mcp_servers:
-            store.repo.append_event(task, 'status',
-                         text='未注入 submit_result（未配置中枢地址）：执行方请用'
-                              '技能包 deskport.py result --task %s --json <文件> 提交'
-                              % taskId)
+        # 提交面下沉（2026-11-30）：expects 随会话创建给 worker（工具 schema），
+        # on_result 收本机提交经 SSE 回流的结果（换手补救的 pendingResults
+        # 也走它，start() 内直接喂）
+        client.expects = task.get('expects') or ''
+        client.on_result = lambda event: handleNodeResult(task, event)
         sid = session_adopt.startSession(client, task)
         with store.repo.lock:
             task['sessionId'] = sid

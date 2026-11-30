@@ -688,6 +688,23 @@ def _waitTask(task, seconds, allow, deny):
     return 3
 
 
+def _unmangle(p):
+    """还原 Git Bash(MSYS) 把 /mnt 之类路径改写到 Git 安装目录下的改写（wi.py 的 --spec 复用，反馈 8530447f）。"""
+    if not p or not (len(p) > 2 and p[1] == ":" and p[2] in "/\\"):
+        return p
+    import shutil
+    roots = {os.environ.get("MSYS_ROOT", "")}
+    if bash := shutil.which("bash"):   # ...\Git\usr\bin\bash.exe 或 ...\Git\bin\bash.exe
+        b = Path(bash).resolve()
+        roots |= {str(b.parents[1]), str(b.parents[2])}
+    norm = p.replace("\\", "/")
+    for r in sorted(filter(None, roots), key=len, reverse=True):
+        r = r.replace("\\", "/").rstrip("/")
+        if norm.lower().startswith(r.lower() + "/"):
+            return norm[len(r):]
+    return p
+
+
 if __name__ == "__main__":
     import argparse, sys
 
@@ -754,22 +771,6 @@ if __name__ == "__main__":
     p.add_argument("requestId")
     p.add_argument("text")
     a = ap.parse_args()
-
-    def _unmangle(p):
-        """Git Bash(MSYS) 会把 /mnt 之类的路径改写到 Git 安装目录下，这里还原成远端路径。"""
-        if not p or not (len(p) > 2 and p[1] == ":" and p[2] in "/\\"):
-            return p
-        import shutil
-        roots = {os.environ.get("MSYS_ROOT", "")}
-        if bash := shutil.which("bash"):   # ...\Git\usr\bin\bash.exe 或 ...\Git\bin\bash.exe
-            b = Path(bash).resolve()
-            roots |= {str(b.parents[1]), str(b.parents[2])}
-        norm = p.replace("\\", "/")
-        for r in sorted(filter(None, roots), key=len, reverse=True):
-            r = r.replace("\\", "/").rstrip("/")
-            if norm.lower().startswith(r.lower() + "/"):
-                return norm[len(r):]
-        return p
 
     a.cwd = _unmangle(a.cwd)
     if hasattr(a, "path"):
