@@ -47,6 +47,11 @@ def validate(envelope):
         return None, 'message 不能为空'
     if len(message) > MAX_MESSAGE_CHARS:
         return None, 'message 超过 %d 字' % MAX_MESSAGE_CHARS
+    if textio.hasSurrogates(message):
+        # 孤立代理字符（Windows 终端 GBK+surrogateescape 解码 UTF-8 的产物）
+        # 能过长度校验但落库/展示时炸——挡在信封层给 400（反馈 4cf95a35 同族）
+        return None, ('message 含无法编码的字符（疑似终端按 GBK 解码了 UTF-8）：'
+                      '请用 UTF-8 提交')
     contact = env.get('contact')
     if contact is not None:
         if not isinstance(contact, str):

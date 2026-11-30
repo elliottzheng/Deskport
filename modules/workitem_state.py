@@ -20,6 +20,8 @@ import fnmatch
 import logging
 import time
 
+from modules import textio
+
 log = logging.getLogger('workitem-state')
 
 QUEUED = 'queued'                # §2b：足迹有交集，等待别的工作项完成
@@ -148,6 +150,14 @@ def validateCreate(data):
         errors['spec'] = 'specPath 与 specText 必须二选一（传文件路径或全文）'
     if specText and len(specText) > SPEC_TEXT_MAX:
         errors['specText'] = '规格全文超长（上限 %d 字，请改传 specPath）' % SPEC_TEXT_MAX
+    if specText and textio.hasSurrogates(specText):
+        # Windows Git Bash 里 `--spec-text - < 规格.md` 的 stdin 按 cp936+
+        # surrogateescape 解码，UTF-8 字节变成孤立代理字符——能过长度校验，
+        # 落库/传节点时才炸（2026-11-30 反馈 4cf95a35：服务端 500）。
+        # 这里挡下并说清修法：400，不是 500。
+        errors['specText'] = ('规格全文含无法编码的字符（疑似终端按 GBK 解码了 '
+                              'UTF-8 字节）：请确保用 UTF-8 传——CLI 已改为按 '
+                              'UTF-8 读 stdin；或把规格存成文件用 specPath')
     implModel = _cleanModel(data.get('implModel'), 'implModel', errors)
     verifyModel = _cleanModel(data.get('verifyModel'), 'verifyModel', errors)
     if implModel and verifyModel and implModel == verifyModel:

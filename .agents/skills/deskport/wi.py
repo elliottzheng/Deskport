@@ -17,6 +17,22 @@ sys.path.insert(0, str(HERE))
 from deskport import Deskport, DeskportError, _unmangle  # noqa: E402
 
 
+
+def _readStdinUtf8():
+    """stdin 按字节读后显式 UTF-8 解码（反馈 4cf95a35）。
+
+    Windows 上 sys.stdin.read() 按本地代码页（cp936）+ surrogateescape 解码，
+    UTF-8 字节变成孤立代理字符——能发出去但服务端落库时炸（500）。按字节
+    读 + UTF-8 解，坏字节直接在这里报清楚，不给乱码流出去的机会。
+    """
+    try:
+        return sys.stdin.buffer.read().decode('utf-8')
+    except UnicodeDecodeError as e:
+        print("错误：stdin 不是合法 UTF-8（%s）：请确认规格文件是 UTF-8 编码"
+              % e, file=sys.stderr)
+        raise SystemExit(2)
+
+
 def _client(a):
     cfg = {}
     cfgfile = HERE / ".deskport.json"
@@ -106,7 +122,7 @@ def main(argv=None):
                     "footprint": a.footprint,
                     "forceParallel": a.force_parallel}
             if a.spec_text:
-                body["specText"] = (sys.stdin.read() if a.spec_text == "-"
+                body["specText"] = (_readStdinUtf8() if a.spec_text == "-"
                                     else a.spec_text)
             else:
                 # MSYS 会把 /mnt 之类的路径改写到 Git 安装目录下，先还原再发

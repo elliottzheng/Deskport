@@ -259,3 +259,37 @@ def test_integrating_impl_result_resumes_flow(env, monkeypatch):
     assert wi.get('lastImplCommit'), '结果应被消化（lastImplCommit 更新）'
     assert wi.get('verifyTasks'), '应进入验收'
     workitem_actions.decide(wid, 'cancel')
+
+
+def test_handoff_closes_failed_predecessor(env, monkeypatch):
+    """反馈 6e390ebb：自动交接前先关掉前任（哪怕已 failed）释放会话锁。
+
+    旧代码只关没结束的任务——failed 前任的节点会话还持着 kimi 锁，新任务
+    接同一 kimiSessionId 立刻撞「会话正被未关闭任务占用：<前任>（failed）」，
+    一连串交接全失败，主管只能手动 close。
+    """
+    stub = Stub(env)
+    stub.install(monkeypatch)
+    project = _project(env.tmp)
+    payload, _code = workitem_setup.create({
+        'projectId': 'p1', 'title': '交接放锁', 'specText': 'x',
+        'implModel': IMPL_MODEL, 'verifyModel': VERIFY_MODEL,
+        'footprint': ['*.py']})
+    wid = payload['workItem']['id']
+    wi = workitem_store.repo.get(wid)
+    old = wi['implTask']
+    with env.repo.lock:
+        t = env.repo.get(old)
+        t['status'] = 'failed'
+        t['sessionId'] = 'session_' + 'e' * 32
+        t['error'] = '节点会话持续忙 213 秒'
+        env.repo.save()
+    assert workitem_actions.handoff(wi, '会话忙，交接') is True
+    # 前任被关（closed）——节点会话锁随之释放
+    with env.repo.lock:
+        pred = env.repo.get(old)
+    assert pred.get('status') == 'closed', pred.get('status')
+    # 新任务建成且不是同一个
+    new = workitem_store.repo.get(wid)['implTask']
+    assert new and new != old
+    workitem_actions.decide(wid, 'cancel')

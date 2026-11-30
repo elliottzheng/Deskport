@@ -46,3 +46,20 @@ def cleanText(value, limit=None):
     if limit is not None:
         value = value[:limit]
     return value
+
+
+def hasSurrogates(text):
+    r"""文本是否含孤立代理字符（Windows stdio 的 surrogateescape 产物）。
+
+    `python wi.py new --spec-text - < utf8文件` 在 Git Bash 里 sys.stdin.read()
+    按 cp936+surrogateescape 解码，UTF-8 字节变成 \udcXX 孤立代理——是合法
+    str、能过一切长度/控制字符校验，但 encode('utf-8') 必炸（2026-11-30 反馈
+    4cf95a35：服务端 500）。校验层用它挡在落库前，给 400 不给 500。
+    """
+    if not isinstance(text, str) or not text:
+        return False
+    try:
+        text.encode('utf-8')
+        return False
+    except UnicodeEncodeError:
+        return True

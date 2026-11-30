@@ -58,7 +58,11 @@ def _revive(wi, task, instruction, why, kind='impl'):
     """
     kimiId = ((task or {}).get('sessionId') or '').strip() \
         or ((task or {}).get('kimiSessionId') or '').strip()
-    if task is not None and kimiId and not core._ended(task):
+    if task is not None and kimiId:
+        # 无条件关（2026-11-30 反馈 6e390ebb）：ended 的任务节点会话还持着
+        # kimi 锁——旧代码只关没结束的，failed 前任的锁没人放，接回/交接
+        # 全撞「会话正被未关闭任务占用：<前任>（failed）」。closeTaskCore 对
+        # 已终态任务只是补一个 closed 变迁 + shutdownNodeSession，幂等。
         try:
             tasks_api.closeTaskCore(task)
         except Exception as e:
@@ -92,7 +96,10 @@ def handoff(wi, why, instruction='', task=None, model=''):
     """上下文换手/接回失败：关旧会话、新开会话接棒（平台生成提示）。"""
     project = core._project(wi)
     old = task if task is not None else core._implTask(wi)
-    if old is not None and not core._ended(old):
+    if old is not None:
+        # 无条件关（反馈 6e390ebb）：failed/ended 的前任也持着节点会话锁，
+        # 不释放的话新任务接同一 kimiSessionId 立刻撞「正被未关闭任务占用」。
+        # closeTaskCore 幂等（已终态只补 closed + 释放节点会话）。
         try:
             tasks_api.closeTaskCore(old)
         except Exception as e:
@@ -233,11 +240,15 @@ def _cancelLocked(wi, reason):
 
 def closeOut(wi):
     """integrated/cancelled：关掉名下所有任务（会话可随时接回），拆
-    worktree。needs_judgment 不关——主管还要叫醒里面的执行方。"""
+    worktree。needs_judgment 不关——主管还要叫醒里面的执行方。
+
+    ended 的任务也关（反馈 6e390ebb）：它们持着节点会话锁，不收的话
+    worktree 拆了锁还在，同分支重建会话撞「正被未关闭任务占用」。
+    closeTaskCore 幂等（已终态只补 closed + shutdownNodeSession）。"""
     project = core._project(wi)
     for tid in [wi.get('implTask') or ''] + list(wi.get('verifyTasks') or []):
         task = store.repo.get(tid) if tid else None
-        if task is not None and not core._ended(task):
+        if task is not None:
             try:
                 tasks_api.closeTaskCore(task)
             except Exception as e:

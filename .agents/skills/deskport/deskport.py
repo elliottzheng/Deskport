@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sys
 import http.client
 import json
 import os
@@ -32,6 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+# `python -I deskport.py wi …`（隔离模式）不带脚本目录进 sys.path，import wi
+# 会 ModuleNotFoundError（反馈 4cf95a35）——这里显式补上，-I 也用得起来
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
 
 # 脚本自带版本：服务端装配技能包时把占位符盖成本次构建号——版本跟着脚本走，
 # 用户零手动（2026-11-14 用户提议的修正：不依赖任何人"遵守"配置，旧脚本
@@ -625,6 +630,18 @@ class Host:
         return self.dp.write(self.name, self.path(path), data)
 
 
+
+def _stdinUtf8():
+    """stdin 按字节读后显式 UTF-8 解码（与 wi.py 同款，反馈 4cf95a35）：
+    Windows 的 sys.stdin.read() 走 cp936+surrogateescape，UTF-8 字节会变成
+    孤立代理字符流去服务端炸 500。"""
+    try:
+        return sys.stdin.buffer.read().decode('utf-8')
+    except UnicodeDecodeError as e:
+        print("错误：stdin 不是合法 UTF-8（%s）" % e, file=sys.stderr)
+        raise SystemExit(2)
+
+
 def _load_config() -> dict:
     cfg: dict = {}
     f = _HERE / ".deskport.json"
@@ -843,7 +860,8 @@ if __name__ == "__main__":
                           insecure=a.insecure if a.insecure is not None else bool(cfg.get("insecure")),
                           cafile=cfg.get("cafile"))
             if a.cmd == "result":
-                raw = sys.stdin.read() if a.json == "-" else Path(a.json).read_text(encoding="utf-8")
+                raw = (_stdinUtf8() if a.json == "-"
+                      else Path(a.json).read_text(encoding="utf-8"))
                 data = json.loads(raw)   # 非法 JSON：ValueError，外层统一报错退出 2
                 print(json.dumps(dp.submit_result(a.task, data), ensure_ascii=False))
                 sys.exit(0)

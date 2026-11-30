@@ -1,11 +1,14 @@
 {
-  "title": "排期批：终端主机地址副行 + 事件脱敏/清除已上线",
+  "title": "巡检批：交接释放前任会话锁 + CLI stdin UTF-8（2 条新反馈）",
   "urgency": "normal",
   "restart": "full",
-  "summary": "排期项执行：①终端左侧主机列表加地址副行（user@host:port）——名字起得像时也能区分是哪台机器（反馈 b7a12cb9）；②反馈 f10b6e05 收尾（事件流密钥打码 + 单条事件清除）已在上一批上线；③i7/XMU 已推送并应用最新 build；④GitHub 推送仍因网络不通未完成。",
+  "summary": "每小时巡检发现的两条新反馈：①自动交接不关前任——failed 任务的节点会话还持着 kimi 锁，交接全撞「正被未关闭任务占用」；现在 handoff/_revive/closeOut 无条件关 前任（幂等，只补 closed + 释放节点会话）。②wi new --spec-text - 在 Windows Git Bash 下 500——stdin 按 cp936+surrogateescape 解码出孤立代理字符；CLI 改按字节读 UTF-8，服务端校验层拒代理字符返回 400（反馈信封同款防护），deskport.py 补 -I 模式的 sys.path。",
   "changes": [
-    "ssh-ui.js：主机按钮加 .upload-host-addr 副行（hostAddr：user@host[:port]，22 省略）；terminal-controls.css 配 flex-wrap 与副行样式",
-    "前端检查：JS 单测 20 文件 OK，frontend 0 errors"
+    "workitem_actions：handoff/_revive/closeOut 无条件关闭前任任务（释放节点会话锁；反馈 6e390ebb）",
+    "wi.py/deskport.py：stdin 按字节读 + UTF-8 解码，坏字节清晰报错 exit 2；deskport.py 补 -I 模式 sys.path（反馈 4cf95a35）",
+    "textio.hasSurrogates + workitem_state/feedback_envelope 校验层拒代理字符（400 不再是 500）",
+    "CLI 实测：合法 UTF-8 stdin 建成工作项；坏字节 exit 2 清晰报错；-I 导入通过",
+    "测试：交接放锁回归 + 受影响 89 passed；结构/耦合/前端 0 错误"
   ],
   "commits": []
 }
