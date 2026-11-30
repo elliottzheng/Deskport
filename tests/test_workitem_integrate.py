@@ -293,3 +293,95 @@ def test_handoff_closes_failed_predecessor(env, monkeypatch):
     new = workitem_store.repo.get(wid)['implTask']
     assert new and new != old
     workitem_actions.decide(wid, 'cancel')
+
+
+# ---------------------------------------------------------------- 远端验收 worktree（反馈 760c9b7e）
+
+def test_verify_worktree_reuses_existing_on_remote_node(env, monkeypatch):
+    """远端 worktree 已存在：先试 checkout（节点侧执行），不再因 hub 侧
+    isdir 对 Linux 路径永远 False 而跳过复用、直接 add 撞 already exists。"""
+    from modules import node_exec
+    from modules import workitem_setup
+    project = _project(env.tmp)
+    project['node'] = 'ai-xmyz'
+    gitCalls = []
+
+    def fakeGit(node, repo, args, timeout=120):
+        gitCalls.append((str(repo), list(args)))
+        return 0, 'abc1234\n'
+
+    monkeypatch.setattr(node_exec, 'git', fakeGit)
+    monkeypatch.setattr(node_exec, 'writeText',
+                        lambda node, path, text: (0, ''))
+    monkeypatch.setattr(node_exec, 'appendLine',
+                        lambda node, path, line: (0, ''))
+    added = []
+    monkeypatch.setattr(workitem_git, 'worktreeAddDetached',
+                        lambda repo, worktree, commit: added.append(worktree))
+    env.monkeypatch.setattr(workitem_setup, '_createVerifyTask',
+                            lambda wi, project, target, base, **kw: 'v-fake')
+    wi = workitem_store.repo.create({
+        'id': 'wi-remot1', 'projectId': 'p1', 'title': '远端复用',
+        'specText': 'x', 'branch': 'wi/wi-x', 'worktree': '/wt/wi-remot1',
+        'implModel': 'm1', 'verifyModel': 'm2', 'maxAttempts': 2,
+        'footprint': ['*.py']})
+    wi['state'] = workitem_state.IMPLEMENTING
+    workitem_store.repo.save()
+    with workitem_git.useNode('ai-xmyz'):
+        workitem_setup._ensureVerify(wi, project, 'abc1234', 'base1')
+    assert any(a[:2] == ['checkout', '--detach'] for _r, a in gitCalls), gitCalls
+    assert not added, 'checkout 成功不该走 add'
+    vwt = wi.get('verifyWorktree') or ''
+    assert vwt.endswith('wi-remot1.verify'), vwt
+    assert any(vwt in (r + ' ' + ' '.join(a))
+               for r, a in gitCalls), gitCalls
+
+
+def test_verify_worktree_add_fallback_clears_on_node(env, monkeypatch):
+    """远端 checkout 失败回落到 add：清理（remove/prune/删孤儿目录）必须走
+    节点侧命令——hub 侧 isdir 判断对远端路径无效（反馈 760c9b7e 根因）。"""
+    from modules import node_exec
+    from modules import workitem_setup
+    project = _project(env.tmp)
+    project['node'] = 'ai-xmyz'
+    shellCalls = []
+    gitCalls = []
+
+    def fakeGit(node, repo, args, timeout=120):
+        gitCalls.append((str(repo), list(args)))
+        if args[:2] == ['checkout', '--detach']:
+            raise workitem_git.GitError(args, 128, 'not a git repository')
+        return 0, 'abc1234' + chr(10)
+
+    def fakeRun(node, command, timeout=30, cwd=''):
+        shellCalls.append(command)
+        if command.startswith('test -d'):
+            return 0, ''        # 节点上目录还在（未注册的孤儿）
+        return 0, ''
+
+    monkeypatch.setattr(node_exec, 'git', fakeGit)
+
+    monkeypatch.setattr(node_exec, 'run', fakeRun)
+    env.monkeypatch.setattr(workitem_setup, '_createVerifyTask',
+                            lambda wi, project, target, base, **kw: 'v-fake')
+    wi = workitem_store.repo.create({
+        'id': 'wi-remot2', 'projectId': 'p1', 'title': '远端清理',
+        'specText': 'x', 'branch': 'wi/wi-x', 'worktree': '/wt/wi-remot2',
+        'implModel': 'm1', 'verifyModel': 'm2', 'maxAttempts': 2,
+        'footprint': ['*.py']})
+    wi['state'] = workitem_state.IMPLEMENTING
+    workitem_store.repo.save()
+    with workitem_git.useNode('ai-xmyz'):
+        workitem_setup._ensureVerify(wi, project, 'abc1234', 'base1')
+    vwt = wi.get('verifyWorktree') or ''
+    assert vwt.endswith('wi-remot2.verify'), vwt
+    # remove/prune/add 全走节点侧 git（经 node_exec.git，不在 shell 记录里）
+    assert any(a[:3] == ['worktree', 'remove', '--force']
+               and vwt in (r + ' ' + ' '.join(a))
+               for r, a in gitCalls), gitCalls
+    assert any(a[:2] == ['worktree', 'prune'] for _r, a in gitCalls), gitCalls
+    assert any(a[:2] == ['worktree', 'add'] for _r, a in gitCalls), gitCalls
+    # 孤儿目录的存在判断与删除走节点侧 shell（路径经 shlex.quote 带引号）
+    joined = '\n'.join(shellCalls)
+    assert ("test -d '" + vwt + "'") in joined, joined
+    assert ("rm -rf '" + vwt + "'") in joined, joined

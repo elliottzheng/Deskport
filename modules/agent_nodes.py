@@ -17,11 +17,10 @@ import time
 import urllib.error
 import urllib.request
 
-import paramiko
-from flask import Blueprint, jsonify
+from flask import Blueprint
 
 import config
-from modules import agent_busy, node_path, task_engines, task_node, task_result
+from modules import agent_busy, node_conn, node_path, task_engines, task_node, task_result
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 blueprint = Blueprint('agent_nodes', __name__)
@@ -174,14 +173,14 @@ def nodeModelDecl(name=''):
 def nodeRequest(node, method, path, payload=None, timeout=30):
     """node API 调用；返回 (status, data)。
 
-    死连接（SSH 空闲被掐 / 隧道断开）自动重建隧道并重试一次：
-    请求未达 node 时重发无害；已达但响应丢失时 node 端 409 兜底。
+    连接被掐（SSH 空闲被掐/隧道断开/重启窗口）的重试策略在 node_conn：
+    重建隧道后退避重试——请求未达 node 时重发无害；已达但响应丢失时
+    node 端 409 兜底（反馈 449f673a：只立即重试一次，连接仍死就把
+    续接中的任务判 failed）。
     """
-    try:
-        return _nodeRequestOnce(node, method, path, payload, timeout)
-    except (OSError, EOFError, paramiko.SSHException):
-        dropTunnelsFor(node)
-        return _nodeRequestOnce(node, method, path, payload, timeout)
+    return node_conn.requestWithRetry(
+        lambda: _nodeRequestOnce(node, method, path, payload, timeout),
+        lambda: dropTunnelsFor(node), method, path)
 
 
 def _nodeRequestOnce(node, method, path, payload, timeout):

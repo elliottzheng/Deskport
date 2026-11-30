@@ -209,3 +209,28 @@ def test_stub_manager_covers_registry_facade():
     stub = {m for m in dir(_StubManager) if not m.startswith('_')}
     missing = real - stub
     assert not missing, '桩缺少注册表门面方法: %s' % sorted(missing)
+
+
+def test_live_sid_resolves_mcp_key_to_live_worker(frontHttp):
+    """反馈 2fe63903：MCP URL 键（首任 worker 的 sid）→ 当前活 worker。
+
+    键对应 worker 换过（husk）时按 mcpKey 找活的；键本身就是活的直接返回。
+    """
+    import front_http
+
+    class FakeMgr:
+        def get(self, sid):
+            if sid == 's-old':
+                return {'sid': sid, 'archived': True}
+            return None
+
+        def list(self):
+            return [{'sid': 's-new', 'kimiSessionId': 'K2', 'archived': False,
+                     'mcpKey': 's-old'},
+                    {'sid': 's-husk', 'kimiSessionId': 'K', 'archived': True,
+                     'mcpKey': 's-husk'}]
+
+    front_http.bind(FakeMgr(), 'tok-http', None)
+    assert front_http._liveSid('s-old') == 's-new'
+    assert front_http._liveSid('s-new') == 's-new'
+    assert front_http._liveSid('s-gone') == 's-gone'   # 查不到原样返回

@@ -51,6 +51,23 @@ def bind(manager, token, prober=None):
     _TOKEN = token
 
 
+def _liveSid(key):
+    """MCP URL 键 → 当前活 worker 的 sid。
+
+    键是首任 worker 的 sid，换 worker（fork/返工/回收后重开）不换键——
+    kimi 的 session/load 只在 MCP URL 与建会话一致时保留工具（反馈
+    2fe63903 实测：换 URL 即丢 submit_result）。键对应的 worker 死了
+    就按 mcpKey 找活着的那个（front 重启后条目全是 husk，靠这个接上）。
+    """
+    entry = _MANAGER.get(key)
+    if entry and not entry.get('archived'):
+        return key
+    for s in _MANAGER.list():
+        if s.get('mcpKey') == key and not s.get('archived'):
+            return s['sid']
+    return key
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'DeskportAgentNode/1.0'
 
@@ -276,8 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith('/mcp'):
             # 提交面（下沉）：执行方的 submit_result 落在本机 front，再代理到
             # 该会话的 worker。认证同其它端点（X-Agent-Token = front 令牌，
-            # 由 MCP 改写注入，见 node_front._localMcpServers）。
-            status, payload = self._proxy(sid, 'POST', '/mcp', data)
+            # 由 MCP 改写注入，见 node_front._localMcpServers）。sid 是 MCP
+            # URL 键（首任 worker 的 sid），先解析到当前活 worker。
+            status, payload = self._proxy(_liveSid(sid), 'POST', '/mcp', data)
             return self._json(status, payload)
         if path.endswith('/prompt'):
             status, payload = self._proxy(sid, 'POST', '/prompt', data)

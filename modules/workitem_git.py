@@ -11,6 +11,8 @@ git 与仓库路径（批次 REMOTE 起支持，见 workitem_projects.validate�
 import contextlib
 import logging
 import os
+import shlex
+import shutil
 import subprocess
 import threading
 
@@ -111,6 +113,40 @@ def branchExists(repo, branch):
     return code == 0
 
 
+def _dirExists(worktree):
+    """目录是否存在——按执行点判断。hub 上 isdir 远端路径永远 False
+    （反馈 760c9b7e：清理因此被整个跳过）。"""
+    node = currentNode()
+    if node == 'local':
+        return os.path.isdir(worktree)
+    from modules import node_exec
+    code, _out = node_exec.run(node, 'test -d %s' % shlex.quote(worktree), 15)
+    return code == 0
+
+
+def _removeDir(worktree):
+    node = currentNode()
+    if node == 'local':
+        shutil.rmtree(worktree, ignore_errors=True)
+        return
+    from modules import node_exec
+    node_exec.run(node, 'rm -rf %s' % shlex.quote(worktree), 60)
+
+
+def _clearWorktree(repo, worktree):
+    """清掉已存在的 worktree（注册与目录），供 add 前调用。
+
+    remove --force 处理已注册的；prune 清失联注册；目录还在（未注册的
+    孤儿目录，git add 仍报 already exists）按执行点删掉。
+    """
+    if not worktree:
+        return
+    run(repo, ['worktree', 'remove', '--force', worktree], check=False)
+    run(repo, ['worktree', 'prune'], check=False)
+    if _dirExists(worktree):
+        _removeDir(worktree)
+
+
 def worktreeAdd(repo, worktree, branch, base):
     """建 worktree 与分支：git worktree add <worktree> -b <branch> <base>。
 
@@ -118,18 +154,14 @@ def worktreeAdd(repo, worktree, branch, base):
     """
     if branchExists(repo, branch):
         run(repo, ['branch', '-D', branch])
-    if os.path.isdir(worktree):
-        run(repo, ['worktree', 'remove', '--force', worktree], check=False)
-        run(repo, ['worktree', 'prune'], check=False)
+    _clearWorktree(repo, worktree)
     run(repo, ['worktree', 'add', worktree, '-b', branch, base])
     return head(worktree)
 
 
 def worktreeAddDetached(repo, worktree, commit):
     """独立验收 worktree：--detach 到交付的 commit（规格 §2）。"""
-    if os.path.isdir(worktree):
-        run(repo, ['worktree', 'remove', '--force', worktree], check=False)
-        run(repo, ['worktree', 'prune'], check=False)
+    _clearWorktree(repo, worktree)
     run(repo, ['worktree', 'add', '--detach', worktree, commit])
     return head(worktree)
 
@@ -142,11 +174,8 @@ def checkoutDetached(worktree, commit):
 
 def worktreeRemove(repo, worktree):
     """收尾拆 worktree（分支留着——集成/回溯还要用）。"""
-    if not worktree or not os.path.isdir(worktree):
-        return
     try:
-        run(repo, ['worktree', 'remove', '--force', worktree], check=False)
-        run(repo, ['worktree', 'prune'], check=False)
+        _clearWorktree(repo, worktree)
     except GitError as e:
         log.info('worktree remove skipped %s: %s', worktree, e)
 

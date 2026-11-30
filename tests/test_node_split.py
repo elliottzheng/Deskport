@@ -371,3 +371,23 @@ def test_kill_by_pid_takes_down_process_group(monkeypatch):
                         lambda cmd, **kw: runs.append(cmd))
     worker_pool.WorkerPool._killByPid(4244)
     assert runs == [['taskkill', '/PID', '4244', '/F', '/T']]
+
+
+def test_front_create_mcp_key_stable_across_workers(tmp_path, monkeypatch):
+    """反馈 2fe63903：换 worker 不换 MCP URL 键——kimi 的 session/load
+    只在 URL 与建会话一致时保留工具（实测：换 URL 即丢 submit_result）。"""
+    mgr = _registry(tmp_path)
+    _seed(mgr, 's-old', 'K')          # 旧 worker 已死成 husk
+    specs = []
+    monkeypatch.setattr(mgr.pool, 'spawnWorker',
+                        lambda sid, spec: specs.append(spec)
+                        or SimpleNamespace(pid=1))
+    monkeypatch.setattr(mgr.pool, 'waitWorkerReady',
+                        lambda sid, budget=None: (True, {'kimiSessionId': 'K2'}))
+    monkeypatch.setattr(mgr.pool, 'readPort', lambda sid: {'port': 2})
+    mgr.create('/x', 'auto', '', None, '', kimi_session_id='K',
+               mcp_servers=[{'type': 'http', 'name': 'deskport',
+                             'url': 'http://hub/api/mcp', 'headers': []}])
+    url = specs[0]['mcpServers'][0]['url']
+    assert '/api/sessions/s-old/mcp' in url, url
+    assert mgr.get(specs[0]['sid'])['mcpKey'] == 's-old'

@@ -224,19 +224,16 @@ def _ensureVerify(wi, project, target, base):
     # 先建/切 worktree 再落规格副本——反序会让 makedirs 占住路径，git add 报
     # "already exists"（实测：2026-11-15 流水线首跑）
     try:
-        if os.path.isdir(verifyWorktree):
-            try:
-                workitem_git.checkoutDetached(verifyWorktree, target)
-            except workitem_git.GitError:
-                # 目录在但 git 不认它（反斜杠时代的残留 / 崩坏的 worktree
-                # 注册）：走 add 的幂等恢复（remove --force + prune + add），
-                # 别让 checkout 撞「already exists」把二次验收堵死
-                # （反馈 f9f05963：同一工作项第二次进验收必失败 exit=128）
-                workitem_git.worktreeAddDetached(
-                    project.get('repoPath') or '', verifyWorktree, target)
-        else:
-            workitem_git.worktreeAddDetached(project.get('repoPath') or '',
-                                             verifyWorktree, target)
+        # 先试复用（目录在且 git 认它）：切到新 target 即可。目录不存在/
+        # git 不认都落 GitError，走 add 的幂等恢复（remove --force + prune
+        # + 孤儿目录清理）。不能用 hub 侧 os.path.isdir 判断远端 worktree——
+        # 反馈 760c9b7e：那对 Linux 路径永远 False，复用分支被整个跳过，
+        # add 又撞 already exists（exit 128）回到 needs_judgment。
+        try:
+            workitem_git.checkoutDetached(verifyWorktree, target)
+        except workitem_git.GitError:
+            workitem_git.worktreeAddDetached(
+                project.get('repoPath') or '', verifyWorktree, target)
     except workitem_git.GitError as e:
         core._toJudgment(wi, '验收 worktree 准备失败：%s' % e)
         return
