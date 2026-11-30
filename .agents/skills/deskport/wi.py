@@ -85,6 +85,9 @@ def main(argv=None):
     p.add_argument("action", choices=["continue", "rework", "integrate", "cancel"])
     p.add_argument("--text", help="继续的说明 / 返工要点")
 
+    p = sub.add_parser("cancel", help="取消工作项（排队中/实施中等任何非终态）")
+    p.add_argument("wid")
+
     a = ap.parse_args(argv)
     dp = _client(a)
     try:
@@ -137,6 +140,14 @@ def main(argv=None):
             out = _request(dp, "POST", "/api/workitems/%s/decision" % a.wid,
                            {"action": a.action, "text": a.text or ""})
             w = out.get("workItem") or {}
+            print("%s -> %s（%s）" % (a.wid, w.get("state") or "",
+                                     STAGE_TEXT.get(w.get("stage"), "")))
+            return 0
+        if a.wi_cmd == "cancel":
+            # 排队中的工作项不走 decision（queued 不是 needs_judgment，
+            # decide 会 409）——POST /cancel 任何非终态都能收（反馈 9edc39eb）
+            _request(dp, "POST", "/api/workitems/%s/cancel" % a.wid, {})
+            w = _request(dp, "GET", "/api/workitems/%s" % a.wid).get("workItem") or {}
             print("%s -> %s（%s）" % (a.wid, w.get("state") or "",
                                      STAGE_TEXT.get(w.get("stage"), "")))
             return 0

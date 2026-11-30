@@ -275,8 +275,11 @@ python deskport.py wi new --project course --spec-text -          # 规格全文
 python deskport.py wi ls                                   # 一行一个：阶段/attempt/verdict/在等谁
 python deskport.py wi show <工作项id>                       # 详情（含名下任务与集成日志尾部）
 python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--text "<说明/返工要点>"]
+python deskport.py wi cancel <工作项id>                    # 取消（排队中也走这个；decide 只接 needs_judgment）
 ```
 
+- `decide` 只在 `needs_judgment` 时有效（其余状态 409）；取消排队中/实施中的
+  工作项用 `wi cancel <id>`（POST /api/workitems/<id>/cancel，反馈 9edc39eb）。
 - `--footprint` 必填：预计改动的文件/目录（glob）。同项目足迹相交的工作项
   不并行实施——后来者排队，`wi ls` 显示在等谁、共享什么；要强行并行加
   `--force-parallel`（记 history）。
