@@ -41,7 +41,7 @@ FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_sftp'
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',
             'files_federation', 'files_pins', 'files_transfer', 'lead_notices', 'leads_api', 'leads_announce', 'leads_escalation', 'leads_hosted', 'leads_inbox', 'leads_store',
             'screen', 'ssh', 'task_cwd', 'task_health', 'task_node', 'tasks', 'tasks_api', 'tasks_runner', 'tasks_store',
-            'terminal', 'worklines_api', 'worklines_store', 'feedback_envelope', 'feedback_status', 'feedback_rate', 'feedback_views', 'feedback_ops',
+            'terminal', 'worklines_api', 'worklines_store', 'feedback_envelope', 'feedback_status', 'feedback_views', 'feedback_ops',
             'workitem_store', 'workitem_state', 'workitem_projects', 'workitem_core',
             'workitem_git', 'workitem_prompts', 'workitem_view', 'workitem_setup',
             'workitem_actions', 'workitem_flow', 'workitem_pipeline', 'workitem_watch',
@@ -85,7 +85,7 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('files_pins', 'files_base'),     # 家族底座
     ('files_transfer', 'files_base'), # 家族底座
     # 批次 F1 拆 feedback 家族：store=表原语/提交/pendingSummary；envelope=信封校验；status=状态机规则（纯）；rate=频控持久化；views=读路径；ops=写操作；feedback.py 聚合路由
-    ('feedback', 'feedback_store'), ('feedback', 'feedback_envelope'), ('feedback', 'feedback_views'), ('feedback', 'feedback_ops'), ('feedback', 'feedback_rate'), ('feedback_store', 'feedback_status'), ('feedback_views', 'feedback_store'), ('feedback_ops', 'feedback_store'), ('feedback_ops', 'feedback_status'),
+    ('feedback', 'feedback_store'), ('feedback', 'feedback_envelope'), ('feedback', 'feedback_views'), ('feedback', 'feedback_ops'), ('feedback_store', 'feedback_status'), ('feedback_views', 'feedback_store'), ('feedback_ops', 'feedback_store'), ('feedback_ops', 'feedback_status'),
     # leads（批次 Q）主管家族 + leads_inbox（批次 P3 收件箱一体模块）: Q=leads_api→leads_store/agent_api/tasks_store、tasks_api→leads_store（建任务读主管记录）; P3=触发点在 runner/api 各一行（任务主链路→收件箱，方向单向），sweeper 唤醒调 deliverMessage（函数内延迟导入不成环），扫任务读 tasks_store、游标/记录读 leads_store，human 端点与绑任务在 leads_api 反向调 append/wakeNow
     ('leads_api', 'leads_store'), ('leads_api', 'agent_api'), ('leads_api', 'tasks_store'), ('tasks_api', 'leads_store'), ('leads_inbox', 'tasks_api'), ('leads_inbox', 'tasks_store'), ('leads_inbox', 'leads_store'), ('tasks_runner', 'leads_inbox'), ('tasks_api', 'leads_inbox'), ('leads_api', 'leads_inbox'),
     ('command_view', 'tasks_store'), ('command_view', 'leads_store'), ('command_view', 'leads_inbox'), ('command_view', 'workitem_store'), ('command_view', 'workitem_state'),  # 批次 U 指挥台：只读聚合三处现有存储，不改它们

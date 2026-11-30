@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""用户反馈接口：信封校验、幂等、附件、频控、状态机、检索、删除（v2 契约）。
+"""用户反馈接口：信封校验、幂等、附件、状态机、检索、删除（v2 契约）。
 
 批次 F1 后的契约变化（对照 _claude/调研-Deskport反馈现状-2026-11-15.md）：
     - submitter 由服务端写（信封自报 user 一概无效）；
     - 幂等作用域 = (submitter.id, idempotency_key)，feedback_id 撞号 409；
-    - 频控持久化且系统所有者豁免（智能体 5/分钟、20/天，超限 429 + retry_after）；
     - 状态机按规格 §5 白名单：非法流转 409、必填 reason 缺失 400；
     - history 条目为 {from, to, actor, reason, at}。
 闭环（评论/未读/确认/我的反馈/处理端）的验收在 tests/test_feedback_loop.py。
@@ -19,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
-from modules import events, feedback_rate as rate
+from modules import events
 from modules import feedback_views as views
 
 AGENT_TOKEN = 'fb-agent-' + 'b' * 20
@@ -35,7 +34,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'stateDir', lambda: str(tmp_path / 'state'))
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
-    rate.resetRate()
     from app import create_app
     app, _sock = create_app(pluginRoots=[], pluginNavDir=str(tmp_path / 'nav'))
     client = app.test_client()
@@ -171,7 +169,6 @@ def bothEnv(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'stateDir', lambda: str(tmp_path / 'state'))
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
-    rate.resetRate()
     monkeypatch.setattr(configMod, 'getAgentTokens',
                         lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH}])
     from app import create_app
@@ -235,12 +232,6 @@ def test_attachment_cannot_be_reused_by_another_feedback(env):
                   attachments=[{'file_id': fileId}]).status_code == 200
     again = submit(env, idempotency_key='att-2', attachments=[{'file_id': fileId}])
     assert again.status_code == 400 and '已被其他反馈引用' in again.get_json()['error']
-
-
-def test_rate_limit_exempts_owner(env):
-    """系统所有者（网页会话）不受频控（规格 §4.3）——单密码系统里限制主人只会堵死反馈。"""
-    codes = [submit(env, idempotency_key='owner-%d' % i).status_code for i in range(8)]
-    assert codes == [200] * 8
 
 
 def test_status_machine(env):
@@ -314,7 +305,6 @@ def agentEnv(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'stateDir', lambda: str(tmp_path / 'state'))
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
-    rate.resetRate()
     monkeypatch.setattr(configMod, 'getAgentTokens',
                         lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH}])
     from app import create_app

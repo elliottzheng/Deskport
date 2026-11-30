@@ -79,9 +79,11 @@ GET    /api/feedback/stats               运维视图：条数 / 状态分布 / 
 约定：
 
 - 鉴权沿用站点的登录守卫；**匿名通道未开放**（见 §九），提交接口不接受 `anonymous`。
-- 频控（规格 §4.3）：智能体令牌 5/分钟、20/天，超限 `429` + `retry_after`；计数落
-  `feedback-rate.json`（原子写，重启不清零）；**系统所有者（网页会话）与处理者豁免**——
-  单密码系统里限制主人只会把反馈堵死。不做重复内容拦截：多人报同一个问题是信号。
+- 频控已撤销（2026-11-30，主人要求）：原「智能体令牌 5/分钟、20/天，超限
+  `429` + `retry_after`」的额度只会堵死真正在提反馈的人（智能体代提时尤其），
+  已整体移除（`feedback_rate` 模块删除，计数文件不再产生）。防滥用靠幂等键
+  （重复提交返回 `duplicate` 不落第二条）与处理端 `DELETE`。不做重复内容拦截：
+  多人报同一个问题是信号。
 - 幂等（规格 §4.2）：作用域 = **(submitter.id, idempotency_key)**；不同身份用同一个键
   各自落库；`feedback_id` 撞号 `409`。
 - 截图超 1MB 返回 `413`；`attachments[].file_id` 不存在或已被别的反馈引用返回 `400`。
@@ -120,7 +122,6 @@ curl -s -X POST "$BASE/api/feedback" -H "X-Agent-Token: $TOKEN" \
 ```text
 %APPDATA%\<stateDirName>\feedback.json              全部记录（信封整体 + 提出来做检索的列）
 %APPDATA%\<stateDirName>\feedback\attachments\      <file_id>.<png|jpg|webp>
-%APPDATA%\<stateDirName>\feedback-rate.json         频控计数（原子写，重启不清零）
 ```
 
 一条记录 = `feedback_id`、`idempotency_key`、`received_at`、`submitted_at`、`status`、

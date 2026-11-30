@@ -15,8 +15,9 @@ Playwright 实例占着，要起 CDP 的一方无法询问归属）：**不造�
 典型场景：占端口/目录/服务前 GET registry 查有没有主；撞车/协商
 POST /api/agent/message 问对方（text 说清要什么、要多久）。
 
-频控：每令牌每分钟 10 条（照 feedback_rate 的模式，计数落状态目录小
-JSON 重启不清零；平级协调是低频动作，10 条/分足够正常协商，堵死刷屏）。
+频控：每令牌每分钟 10 条（计数落状态目录小 JSON，重启不清零；平级协调是
+低频动作，10 条/分足够正常协商，堵死刷屏）。反馈提交面的频控已撤销，见
+modules/feedback.py 提交端点注释。
 """
 import json
 import threading

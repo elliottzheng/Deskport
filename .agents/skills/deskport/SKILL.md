@@ -314,7 +314,7 @@ POST /api/feedback
   `anonymous` 对令牌通道无效——提意见一律实名留痕。
 - 截图可选：先 `POST /api/feedback/attachments`（multipart 字段 `file`，≤1MB，
   png/jpg/webp）拿 `file_id`，塞进信封的 `attachments: [{"file_id": "..."}]`。
-- 频控同网页端：每分钟 ≤5、每日 ≤20（429）；幂等键重复返回首次结果 + `duplicate:true`。
+- 无频控（2026-11-30 撤销：原来的 5/分钟、20/天额度只会堵死真正提反馈的人）；幂等键重复返回首次结果 + `duplicate:true`。
 - 只能提：`GET/PATCH/DELETE` 是主人权限，智能体读了 401——处理进度问主控。
 
 ## 平级协调（占资源前先问，撞车时能问到人）

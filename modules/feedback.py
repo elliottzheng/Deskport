@@ -35,7 +35,6 @@ from flask import Blueprint, g, jsonify, request, send_file
 from modules import events
 from modules import feedback_envelope as envelopeMod
 from modules import feedback_ops as ops
-from modules import feedback_rate as rate
 from modules import feedback_store as store
 from modules import feedback_views as views
 
@@ -91,12 +90,8 @@ def submit():
     if envelope is None:
         return jsonify({'error': '需要 JSON 请求体'}), 400
     who = _identity()
-    # 频控（规格 §4.3）：系统所有者（网页会话）与处理者豁免——单密码系统里
-    # 限制主人只会把反馈堵死；智能体令牌按 5/分钟、20/天。
-    if who.get('kind') == 'agent':
-        ok, why, retry = rate.allowRate('user:' + who['id'])
-        if not ok:
-            return jsonify({'error': why, 'retry_after': retry}), 429
+    # 频控已撤销（2026-11-30，主人要求）：单密码系统里 5/分钟、20/天的额度只会
+    # 堵死真正在提反馈的人（智能体代提时尤其），防滥用交给幂等键与处理端删除。
     env, err = envelopeMod.validate(envelope)
     if env is None:
         return jsonify({'error': err}), 400

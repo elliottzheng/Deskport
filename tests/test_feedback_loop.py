@@ -1,25 +1,22 @@
 # -*- coding: utf-8 -*-
-"""批次 F1 验收套件（一）：反馈闭环——频控、状态机、未读、评论、智能体通道。
+"""批次 F1 验收套件（一）：反馈闭环——状态机、未读、评论、智能体通道。
 
 对照 _claude/调研-Deskport反馈现状-2026-11-15.md 的问题清单：
     S3 智能体通道单向  → 令牌读自己的、评论、确认/重开（§11.8）
     S4 无通知无待办    → 未读数据（mine/unread/mine/read）（§11.6）
-    S8 频控重启清零    → 持久化 + 所有者豁免（§11.4）
     S1 闭环是断的      → 状态机全流转（§11.5）
 处理端视图（批量受理/待受理摘要/检索/迁移）在 tests/test_feedback_triage.py。
 """
 import base64
 import hashlib
-import importlib
 import io
 import json
-import pathlib
 from types import SimpleNamespace
 
 import pytest
 
 import config as configMod
-from modules import events, feedback_rate as rate, feedback_store as store
+from modules import events, feedback_store as store
 from modules import feedback_status as fstatus
 
 PNG = base64.b64decode(
@@ -35,7 +32,6 @@ def both(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'stateDir', lambda: str(tmp_path / 'state'))
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
-    rate.resetRate()
     monkeypatch.setattr(configMod, 'getAgentTokens', lambda: [
         {'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH,
          'onBehalfOf': '教务处', 'lead': 'talent'}])
@@ -93,38 +89,17 @@ def uploadShot(client, token=''):
     return resp.get_json()['file_id']
 
 
-# ---------------------------------------------------------------- §11.4 频控
+# ---------------------------------------------------------------- §11.4 频控（已撤销）
 
-def test_rate_limit_agent_429_with_retry_after(both):
-    codes = [submitAgent(both, _n='rl%d' % i).status_code for i in range(6)]
-    assert codes[:5] == [200] * 5
-    last = submitAgent(both, _n='rl6')
-    assert last.status_code == 429
-    body = last.get_json()
-    assert body['retry_after'] >= 1 and body['error']
+def test_no_rate_limit_after_revoke(both):
+    """频控已撤销（2026-11-30，主人要求）：智能体连提 25 条全 200。
 
-
-def test_rate_limit_owner_is_exempt(both):
-    """系统所有者（网页会话）不受频控（规格 §4.3）。"""
-    codes = [submitOwner(both, _n='own%d' % i).status_code for i in range(8)]
-    assert codes == [200] * 8
-
-
-def test_rate_limit_persists_across_restart(both):
-    """重启不清零：计数落状态目录小 JSON（规格 §4.3/§11.4）。"""
-    for i in range(5):
-        assert submitAgent(both, _n='p%d' % i).status_code == 200
-    assert submitAgent(both, _n='p5').status_code == 429
-    rateFile = configMod.statePath('feedback-rate.json')
-    assert pathlib.Path(rateFile).is_file()
-    counts = json.loads(pathlib.Path(rateFile).read_text(encoding='utf-8'))
-    assert len(counts['user:验收智能体']) == 5
-    # 模拟进程重启：重载模块（丢掉一切进程内状态）后仍然受限
-    importlib.reload(rate)
-    ok, why, retry = rate.allowRate('user:验收智能体')
-    assert ok is False and retry >= 1
-    importlib.reload(rate)              # 还原，避免影响同文件后续用例
-    rate.resetRate()
+    原规格 5/分钟、20/天——单密码系统里这个额度只会堵死真正在提反馈的人
+    （智能体代提时尤其）。防滥用交给幂等键（重复提交返回 duplicate）与
+    处理端 DELETE，不再按身份计数。
+    """
+    codes = [submitAgent(both, _n='free%d' % i).status_code for i in range(25)]
+    assert codes == [200] * 25
 
 
 # ---------------------------------------------------------------- §11.5 状态机

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
-from modules import events, feedback_rate as rate, feedback_store as store
+from modules import events, feedback_store as store
 
 AGENT_TOKEN = 'f1-agent-' + 'c' * 20
 AGENT_HASH = hashlib.sha256(AGENT_TOKEN.encode()).hexdigest()
@@ -29,7 +29,6 @@ def both(tmp_path, monkeypatch):
     monkeypatch.setattr(configMod, 'stateDir', lambda: str(tmp_path / 'state'))
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
-    rate.resetRate()
     monkeypatch.setattr(configMod, 'getAgentTokens', lambda: [
         {'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH,
          'onBehalfOf': '教务处', 'lead': 'talent'}])
