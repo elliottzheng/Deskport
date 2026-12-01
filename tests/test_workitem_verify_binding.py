@@ -115,3 +115,17 @@ def test_process_verdict_rejects_stale_target(env):
     workitem_flow.processVerdict(wi, verify)
     assert wi['state'] == workitem_state.NEEDS_JUDGMENT
     assert '旧提交' in (wi.get('judgmentReason') or '')
+
+
+def test_missing_verify_result_attaches_last_text_draft(env):
+    """反馈 cb68601c：验收方没 submit 时，把最后自由文本作为草稿附到
+    needs_judgment，主管不用去事件流里翻。"""
+    wi, _project, _impl, verify = _setup(env, workitem_state.VERIFYING)
+    verify['status'] = 'waiting'
+    verify['resultNudged'] = True
+    verify['events'] = [{'type': 'assistant', 'text': '验收结论草稿：三组退回证明均通过'}]
+    env.tasks.put(verify)
+    workitem_pipeline._verifyTick(wi)
+    assert wi['state'] == workitem_state.NEEDS_JUDGMENT
+    assert wi['verifyDraft']['text'] == '验收结论草稿：三组退回证明均通过'
+    assert '验收草稿' in (wi.get('judgmentReason') or '')

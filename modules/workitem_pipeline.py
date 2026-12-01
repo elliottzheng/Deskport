@@ -7,6 +7,7 @@
 core._lock 里读改写，杜绝"作业线程刚提交合并、巡检同时判返工"的竞态。
 """
 import logging
+import time
 
 from modules import tasks_api, workitem_git, workitem_integrate
 from modules import workitem_prompts, workitem_state, workitem_store
@@ -131,8 +132,13 @@ def _verifyTick(wi):
         return
     if task.get('status') == 'waiting' and task.get('resultNudged') \
             and not task.get('result'):
-        core._toJudgment(wi, '验收方被追发一次后仍未提交结论（任务 %s）'
-                         % task['id'][:8])
+        draft = core.lastAssistantText(task)
+        if draft:
+            wi['verifyDraft'] = {'taskId': task.get('id') or '',
+                                 'text': draft, 'at': time.time()}
+        core._toJudgment(wi, '验收方被追发一次后仍未提交结论（任务 %s）%s'
+                         % (task['id'][:8],
+                            '；已附最后自由文本作为验收草稿' if draft else ''))
 
 
 # ---------------------------------------------------------------- 集成回调

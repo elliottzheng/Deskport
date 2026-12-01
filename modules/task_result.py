@@ -373,7 +373,16 @@ def nudgeText(task):
         return None
     task['resultNudged'] = True
     store.repo.touch()   # 非关键标记：随轮末 WAITING 变迁的 save 一起落盘
-    return NUDGE_TEXT % (task.get('expects') or '')
+    hints = []
+    pending = str(task.get('pendingPermission') or '')
+    if pending:
+        hints.append('当前有未决审批 req %s，先处理审批再提交' % pending)
+    bg = task.get('backgroundProcs') or {}
+    if isinstance(bg, dict) and bg.get('count'):
+        hints.append('还有 %s 个后台进程/调用在跑，确认完成后再提交'
+                     % bg.get('count'))
+    return NUDGE_TEXT % (task.get('expects') or '') + (
+        ('\n' + '\n'.join(hints)) if hints else '')
 
 
 def noteMissing(task):

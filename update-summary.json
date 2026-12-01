@@ -1,12 +1,13 @@
 {
-  "title": "巡检批 11：审批身份精确匹配（seq/permKey），续接重编号不再有歧义",
+  "title": "巡检批 12：验收未提交附自由文本草稿 + 追发带审批/后台提示",
   "urgency": "normal",
   "restart": "full",
-  "summary": "14 时巡检 1 条反馈。c4899f3e：续接后 ACP requestId 从小号重编号，与同一任务旧会话重复（requestId 13 同时对应旧 npm install 与新 test_honor），事件流两条 permission_request 无法区分，approve 有误批风险。修复：pending permission 保存事件 permKey；approve 接口可选带 seq 或 permKey，必须与当前挂起请求精确匹配，不匹配 409；旧 requestId-only 调用保持兼容。",
+  "summary": "21 时巡检 1 条反馈。cb68601c：验收任务完成实质核验但未调用 submit_result，工作项落 needs_judgment 后结论只在自由文本里。核查会话 wire 日志确认 deskport MCP 已成功发现 submit_result（不是注入问题），追发轮实际各运行约 2.5 分钟后结束，模型只是未调用。修复：① 验收方被追发一次仍未提交时，把最后一条 assistant 自由文本存为 verifyDraft 附到 needs_judgment，并在 judgmentReason 标明已附草稿；② 追发文案动态提示当前未决审批 req 与后台进程数量，避免执行方在审批/后台任务未落定时直接收工。",
   "changes": [
-    "modules/task_permission.py：agent.perm 保存 permKey（seq 已有）",
-    "modules/tasks_api.py：approve 可选 seq/permKey 精确匹配，兼容 requestId-only",
-    "tests/test_permission_identity.py（新）：seq/permKey 正确/错误/旧调用兼容 3 例"
+    "modules/workitem_core.py：暴露 lastAssistantText helper（复用 tasks_store，避免流水线横向 import）",
+    "modules/workitem_pipeline.py：验收未提交时写 verifyDraft（taskId/text/at）并在 judgmentReason 标注",
+    "modules/task_result.py：追发文案附加未决审批 req 与后台进程提示",
+    "tests/test_workitem_verify_binding.py + test_task_result_mcp.py：草稿附载与动态提示回归"
   ],
   "commits": []
 }

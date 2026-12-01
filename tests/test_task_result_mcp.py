@@ -220,3 +220,12 @@ def test_mcp_call_normalizes_stringified_nested_args(env):
     assert result['tests'] == IMPL_OK['tests']
     assert result['gates'] == {'structure': 'pass'}
     assert result['risks'] == ['r1']
+
+
+def test_nudge_text_includes_pending_and_background_hints(env):
+    task = {'expects': 'verify', 'pendingPermission': '51',
+            'backgroundProcs': {'count': 1}}
+    text = task_result.nudgeText(task)
+    assert '未决审批 req 51' in text
+    assert '1 个后台进程' in text
+    assert task['resultNudged'] is True

@@ -73,6 +73,11 @@ def _verifyTask(wi):
     return store.repo.get(tasks[-1]) if tasks else None
 
 
+def lastAssistantText(task):
+    """任务最后一条自由文本（验收未提交时附草稿）。"""
+    return store._lastAssistantText(task)
+
+
 def _ended(task):
     return task is None or bool(task_result.ended(task))
 
