@@ -60,12 +60,35 @@ def _liveEntry(key):
     就按 mcpKey 找活着的那个（front 重启后条目全是 husk，靠这个接上）。
     """
     entry = _MANAGER.get(key)
+    if entry is None:
+        return _pendingEntry(key)
     if entry and not entry.get('archived'):
         return entry
     for s in _MANAGER.list():
         if s.get('mcpKey') == key and not s.get('archived'):
             return s
     return entry
+
+
+def _pendingEntry(key):
+    """front 尚未登记、worker 已启动时的 MCP 入口（反馈 54a64712）。
+
+    kimi 在 session/new 时立即初始化 MCP，而 front 要等 waitWorkerReady
+    返回后才写注册表——这几毫秒里 /mcp 会 404，kimi 永久记 mcp.server_failed。
+    .port 与 spec 由 worker 在启动 kimi 前写好，从这里取每会话令牌并放行。
+    """
+    pool = getattr(_MANAGER, 'pool', None)
+    spec = pool.pendingSpec(key) if pool is not None else None
+    if not spec:
+        return None
+    token = ''
+    for entry in spec.get('mcpServers') or []:
+        if not isinstance(entry, dict) or entry.get('name') != 'deskport':
+            continue
+        for header in entry.get('headers') or []:
+            if header.get('name') == 'X-Deskport-Session-Token':
+                token = header.get('value') or ''
+    return {'sid': key, 'archived': False, 'mcpToken': token, 'starting': True}
 
 
 def _liveSid(key):
@@ -115,13 +138,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 代理 ----
 
-    def _proxy(self, sid, method, suffix, body=None, timeout=60):
+    def _proxy(self, sid, method, suffix, body=None, timeout=60, entry=None):
         """转发到 worker；返回 (status, payload)。
 
         进程级故障按旧语义映射：sid 不存在 404；已归档 husk 409；
         worker 已死 410（hub 的 prompt 路径据此让任务转 paused 再 resume）。
         """
-        entry = _MANAGER.get(sid)
+        entry = entry if entry is not None else _MANAGER.get(sid)
         if not entry:
             return 404, {'error': '会话不存在'}
         if entry.get('archived'):
@@ -312,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stdout.write('[mcp] WARN legacy session %s shared-token-only\n'
                                  % sid)
             status, payload = self._proxy((entry or {}).get('sid') or sid,
-                                          'POST', '/mcp', data)
+                                          'POST', '/mcp', data, entry=entry)
             return self._json(status, payload)
         if path.endswith('/prompt'):
             status, payload = self._proxy(sid, 'POST', '/prompt', data)

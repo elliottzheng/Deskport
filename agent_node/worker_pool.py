@@ -48,6 +48,15 @@ class WorkerPool:
 
     # ---- 通信 ----
 
+    def pendingSpec(self, sid):
+        """worker 已起但 front 还没登记时读 spec（MCP 初始化 race，
+        反馈 54a64712：kimi 在 waitWorkerReady 返回前就连接 /mcp）。"""
+        try:
+            with open(self._specPath(sid), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
     def workerRequest(self, sid, method, suffix, body=None, timeout=30):
         """向 worker 发一次请求；返回 (status, payload)。连不上抛异常由调用方映射。"""
         info = self.readPort(sid)

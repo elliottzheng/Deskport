@@ -1,16 +1,13 @@
 {
-  "title": "巡检批 8：MCP 嵌套参数字符串兼容 + 返工旧结果不重验 + 长命令前台限制提示",
+  "title": "巡检批 9：MCP 初始化 race 修复（pending spec 放行）+ 预览脚本非嵌套数据挂载",
   "urgency": "normal",
   "restart": "full",
-  "summary": "01 时巡检 3 条反馈。① 7927d68e：F3 实施任务连续 4 次 submit_result 报 Invalid args（tests/gates 必须 object、risks/questions 必须 array），执行方称传的就是对象/数组。错误由 kimi 在发 MCP 请求前按 inputSchema 产生；同模型 P3 同一会话能成功，说明嵌套参数形式不稳定（有时被序列化成 JSON 字符串）。修复：node/hub 两份 schema 的嵌套 object/array 字段允许 string 形式，接收端 json.loads 还原后再做权威校验。② 79e3088e：needs_judgment 下主管 rework 后，流水线立刻拿旧 result 再建验收，验返工前旧 commit。修复：rework 标记当前实施 result 已消费；验方正忙时新 target 记 verifyPending，旧结论先不消费，等当前轮结束按新 target 重验；验收结论 target 与当前目标不符即作废。③ 4c212ce7：长命令 >300s 被 Bash 工具自动转后台后整轮结束、后续轮次秒退。平台规则/实施/验收/重验提示明确：前台约 300s，长命令拆短/相关子集，不得把 terminal_check 全量挂前台，未跑项写 unverified/risks。",
+  "summary": "12 时巡检 2 条反馈。① 54a64712：新会话 step-5-preview 仍看不到 submit_result。节点 wire 日志实锤 mcp.server_failed：kimi 在 session/new 后约 115ms 就初始化 MCP，而 front 要等 waitWorkerReady 返回后才写注册表——这几毫秒 /mcp 返回「会话不存在」，kimi 永久记失败、工具没加载。修复：front 注册表缺条目时从 pending worker spec 取每会话令牌，并允许 _proxy 用该临时 entry 代理（.port/spec 由 worker 在启动 kimi 前写好）。② b266d30a：项目 .workitems/wt-preview.sh 的 /app:ro 父挂载 + /app/data 子挂载在 ai-xmyz 报 read-only file system。已把数据挂到非嵌套 /data（DATA_DIR/PLATFORM_DB 同步改），docker run 失败/就绪超时自动清容器；13236 实测 3.75s 就绪并已 down 清理。该脚本未被 course 仓库 git 跟踪，修复已 live 在节点。",
   "changes": [
-    "agent_node/mcp_submit.py + modules/task_result_mcp.py：嵌套 object/array schema 允许 string",
-    "agent_node/mcp_submit.py + modules/task_result.py：接收端 JSON 反序列化归一化 tests/gates/risks/questions/mustFix/suggest/evidence/unverified/data",
-    "modules/workitem_actions.py：rework 标记旧 result 已消费，避免立即重验旧 commit",
-    "modules/workitem_setup.py + workitem_pipeline.py：验方正忙时记录 verifyPending，旧结论不消费，结束后按新 target 重验",
-    "modules/workitem_flow.py：验收结论 target 与当前目标不符即作废转 judgment",
-    "modules/workitem_prompts.py：300s 前台限制/拆分命令/未验项说明进入实施与验收提示",
-    "测试：MCP schema/归一化 hub+node、rework/verify 绑定 5 例、长命令提示 3 例"
+    "agent_node/front_http.py：_pendingEntry 从 pending spec 取 mcpToken；_proxy 支持传入临时 entry；/mcp 在注册表未登记时也能代理",
+    "agent_node/worker_pool.py：pendingSpec(sid) 读取启动中 worker 的 spec",
+    "tests/test_node_front_http.py：pending worker MCP 初始化 race 回归（正确令牌 200、错误 403）",
+    "项目脚本（ai-xmyz，非平台仓）：.workitems/wt-preview.sh 数据改挂 /data、失败自动 down；实测通过"
   ],
   "commits": []
 }

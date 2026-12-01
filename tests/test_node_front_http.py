@@ -290,3 +290,42 @@ def test_front_http_mcp_legacy_session_still_accepts(frontHttp):
     status, out = _req(frontHttp.port, 'POST', '/api/sessions/s1/mcp',
                        {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
     assert status == 200 and out['result'] == {'ok': True}
+
+
+def test_front_http_mcp_accepts_pending_worker_before_registry(frontHttp):
+    """反馈 54a64712：kimi 在 waitWorkerReady 返回前就初始化 MCP，front
+    注册表还没条目；从 pending spec 取会话令牌并代理，不能 404。"""
+    import front_http
+
+    class FakePool:
+        def pendingSpec(self, sid):
+            return {'sid': sid, 'mcpServers': [{
+                'name': 'deskport', 'headers': [
+                    {'name': 'X-Agent-Token', 'value': 'front-token'},
+                    {'name': 'X-Deskport-Session-Token',
+                     'value': 'pending-session-token'}]}]}
+
+    class FakeMgr:
+        pool = FakePool()
+
+        def __init__(self):
+            self.calls = []
+
+        def get(self, sid):
+            return None
+
+        def workerRequest(self, sid, method, suffix, body=None, timeout=30):
+            self.calls.append(sid)
+            return 200, {'result': {'tools': [{'name': 'submit_result'}]}}
+
+    mgr = FakeMgr()
+    front_http.bind(mgr, 'tok-http', None)
+    path = '/api/sessions/s-pending/mcp'
+    body = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
+    status, out = _req(frontHttp.port, 'POST', path, body,
+                       extra={'X-Deskport-Session-Token': 'pending-session-token'})
+    assert status == 200 and out['result']['tools'][0]['name'] == 'submit_result'
+    assert mgr.calls == ['s-pending']
+    status, _ = _req(frontHttp.port, 'POST', path, body,
+                     extra={'X-Deskport-Session-Token': 'wrong'})
+    assert status == 403
