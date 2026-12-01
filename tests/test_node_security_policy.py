@@ -61,3 +61,29 @@ def test_node_dirs_ask_for_noncommand_tools(kind, name, path):
         policy, kind=kind, name=name, args={'path': path}, cwd='/tmp')
     assert decision == 'ask', (kind, name, path)
     assert rule == 'deny:sensitive-file', (kind, name, path, rule)
+
+
+@pytest.mark.parametrize('cmd,label', [
+    ('docker inspect homework-dev-app', 'env:docker-inspect-full'),
+    ("docker inspect homework-dev-app --format '{{range .Config.Env}}{{println .}}{{end}}'",
+     'env:docker-inspect-env'),
+    ('cat /proc/1/environ', 'env:proc-environ'),
+    ("tr '\0' '\n' < /proc/self/environ", 'env:proc-environ'),
+    ('docker exec homework-dev-app env', 'env:docker-exec'),
+    ('docker exec homework-dev-app printenv', 'env:docker-exec'),
+])
+def test_env_dump_commands_ask(cmd, label):
+    policy = {'default': 'allow'}
+    decision, rule = tp.evaluate(policy, kind='execute', name='Bash',
+                                 args={'command': cmd}, cwd='/tmp')
+    assert decision == 'ask', cmd
+    assert rule == 'danger:' + label, (cmd, rule)
+
+
+def test_docker_inspect_safe_format_not_blocked():
+    policy = {'default': 'allow'}
+    decision, _rule = tp.evaluate(
+        policy, kind='execute', name='Bash',
+        args={'command': "docker inspect homework-dev-app --format '{{.Id}}'"},
+        cwd='/tmp')
+    assert decision == 'allow'

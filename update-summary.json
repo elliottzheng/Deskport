@@ -1,13 +1,14 @@
 {
-  "title": "巡检批 9：MCP 初始化 race 修复（pending spec 放行）+ 预览脚本非嵌套数据挂载",
+  "title": "巡检批 10：环境变量泄露防护 + MCP 节点/中枢校验对齐（拒收先于回执）",
   "urgency": "normal",
   "restart": "full",
-  "summary": "12 时巡检 2 条反馈。① 54a64712：新会话 step-5-preview 仍看不到 submit_result。节点 wire 日志实锤 mcp.server_failed：kimi 在 session/new 后约 115ms 就初始化 MCP，而 front 要等 waitWorkerReady 返回后才写注册表——这几毫秒 /mcp 返回「会话不存在」，kimi 永久记失败、工具没加载。修复：front 注册表缺条目时从 pending worker spec 取每会话令牌，并允许 _proxy 用该临时 entry 代理（.port/spec 由 worker 在启动 kimi 前写好）。② b266d30a：项目 .workitems/wt-preview.sh 的 /app:ro 父挂载 + /app/data 子挂载在 ai-xmyz 报 read-only file system。已把数据挂到非嵌套 /data（DATA_DIR/PLATFORM_DB 同步改），docker run 失败/就绪超时自动清容器；13236 实测 3.75s 就绪并已 down 清理。该脚本未被 course 仓库 git 跟踪，修复已 live 在节点。",
+  "summary": "13 时巡检 2 条反馈。① 8de9a61b（安全）：节点 default 放行 docker inspect --format Config.Env，DEV 容器环境变量进任务事件流。补敏感询问：docker inspect 全量/无 --format、docker inspect Config.Env、docker exec env/printenv、/proc/*/environ 一律 ask（压过 default/allowCommands）；脱敏补 TEACHER_INVITE_CODE 键名（SERVICE_SECRET/INTERNAL_TOKEN 原本已脱敏，实测仅邀请码漏项），已把 603f901b seq 14 旧事件整条脱敏。② de86124d：node MCP 多次返回成功回执，但 hub 异步拒收 risks 非字符串数组，工作项永远收不到结果。根因是 node 本地校验比 hub 弱。修复：node 在回执前做 hub 同级校验——summary/长度、commit/target 格式、tests 整数（拒 bool）、gates 仅 pass/fail、risks/questions/mustFix/suggest/evidence/unverified 必须字符串数组且限长；不合格直接 isError，不写 result.json/ring、不回执。",
   "changes": [
-    "agent_node/front_http.py：_pendingEntry 从 pending spec 取 mcpToken；_proxy 支持传入临时 entry；/mcp 在注册表未登记时也能代理",
-    "agent_node/worker_pool.py：pendingSpec(sid) 读取启动中 worker 的 spec",
-    "tests/test_node_front_http.py：pending worker MCP 初始化 race 回归（正确令牌 200、错误 403）",
-    "项目脚本（ai-xmyz，非平台仓）：.workitems/wt-preview.sh 数据改挂 /data、失败自动 down；实测通过"
+    "modules/task_policy_readonly.py：docker inspect 全量/Config.Env、/proc/*/environ 敏感询问；docker-exec 规则提前取精确标签",
+    "modules/sensitive_values.py：SECRET_ASSIGN_RE 增加 INVITE_CODE；旧泄露事件已脱敏",
+    "agent_node/mcp_submit.py：_checkArgs 与 hub task_result.validate 对齐；gates enum 收窄为 pass/fail",
+    "tests/test_node_security_policy.py + test_sensitive_values.py：环境变量命令/邀请码脱敏回归",
+    "tests/test_node_result_submit.py：非法参数回执前拒绝、不落盘不写 ring 回归"
   ],
   "commits": []
 }

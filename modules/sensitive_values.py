@@ -37,7 +37,7 @@ SECRET_ASSIGN_RE = re.compile(
     # 首字母，直接写进前缀里 PASSWORD_HINT 这类永远匹配不上），再整体吃下
     # 标识符；分隔符两侧的可选引号照顾 JSON 形态（"api_key": "sk-…"）
     r'(?P<key>(?=[A-Za-z0-9_.-]*'
-    r'(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY))'
+    r'(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY|INVITE[_-]?CODE))'
     r'[A-Za-z_][A-Za-z0-9_.-]*)'
     r'["\']?\s*[=:]\s*["\']?'
     r'(?P<val>[^\s"\',;{}\[\]<>]{8,})', re.I)

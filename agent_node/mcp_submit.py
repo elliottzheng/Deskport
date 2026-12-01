@@ -25,6 +25,7 @@ submit_result，每个工作项都卡 result_missing（主管只能代交）。�
 """
 import json
 import os
+import re
 import uuid
 
 from acp_session import nowMs
@@ -80,7 +81,11 @@ def localMcpServers(mcp_servers, sid, port, token, session_token=''):
 # ---------------------------------------------------------------- worker 侧
 
 def _checkArgs(expects, arguments):
-    """返回 errors 字典（空 = 过）。只查必填与类型。"""
+    """与 hub task_result.validate 同级的交付前校验（反馈 de86124d）。
+
+    node 回执只代表本机接收；若这里比 hub 松，hub 异步拒收但执行方已拿到
+    成功回执，结果永远不落工作项。数组项/长度/gates/commit 必须一致。
+    """
     errors = {}
     for key in _REQUIRED.get(expects, _REQUIRED['']):
         if key not in arguments:
@@ -89,19 +94,48 @@ def _checkArgs(expects, arguments):
     if 'summary' in arguments and (not isinstance(summary, str)
                                    or not summary.strip()):
         errors['summary'] = '必须是非空字符串'
+    elif isinstance(summary, str) and len(summary) > 300:
+        errors['summary'] = '超长（上限 300 字）'
+    commit_key = 'commit' if expects == 'impl' else 'target'
+    commit = arguments.get(commit_key)
+    if commit_key in arguments and (not isinstance(commit, str)
+                                    or not re.match(r'^[0-9a-fA-F]{7,40}$', commit)):
+        errors[commit_key] = '需为 7–40 位十六进制（git commit）'
+    branch = arguments.get('branch')
+    if branch is not None and (not isinstance(branch, str) or len(branch) > 100):
+        errors['branch'] = '需为字符串且不超过 100 字'
     tests = arguments.get('tests')
     if 'tests' in arguments:
         if not isinstance(tests, dict):
             errors['tests'] = '必须是对象'
         else:
             for k in ('passed', 'failed', 'skipped'):
-                if not isinstance(tests.get(k), int):
+                if isinstance(tests.get(k), bool) or not isinstance(tests.get(k), int):
                     errors['tests'] = 'passed/failed/skipped 都必须是整数'
                     break
+    gates = arguments.get('gates')
+    if gates is not None:
+        if not isinstance(gates, dict):
+            errors['gates'] = '必须是对象'
+        else:
+            for k in ('structure', 'frontend'):
+                if k in gates and gates[k] not in ('pass', 'fail'):
+                    errors['gates'] = '%s 只能是 pass / fail' % k
+                    break
     verdict = arguments.get('verdict')
-    if 'verdict' in arguments and verdict not in (
-            'pass', 'rework', 'needs_judgment'):
+    if 'verdict' in arguments and verdict not in ('pass', 'rework', 'needs_judgment'):
         errors['verdict'] = '必须是 pass / rework / needs_judgment'
+    for key, limit in (('risks', 200), ('questions', 300), ('mustFix', 300),
+                       ('suggest', 300), ('evidence', 300), ('unverified', 300)):
+        if key not in arguments:
+            continue
+        value = arguments[key]
+        if not isinstance(value, list):
+            errors[key] = '需为字符串数组'
+        elif any(not isinstance(item, str) for item in value):
+            errors[key] = '数组每项必须为字符串'
+        elif any(len(item) > limit for item in value):
+            errors[key] = '数组项超长（上限 %d 字）' % limit
     return errors
 
 
@@ -126,9 +160,9 @@ def inputSchema(expects):
                           'description': '测试统计（三项都是整数）'},
                 'gates': {'type': ['object', 'string'],
                           'properties': {'structure': {'type': 'string',
-                                                        'enum': ['pass', 'fail', 'skipped', '']},
+                                                        'enum': ['pass', 'fail']},
                                          'frontend': {'type': 'string',
-                                                      'enum': ['pass', 'fail', 'skipped', '']}},
+                                                      'enum': ['pass', 'fail']}},
                           'description': '门禁结果（可选，pass/fail）'},
                 'risks': {'type': ['array', 'string'],
                           'items': _schemaStr('一条风险（≤200 字）'),

@@ -316,3 +316,27 @@ def test_worker_mcp_normalizes_stringified_nested_args(tmp_path):
     assert saved['result']['tests'] == {'passed': 1, 'failed': 0, 'skipped': 0}
     assert saved['result']['gates'] == {'structure': 'pass'}
     assert saved['result']['risks'] == ['r1']
+
+
+@pytest.mark.parametrize('patch', [
+    {'risks': [{'text': 'not a string'}]},
+    {'risks': 'not-an-array'},
+    {'gates': {'structure': 'skipped'}},
+    {'tests': {'passed': True, 'failed': 0, 'skipped': 0}},
+    {'commit': 'not-a-commit'},
+])
+def test_worker_mcp_rejects_invalid_args_before_receipt(tmp_path, patch):
+    """反馈 de86124d：node 必须在回执前做 hub 同级校验，不能先回成功、
+    再被 hub 异步拒收导致结果永不落工作项。"""
+    session, data_dir, mcp = _workerMcp(tmp_path, 'impl')
+    args = {'summary': '交付', 'commit': 'abc1234',
+            'tests': {'passed': 1, 'failed': 0, 'skipped': 0}}
+    args.update(patch)
+    status, called = mcp(None, {'jsonrpc': '2.0', 'id': 3,
+                                'method': 'tools/call',
+                                'params': {'name': 'submit_result',
+                                           'arguments': args}})
+    assert status == 200 and called['result'].get('isError') is True, called
+    assert not os.path.exists(os.path.join(data_dir, 'workers',
+                                           's-mcp.result.json'))
+    assert not [e for e in session.ring.since(0) if e.get('type') == 'result']

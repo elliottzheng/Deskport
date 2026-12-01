@@ -126,11 +126,19 @@ SENSITIVE_FILE_RE = tuple(re.compile(p, re.I) for p in (
 # 容器 SERVICE_SECRET 明文进了任务事件流；同一任务还被放行读 .secret_key。
 # 与 kill-by-name 同族：段首判定（引号内文本同样参与，宁多问）。
 ENV_DUMP_RES = (
+    (re.compile(r'\bdocker\s+exec\b[^\r\n]*\b(?:printenv|env)\b', re.I),
+     'env:docker-exec'),
     (re.compile(r'(?:^|[\s;&|(])printenv\b', re.I), 'env:printenv'),
     (re.compile(r'(?:^|[\s;&|(])env\b'), 'env:env'),
     (re.compile(r'(?:^|[\s;&|(])set\s*$', re.M), 'env:set'),
-    (re.compile(r'\bdocker\s+exec\b[^\r\n]*\b(?:printenv|env)\b', re.I),
-     'env:docker-exec'),
+    # 反馈 8de9a61b：docker inspect 全量/Config.Env 会把容器环境变量明文
+    # 写进任务事件流；带 --format 且不碰 Env 的普通 inspect 仍可用。
+    (re.compile(r'\bdocker\s+inspect\b(?![^\r\n]*--format)', re.I),
+     'env:docker-inspect-full'),
+    (re.compile(r'\bdocker\s+inspect\b[^\r\n]*Config\.Env', re.I),
+     'env:docker-inspect-env'),
+    (re.compile(r'/proc/(?:\d+|self|thread-self|[^/\s]+)/environ\b', re.I),
+     'env:proc-environ'),
 )
 
 

@@ -310,6 +310,8 @@ def test_pattern_redaction_masks_suspected_secrets():
         '"api_key": "<redacted:suspected-secret>"'
     assert sv.redactText('PASSWORD_HINT=remember') == \
         'PASSWORD_HINT=<redacted:suspected-secret>'
+    assert sv.redactText('TEACHER_INVITE_CODE=abc123def456') == \
+        'TEACHER_INVITE_CODE=<redacted:suspected-secret>'
     # 值太短 / 键名不像 / 普通输出：原样
     assert sv.redactText('TOKEN=short') == 'TOKEN=short'
     assert sv.redactText('monkey_business = triangle') == 'monkey_business = triangle'
