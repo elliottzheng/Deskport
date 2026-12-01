@@ -190,9 +190,8 @@ def test_local_path_injects_mcp_servers(env):
     assert injected[0]['headers'][0]['name'] == task_result_mcp.TOKEN_HEADER
     # 注入发生在 start 之前（start 已被桩记录调用过）
     assert client.started is None
-    # 追问文案作为 user 事件落卡（by=平台追发）
-    nudges = [e for e in userEvents(env, tid) if e.get('by') == task_result.NUDGE_BY]
-    assert len(nudges) == 1 and 'submit_result' in nudges[0]['text']
+    # 桩本轮是空轮：按反馈 4754f80a 的新规则不消耗结果追发次数
+    assert env.repo.get(tid).get('resultNudged') is not True
 
 
 def test_no_expects_no_injection(env):

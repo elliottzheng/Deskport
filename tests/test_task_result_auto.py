@@ -138,7 +138,12 @@ class ResultClient:
 
 
 class SilentClient:
+    def __init__(self, task):
+        self.task = task
+
     def prompt(self, text, timeout=None):
+        # 有终稿但不交结构化结果：走结果追发路径，不是空轮恢复路径
+        runner._appendAssistantText(self.task, '还在做，未提交结果')
         return {'stopReason': 'end_turn'}
 
 
@@ -161,13 +166,13 @@ def test_nudge_once_then_result_missing(env):
                      headers={'X-Agent-Token': leadTok['token']}).get_json()['task']['id']
     with env.repo.lock:
         task = env.repo.get(tid)
-    runner._promptOnce(task, SilentClient(), '第一轮', False)
+    runner._promptOnce(task, SilentClient(task), '第一轮', False)
     nudges = [e for e in userEvents(env, tid) if e.get('by') == task_result.NUDGE_BY]
     assert len(nudges) == 1
     assert 'submit_result' in nudges[0]['text'] and 'expects=impl' in nudges[0]['text']
     assert env.repo.get(tid).get('resultNudged') is True
     # 第二轮（=追发那一轮）仍没有 → result_missing 投主管
-    runner._promptOnce(task, SilentClient(), '第二轮', False)
+    runner._promptOnce(task, SilentClient(task), '第二轮', False)
     assert len([e for e in userEvents(env, tid)
                 if e.get('by') == task_result.NUDGE_BY]) == 1   # 只追一次
     path = '%s/state/lead_inbox/%s.jsonl' % (env.tmp, leadId)
@@ -188,7 +193,7 @@ def test_no_nudge_when_result_present(env):
     assert [e for e in userEvents(env, tid)
             if e.get('by') == task_result.NUDGE_BY] == []
     assert env.repo.get(tid).get('resultNudged') is None
-    runner._promptOnce(task, SilentClient(), '再干', False)
+    runner._promptOnce(task, SilentClient(task), '再干', False)
     assert [e for e in userEvents(env, tid)
             if e.get('by') == task_result.NUDGE_BY] == []
 
@@ -200,7 +205,7 @@ def test_no_nudge_without_expects(env):
     with env.repo.lock:
         task = env.repo.get(tid)
     before = len(userEvents(env, tid))
-    runner._promptOnce(task, SilentClient(), '干活', False)
+    runner._promptOnce(task, SilentClient(task), '干活', False)
     assert len(userEvents(env, tid)) == before
     assert env.repo.get(tid).get('resultNudged') is None
 

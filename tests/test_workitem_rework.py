@@ -245,3 +245,33 @@ def test_handoff_resolves_failure_entry(env, monkeypatch):
     note = [e for e in after if e.get('kind') == 'notice']
     assert note and old[:8] in note[-1]['text'] and new[:8] in note[-1]['text']
     workitem_actions.decide(wid, 'cancel')
+
+
+def _needsJudgment(env):
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    implDelivers(env, wi, env.stub)
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    verdictOf(env, wi, 'needs_judgment', ['需判断'])
+    workitem_pipeline.tick()
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.NEEDS_JUDGMENT
+    return wid
+
+
+def test_rework_decision_text_is_not_truncated(env):
+    """反馈 df03d385：主管 2600 字返工要点必须完整转发，不能截成 800。"""
+    wid = _needsJudgment(env)
+    text = '必改1：' + '甲' * 1200 + '\n必改2：' + '乙' * 1200
+    payload, code = workitem_actions.decide(wid, 'rework', text=text)
+    assert code == 200, payload
+    forwarded = [m[1] for m in env.stub.messages if '【验收退回】' in m[1]][-1]
+    assert text in forwarded
+    assert '原文 %d 字' % len(text) in forwarded
+
+
+def test_rework_decision_over_limit_errors_without_state_change(env):
+    wid = _needsJudgment(env)
+    payload, code = workitem_actions.decide(wid, 'rework', text='甲' * 3901)
+    assert code == 400 and '过长' in payload['error']
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.NEEDS_JUDGMENT

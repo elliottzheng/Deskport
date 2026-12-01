@@ -128,3 +128,27 @@ def test_cancelled_turn_not_counted(env):
     runner._promptOnce(task, client, '打断二', False)
     assert client.texts == ['打断一', '打断二'], client.texts
     assert not any('自动唤醒' in s for s in _statusTexts(task))
+
+
+def test_empty_verify_turn_does_not_consume_result_nudge(env):
+    """反馈 4754f80a：验收空轮优先自动重试，不把 submit_result 追发次数
+    浪费在 0 工具 0 文本的异常轮次上。"""
+    task = _newRunning(env, expects='verify')
+    client = ScriptedClient(task, stopReason='empty_response')
+    runner._promptOnce(task, client, '第一轮空转', False)
+    assert task.get('resultNudged') is not True
+    assert not any('submit_result' in (e.get('text') or '')
+                   for e in task['events'] if e.get('type') == 'user')
+    assert any('stopReason=empty_response' in s for s in _statusTexts(task)), _statusTexts(task)
+    runner._promptOnce(task, client, '第二轮空转', False)
+    assert task.get('resultNudged') is not True
+    assert any('继续推进' in t for t in client.texts), client.texts
+
+
+def test_nonempty_verify_turn_still_nudges_result(env):
+    task = _newRunning(env, expects='verify')
+    client = ScriptedClient(task, speak=True)
+    runner._promptOnce(task, client, '正常验收但没提交', False)
+    assert task.get('resultNudged') is True
+    assert any('submit_result' in (e.get('text') or '')
+               for e in task['events'] if e.get('type') == 'user')

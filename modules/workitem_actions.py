@@ -172,7 +172,13 @@ def decide(wid, action, text='', target=''):
                              'cancel'}, 400
         if action == 'cancel':
             return _cancelLocked(wi, '主管取消')
-        note = str(text or '').strip()[:800]
+        note = str(text or '').strip()
+        # 主管返工要点不能被静默截断（反馈 df03d385：2600 字被截成 800，
+        # 必改 2/3 整段丢失，实施方漏修后自动集成）。留出消息包装余量，
+        # 超长直接报错，让主管拆分/精简。
+        if len(note) > 3900:
+            return {'error': 'decision text 过长（%d 字，上限 3900）；'
+                             '请拆分或精简后再提交' % len(note)}, 400
         want = str(target or '').strip().lower()
         if want and want not in ('impl', 'verify'):
             return {'error': 'target 只能是 impl / verify'}, 400
@@ -215,7 +221,8 @@ def decide(wid, action, text='', target=''):
         if err:
             return {'error': err}, 409
         sendToImpl(wi, workitem_prompts.reworkMessage(
-            [note] if note else [], extra='（主管直接指定，按此修改）'),
+            [note] if note else [],
+            extra='（主管直接指定，按此修改；原文 %d 字）' % len(note)),
             '主管返工')
         return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
 

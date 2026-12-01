@@ -1,13 +1,12 @@
 {
-  "title": "巡检批 12：验收未提交附自由文本草稿 + 追发带审批/后台提示",
+  "title": "巡检批 13：返工要点不截断 + 空轮不消耗结果追发",
   "urgency": "normal",
   "restart": "full",
-  "summary": "21 时巡检 1 条反馈。cb68601c：验收任务完成实质核验但未调用 submit_result，工作项落 needs_judgment 后结论只在自由文本里。核查会话 wire 日志确认 deskport MCP 已成功发现 submit_result（不是注入问题），追发轮实际各运行约 2.5 分钟后结束，模型只是未调用。修复：① 验收方被追发一次仍未提交时，把最后一条 assistant 自由文本存为 verifyDraft 附到 needs_judgment，并在 judgmentReason 标明已附草稿；② 追发文案动态提示当前未决审批 req 与后台进程数量，避免执行方在审批/后台任务未落定时直接收工。",
+  "summary": "22 时巡检 2 条反馈。① df03d385：主管 decision(rework) 文本约 2600 字被 decide() 静默截成 800 字，必改 2/3 整段丢失，实施方漏修后自动集成。修复：不再截断；超过 3900 字明确 400 让主管拆分/精简；转发消息注明原文长度。② 4754f80a：验收任务连续两轮 0 工具 0 文本空转，平台把空轮计入 submit_result 追发，最终 result_missing。修复：空轮优先走既有空轮自动恢复（连续 2 轮触发唤醒，最多 2 次），不消耗结果追发次数；状态事件记录 stopReason，便于区分供应商空响应/超时。",
   "changes": [
-    "modules/workitem_core.py：暴露 lastAssistantText helper（复用 tasks_store，避免流水线横向 import）",
-    "modules/workitem_pipeline.py：验收未提交时写 verifyDraft（taskId/text/at）并在 judgmentReason 标注",
-    "modules/task_result.py：追发文案附加未决审批 req 与后台进程提示",
-    "tests/test_workitem_verify_binding.py + test_task_result_mcp.py：草稿附载与动态提示回归"
+    "modules/workitem_actions.py：decision text 不截断，超长明确 400；返工消息注明原文长度",
+    "modules/task_turn_guard.py：lastTurn 记录 stopReason；空轮优先恢复且不计结果追发",
+    "tests/test_workitem_rework.py + test_task_empty_wake.py：长文本完整转发/超长报错/空轮追发优先级回归"
   ],
   "commits": []
 }

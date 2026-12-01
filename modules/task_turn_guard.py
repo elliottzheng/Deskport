@@ -51,7 +51,8 @@ def markTurn(task, seq0, stopReason=''):
         task['lastTurn'] = {'tools': tools, 'finalLen': len(final),
                             'empty': tools == 0 and not said
                             and not (task.get('lastText') or '').strip(),
-                            'silent': tools > 0 and not said, 'at': store._now()}
+                            'silent': tools > 0 and not said,
+                            'stopReason': stopReason, 'at': store._now()}
         interrupted = stopReason in ('cancelled', 'error')
         if task['lastTurn']['empty'] and not interrupted:
             task['_emptyStreak'] = emptyStreak(task) + 1
@@ -76,9 +77,18 @@ def followUp(task, client, reprompt):
     等待期会被空轮唤醒多插一轮，反馈 wi-207a17 集成实测）；无 expects 的
     任务才用 M1 空轮唤醒兜楔死。任一路真的又开了一轮，由调用方补
     「这轮结束，等你继续」。"""
+    empty = bool((task.get('lastTurn') or {}).get('empty'))
+    if empty:
+        # 0 工具 0 文本是异常轮次：优先走空轮重试，不消耗 submit_result
+        # 追发次数（反馈 4754f80a：验收空转两次直接落 result_missing）。
+        reason = (task.get('lastTurn') or {}).get('stopReason') or ''
+        store.repo.append_event(
+            task, 'status',
+            text='检测到空轮（0 工具 0 文本%s），不计结果追发次数'
+                 % (', stopReason=%s' % reason if reason else ''))
+        return _recoverEmptyTurn(task, client, reprompt)
     if not task.get('expects'):
-        if _recoverEmptyTurn(task, client, reprompt):
-            return True
+        return False
     nudge = task_result.nudgeText(task)
     if nudge:
         store.repo.append_event(task, 'user', text=nudge,
