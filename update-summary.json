@@ -1,14 +1,12 @@
 {
-  "title": "巡检批 10：环境变量泄露防护 + MCP 节点/中枢校验对齐（拒收先于回执）",
+  "title": "巡检批 11：审批身份精确匹配（seq/permKey），续接重编号不再有歧义",
   "urgency": "normal",
   "restart": "full",
-  "summary": "13 时巡检 2 条反馈。① 8de9a61b（安全）：节点 default 放行 docker inspect --format Config.Env，DEV 容器环境变量进任务事件流。补敏感询问：docker inspect 全量/无 --format、docker inspect Config.Env、docker exec env/printenv、/proc/*/environ 一律 ask（压过 default/allowCommands）；脱敏补 TEACHER_INVITE_CODE 键名（SERVICE_SECRET/INTERNAL_TOKEN 原本已脱敏，实测仅邀请码漏项），已把 603f901b seq 14 旧事件整条脱敏。② de86124d：node MCP 多次返回成功回执，但 hub 异步拒收 risks 非字符串数组，工作项永远收不到结果。根因是 node 本地校验比 hub 弱。修复：node 在回执前做 hub 同级校验——summary/长度、commit/target 格式、tests 整数（拒 bool）、gates 仅 pass/fail、risks/questions/mustFix/suggest/evidence/unverified 必须字符串数组且限长；不合格直接 isError，不写 result.json/ring、不回执。",
+  "summary": "14 时巡检 1 条反馈。c4899f3e：续接后 ACP requestId 从小号重编号，与同一任务旧会话重复（requestId 13 同时对应旧 npm install 与新 test_honor），事件流两条 permission_request 无法区分，approve 有误批风险。修复：pending permission 保存事件 permKey；approve 接口可选带 seq 或 permKey，必须与当前挂起请求精确匹配，不匹配 409；旧 requestId-only 调用保持兼容。",
   "changes": [
-    "modules/task_policy_readonly.py：docker inspect 全量/Config.Env、/proc/*/environ 敏感询问；docker-exec 规则提前取精确标签",
-    "modules/sensitive_values.py：SECRET_ASSIGN_RE 增加 INVITE_CODE；旧泄露事件已脱敏",
-    "agent_node/mcp_submit.py：_checkArgs 与 hub task_result.validate 对齐；gates enum 收窄为 pass/fail",
-    "tests/test_node_security_policy.py + test_sensitive_values.py：环境变量命令/邀请码脱敏回归",
-    "tests/test_node_result_submit.py：非法参数回执前拒绝、不落盘不写 ring 回归"
+    "modules/task_permission.py：agent.perm 保存 permKey（seq 已有）",
+    "modules/tasks_api.py：approve 可选 seq/permKey 精确匹配，兼容 requestId-only",
+    "tests/test_permission_identity.py（新）：seq/permKey 正确/错误/旧调用兼容 3 例"
   ],
   "commits": []
 }

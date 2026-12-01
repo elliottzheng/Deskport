@@ -250,6 +250,7 @@ def handleAcpPermission(task, agent, params, requestId):
     with store.repo.lock:
         if agent.get('perm'):
             agent['perm']['seq'] = ev.get('seq')
+            agent['perm']['permKey'] = ev.get('permKey') or ''
     # L2 触发点（2026-11-15）：提问进主管收件箱并立即唤醒；其余审批按
     # 批次 A（A4-1）立刻上交主管（escalation 条目 + 立即唤醒，替换 P3 里
     # 同一位置的 notice——不要两条都写；主管自己的托管任务另由

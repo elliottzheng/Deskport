@@ -352,3 +352,4 @@ def test_queue_with_live_pending_delivers_only_after_permission(env, monkeypatch
     userSeq = min(e['seq'] for e in events
                   if e['type'] == 'user' and e.get('text') == '审批后再说')
     assert permSeq < userSeq, '先批完审批，再投排队消息'
+

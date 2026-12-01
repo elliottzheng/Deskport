@@ -976,6 +976,14 @@ def taskPermission(task, taskId):
         perm = agent.get('perm') if agent else None
         if not perm or perm.get('requestId') != requestId:
             return jsonify({'error': '授权请求已失效'}), 409
+        # 续接后 ACP requestId 会重编号：同一任务事件流可能有同号旧审批。
+        # 调用方可带事件 seq 或 permKey 精确点名；旧 requestId-only 调用兼容。
+        seq = data.get('seq')
+        permKey = data.get('permKey') or data.get('perm_key')
+        if seq is not None and str(perm.get('seq') or '') != str(seq):
+            return jsonify({'error': '授权请求已失效（seq 不匹配）'}), 409
+        if permKey and str(perm.get('permKey') or '') != str(permKey):
+            return jsonify({'error': '授权请求已失效（permKey 不匹配）'}), 409
         if deny:
             optionId = '__deny__'
         else:
