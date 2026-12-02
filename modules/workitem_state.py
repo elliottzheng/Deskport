@@ -144,7 +144,11 @@ def validateCreate(data):
     title = str(data.get('title') or '').strip()
     if len(title) > TITLE_MAX:
         errors['title'] = '标题超长（上限 %d 字）' % TITLE_MAX
+    if textio.hasSurrogates(title):
+        errors['title'] = '标题含无法编码的孤立代理字符；请用 UTF-8 重新提交'
     specPath = str(data.get('specPath') or '').strip()
+    if textio.hasSurrogates(specPath):
+        errors['specPath'] = '规格路径含无法编码的孤立代理字符；请用 UTF-8 重新提交'
     specText = str(data.get('specText') or '').strip()
     if bool(specPath) == bool(specText):
         errors['spec'] = 'specPath 与 specText 必须二选一（传文件路径或全文）'

@@ -109,6 +109,14 @@ def test_create_ok():
     assert clean['maxAttempts'] == 3
 
 
+def test_create_rejects_surrogate_title_and_path():
+    clean, errors = ws.validateCreate({
+        'title': '坏\udcae标题', 'specPath': 'E:/坏\udcae.md',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['a.py']})
+    assert 'title' in errors and 'specPath' in errors
+    assert clean['title'] == '坏\udcae标题'
+
+
 def test_create_rejects_same_models():
     """规格 §1/§5：verifyModel 必须与 implModel 不同，创建时校验。"""
     _clean, errors = ws.validateCreate({

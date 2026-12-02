@@ -85,6 +85,21 @@ def mainAdvance(env, filename='other.py', content='o = 1\n'):
 
 # ---------------------------------------------------------------- 必须修 1
 
+def test_decide_rejects_surrogate_text_without_state_change(env):
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    wi['state'] = workitem_state.NEEDS_JUDGMENT
+    wi['judgmentFrom'] = workitem_state.IMPLEMENTING
+    workitem_store.repo.save()
+    before = len(wi['history'])
+    payload, code = workitem_actions.decide(wid, 'continue', '坏\udcae文本')
+    assert code == 400, payload
+    after = workitem_store.repo.get(wid)
+    assert after['state'] == workitem_state.NEEDS_JUDGMENT
+    assert len(after['history']) == before
+    assert env.stub.messages == []
+
+
 def test_continue_from_integrating_restarts_job(env, monkeypatch):
     """重启残留的 integrating 经 continue 必须真正重新入队。"""
     wid = newWorkitem(env)

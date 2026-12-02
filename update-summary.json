@@ -1,13 +1,13 @@
 {
-  "title": "集成门禁超时支持项目级配置",
-  "urgency": "normal",
+  "title": "修复工作项写接口被非法 Unicode 拖垮",
+  "urgency": "critical",
   "restart": "web-only",
-  "summary": "新增项目级 gateTimeoutSec（60–7200 秒，默认 900），避免 course 这类正常门禁耗时接近 15 分钟的项目在并发负载下被固定 900 秒上限误判超时。course 将配置为 1500 秒。同项目集成仍由项目锁严格串行。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "修复 decision 文本含孤立代理字符时，工作项状态先在内存改变、落盘 json.dump 抛 UnicodeEncodeError 返回 500，并导致后续所有工作项写接口连锁 500 的问题。现在 decision/创建入口在变更前拒绝非法 Unicode，返回 400 且不改状态；web 重启从干净落盘 JSON 重建内存。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_projects.py：项目配置新增 gateTimeoutSec 校验与默认值",
-    "modules/workitem_integrate.py：集成门禁使用项目级超时",
-    "tests/test_workitem_api.py + test_workitem_integrate.py：配置 roundtrip 与超时传参回归",
-    "docs/agent-api.md：补充 gateTimeoutSec 说明"
+    "modules/workitem_actions.py：decision 文本代理字符校验，失败不改状态",
+    "modules/workitem_state.py：创建标题/规格路径代理字符校验",
+    "tests/test_workitem_state.py + test_workitem_rework.py：非法 Unicode 原子拒绝回归",
+    "docs/agent-api.md：补充 decision 非法 Unicode 口径"
   ],
   "commits": []
 }

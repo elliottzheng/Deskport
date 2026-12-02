@@ -9,7 +9,7 @@ kimiSessionId（会话在 kimi 侧持久），失败才新开会话附上下文�
 """
 import logging
 
-from modules import tasks_api, workitem_git, workitem_integrate
+from modules import tasks_api, workitem_git, workitem_integrate, textio
 from modules import workitem_prompts, workitem_state, workitem_store
 from modules import workitem_view
 from modules import tasks_store as store
@@ -179,6 +179,9 @@ def decide(wid, action, text='', target=''):
         if len(note) > 3900:
             return {'error': 'decision text 过长（%d 字，上限 3900）；'
                              '请拆分或精简后再提交' % len(note)}, 400
+        if textio.hasSurrogates(note):
+            return {'error': 'decision text 含无法编码的孤立代理字符；'
+                             '请用 UTF-8 重新提交'}, 400
         want = str(target or '').strip().lower()
         if want and want not in ('impl', 'verify'):
             return {'error': 'target 只能是 impl / verify'}, 400
