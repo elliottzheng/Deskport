@@ -124,7 +124,9 @@
                 </p>
                 <p class="empty-tip" v-if="!workItemsError && !workItems.length">
                     还没有工作项——派开发类活用右上角「新建」或技能包
-                    <code>deskport.py wi new …</code>。
+                    <code>deskport.py wi new …</code>；可先用
+                    <code>deskport.py wi suggest --project &lt;项目&gt; --kind impl</code>
+                    查看建议复用的前序会话。
                 </p>
                 <div class="cmd-wi-rows">
                     <div class="cmd-wi" v-for="row in workItemRows" :key="row.id"
@@ -171,6 +173,14 @@
                         </div>
                         <div class="cmd-wi-detail" v-if="row.open">
                             <p class="cmd-wi-detail-empty" v-if="!row.tasks.length">名下任务加载中…</p>
+                            <p v-if="row.detail && row.detail.implSessionSource">
+                                实施会话：{{ row.detail.implSessionSource.mode === 'fork' ? '复用 ' + row.detail.implSessionSource.workItemId : '新建' }}
+                                <span v-if="row.detail.implSessionSource.reason">· {{ row.detail.implSessionSource.reason }}</span>
+                            </p>
+                            <p v-if="row.detail && row.detail.verifySessionSource">
+                                验收会话：{{ row.detail.verifySessionSource.mode === 'fork' ? '复用 ' + row.detail.verifySessionSource.workItemId : '新建' }}
+                                <span v-if="row.detail.verifySessionSource.reason">· {{ row.detail.verifySessionSource.reason }}</span>
+                            </p>
                             <div class="cmd-wi-task" v-for="t in row.tasks" :key="t.id"
                                  @click="openTask(t.id)">
                                 <span class="cmd-dot" :class="'task-dot is-' + t.status"></span>

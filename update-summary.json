@@ -1,13 +1,15 @@
 {
-  "title": "修复工作项写接口被非法 Unicode 拖垮",
-  "urgency": "critical",
+  "title": "工作项支持显式复用前序会话",
+  "urgency": "normal",
   "restart": "web-only",
-  "summary": "修复 decision 文本含孤立代理字符时，工作项状态先在内存改变、落盘 json.dump 抛 UnicodeEncodeError 返回 500，并导致后续所有工作项写接口连锁 500 的问题。现在 decision/创建入口在变更前拒绝非法 Unicode，返回 400 且不改状态；web 重启从干净落盘 JSON 重建内存。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "工作项新增显式会话来源 implSessionFrom/verifySessionFrom，默认 fork 复用前序已集成工作项的实施/验收会话；来源不可用、不兼容或建任务失败时回落新会话并写 history。平台提供 session-suggestions 与 wi suggest 只推荐不自动复用，详情回显实际来源。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_actions.py：decision 文本代理字符校验，失败不改状态",
-    "modules/workitem_state.py：创建标题/规格路径代理字符校验",
-    "tests/test_workitem_state.py + test_workitem_rework.py：非法 Unicode 原子拒绝回归",
-    "docs/agent-api.md：补充 decision 非法 Unicode 口径"
+    "modules/workitem_sessions.py：来源解析、兼容校验、候选建议与历史回显",
+    "modules/workitem_core.py + workitem_setup.py：实施/验收首次建任务优先 fork，失败回落新会话",
+    "modules/workitem_api.py + workitem_view.py：建议接口与来源字段",
+    ".agents/skills/deskport/wi.py：wi suggest 与 --impl-session-from/--verify-session-from",
+    "frontend/tasks.html：推荐入口与详情来源展示",
+    "tests/test_workitem_sessions.py：复用、建议与回落回归"
   ],
   "commits": []
 }

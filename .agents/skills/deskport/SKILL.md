@@ -273,6 +273,7 @@ POST /api/tasks/<id>/cancel | /close              → 都返回 status；close �
 ```text
 python deskport.py wi new --project course --spec <执行点上仓库内的规格文件> --impl <实施模型> --verify <验收模型> --footprint <GLOB>... [--title "<标题>"] [--impl-effort 强度] [--verify-effort 强度]
 python deskport.py wi new --project course --spec-text -          # 规格全文走 stdin（仓库外规格/手写规格）
+python deskport.py wi suggest --project course --kind impl --model <实施模型>  # 只推荐，不自动复用
 python deskport.py wi ls                                   # 一行一个：阶段/attempt/verdict/在等谁
 python deskport.py wi show <工作项id>                       # 详情（含名下任务与集成日志尾部）
 python deskport.py wi decide <工作项id> continue|rework|integrate|cancel [--text "<说明/返工要点>"]
@@ -285,6 +286,9 @@ python deskport.py wi cancel <工作项id>                    # 取消（排队�
   不并行实施——后来者排队，`wi ls` 显示在等谁、共享什么；要强行并行加
   `--force-parallel`（记 history）。
 - `--verify` 必须与 `--impl` 不同（同一模型 = 同一种盲区，创建时校验）。
+- 会话复用是显式选项：`--impl-session-from <前序wi>` / `--verify-session-from <前序wi>`。
+  平台先用 `wi suggest` 推荐同项目、同执行点、已集成且会话可用的候选；只有显式指定来源才会
+  默认 fork 复用，来源不可用或不兼容时回落新会话并写 history，详情回显实际来源。
 - 规格两种传法（二选一）：`--spec <文件>` 或 `--spec-text <文本|->`（`-` 读
   stdin）。**远端项目**（node 不是 local）：仓库内的 `--spec` 路径服务端会经
   节点通道读回，照常用即可；仓库外的规格用 `--spec-text`。在 Git Bash 里跑

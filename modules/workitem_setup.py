@@ -9,7 +9,7 @@ import logging
 import os
 
 from modules import tasks_api, workitem_git, workitem_integrate
-from modules import task_effort, workitem_prompts, workitem_projects, workitem_state
+from modules import task_effort, workitem_prompts, workitem_projects, workitem_sessions, workitem_state
 from modules import workitem_store, workitem_view
 from modules import workitem_core as core
 
@@ -127,6 +127,8 @@ def create(data):
             'branch': branch, 'worktree': worktree,
             'implModel': clean['implModel'], 'verifyModel': clean['verifyModel'],
             'implEffort': implEffort, 'verifyEffort': verifyEffort,
+            'implSessionFrom': clean.get('implSessionFrom') or '',
+            'verifySessionFrom': clean.get('verifySessionFrom') or '',
             'maxAttempts': clean['maxAttempts'],
             'footprint': clean['footprint'],
             'forceParallel': clean['forceParallel'], 'tmpDir': tmpDir})
@@ -181,7 +183,7 @@ def _schedule(wi):
     if not int(wi.get('attempt') or 0):
         wi['attempt'] = 1
     core._save(wi)
-    return core._startImpl(wi, project) is not None
+    return core._startImpl(wi, project, reuseSession=True) is not None
 
 
 def _ensureVerify(wi, project, target, base):
@@ -248,16 +250,32 @@ def _ensureVerify(wi, project, target, base):
         return
     core._writeSpecCopy(verifyWorktree, wi.get('specPath') or '',
                         wi.get('specText') or '')
-    # 终态验收任务：先接回原会话；接回失败（在忙/会话丢了）才新开
+    # 终态验收任务：先接回原会话；接回失败（在忙/会话丢了）才新开。
+    # 首次验收还可显式复用前序工作项验收会话（默认 fork，失败回落新会话）。
     kimiId = ''
     if vtask is not None:
         kimiId = ((vtask.get('sessionId') or '').strip()
                   or (vtask.get('kimiSessionId') or '').strip())
     vid = ''
+    fallbackReason = ''
     if kimiId:
         vid = _createVerifyTask(
             wi, project, target, base, kimiSessionId=kimiId, quiet=True,
             prompt=workitem_prompts.reverifyMessage(target, base))
+    reuse = workitem_sessions.resolve(wi, 'verify') if vtask is None else None
+    if reuse and reuse.get('kimiSessionId'):
+        vid = _createVerifyTask(
+            wi, project, target, base,
+            kimiSessionId=reuse.get('kimiSessionId') or '', fork=True,
+            quiet=True)
+        if vid:
+            workitem_sessions.record(wi, 'verify', reuse, mode='fork')
+        else:
+            fallbackReason = '复用失败：建验收任务未成功；回落新会话'
+    if not vid and vtask is None:
+        workitem_sessions.record(
+            wi, 'verify', reuse or {'mode': 'new', 'reason': '未指定来源'},
+            mode='new', reason=fallbackReason or (reuse or {}).get('reason') or '')
     if not vid:
         vid = _createVerifyTask(wi, project, target, base)
     if not vid:
@@ -272,7 +290,7 @@ def _ensureVerify(wi, project, target, base):
 
 
 def _createVerifyTask(wi, project, target, base, kimiSessionId='', quiet=False,
-                      prompt=''):
+                      prompt='', fork=False):
     """建一张验收任务卡（expects=verify）。返回任务 id；失败转判断返回 ''。
 
     quiet=True（接回尝试）：失败不转判断，交还调用方决定是否新开。
@@ -298,7 +316,7 @@ def _createVerifyTask(wi, project, target, base, kimiSessionId='', quiet=False,
             'mode': 'default', 'policy': policy, 'expects': 'verify',
             'title': '%s · 验收' % (wi.get('title') or wi.get('id')),
             'workItemId': wi.get('id') or '',
-            'kimiSessionId': kimiSessionId, 'fork': False}, start=True)
+            'kimiSessionId': kimiSessionId, 'fork': fork}, start=True)
     if code >= 400:
         if not quiet:
             core._toJudgment(wi, '建验收任务失败（%s）：%s'

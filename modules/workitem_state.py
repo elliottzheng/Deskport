@@ -166,6 +166,17 @@ def validateCreate(data):
     verifyModel = _cleanModel(data.get('verifyModel'), 'verifyModel', errors)
     if implModel and verifyModel and implModel == verifyModel:
         errors['verifyModel'] = 'verifyModel 必须与 implModel 不同（同一模型 = 同一种盲区）'
+    sessionFrom = {}
+    for kind in ('impl', 'verify'):
+        key = '%sSessionFrom' % kind
+        value = str(data.get(key) or '').strip()
+        if value and (len(value) != 9 or not value.startswith('wi-')
+                      or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789'
+                             for c in value[3:])):
+            errors[key] = '%s 必须是前序工作项 id（wi-xxxxxx）' % key
+        if textio.hasSurrogates(value):
+            errors[key] = '%s 含无法编码的孤立代理字符' % key
+        sessionFrom[key] = value
     try:
         maxAttempts = int(data.get('maxAttempts') or MAX_ATTEMPTS_DEFAULT)
     except (TypeError, ValueError):
@@ -177,6 +188,7 @@ def validateCreate(data):
              'maxAttempts': maxAttempts,
              'footprint': _cleanFootprint(data.get('footprint'), errors),
              'forceParallel': bool(data.get('forceParallel'))}
+    clean.update(sessionFrom)
     return clean, errors
 
 

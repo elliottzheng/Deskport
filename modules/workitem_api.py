@@ -13,7 +13,7 @@ import logging
 from flask import Blueprint, g, jsonify, request
 
 from modules import events, workitem_actions, workitem_projects, workitem_setup
-from modules import workitem_view
+from modules import workitem_sessions, workitem_view
 
 blueprint = Blueprint('workitems', __name__)
 log = logging.getLogger('workitem-api')
@@ -66,6 +66,22 @@ def listWorkitems():
         states[item['state']] = states.get(item['state'], 0) + 1
     return jsonify({'workItems': items, 'count': len(items),
                     'byState': states})
+
+
+@blueprint.route('/api/workitems/session-suggestions', methods=['GET'])
+def sessionSuggestions():
+    projectId = str(request.args.get('projectId') or '').strip()
+    kind = str(request.args.get('kind') or 'impl').strip().lower()
+    if kind not in workitem_sessions.KINDS:
+        return jsonify({'error': 'kind 只能是 impl / verify'}), 400
+    if workitem_projects.repo.get(projectId) is None:
+        return jsonify({'error': '项目不存在: %s' % projectId}), 404
+    items = workitem_sessions.suggest(
+        projectId, kind, _boundLead(),
+        str(request.args.get('model') or '').strip(),
+        str(request.args.get('effort') or '').strip(),
+        request.args.get('limit') or 5)
+    return jsonify({'suggestions': items})
 
 
 @blueprint.route('/api/workitems/<wid>', methods=['GET'])

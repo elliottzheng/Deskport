@@ -15,7 +15,7 @@ from flask import g
 
 from modules import leads_inbox, leads_store, task_result, tasks_store as store
 from modules import tasks_api, workitem_git, workitem_prompts
-from modules import workitem_projects, workitem_state, workitem_store
+from modules import workitem_projects, workitem_sessions, workitem_state, workitem_store
 from modules import worklines_store
 
 log = logging.getLogger('workitem-core')
@@ -180,32 +180,55 @@ def _beginAttempt(wi):
 
 # ---------------------------------------------------------------- 建任务原语
 
-def _startImpl(wi, project, model='', prompt='', kimiSessionId='', fork=True):
+def _startImpl(wi, project, model='', prompt='', kimiSessionId='', fork=True,
+               reuseSession=False):
     """建实施任务（expects=impl，cwd=worktree，策略=项目写边界）。
 
+    reuseSession=True 仅用于工作项首次放行：解析显式来源并优先 fork，
+    复用失败回落新会话；其他换手/接回路径保持原行为。
     返回 payload；建卡失败（主管停用、节点不存在等）转 needs_judgment 并
     返回 None——调用方据此止损。
     """
+    reuse = workitem_sessions.resolve(wi, 'impl') if reuseSession else None
+    if reuseSession and reuse is None:
+        reuse = {'mode': 'new', 'reason': '未指定来源'}
+    reuseId = (reuse or {}).get('kimiSessionId') or ''
+    data = {
+        'prompt': prompt or workitem_prompts.implPrompt(
+            wi, project, workitem_prompts.specRef(
+                wi.get('worktree') or '', wi.get('specPath') or '',
+                wi.get('specText') or '')[0]),
+        'node': project.get('node') or 'local',
+        'cwd': wi.get('worktree') or '',
+        'model': model or wi.get('implModel') or '',
+        'effort': wi.get('implEffort') or '',
+        'mode': 'default',
+        'policy': project.get('policy') or {},
+        'expects': 'impl',
+        'title': '%s · 实施' % (wi.get('title') or wi.get('id')),
+        'workItemId': wi.get('id') or '',
+        'kimiSessionId': kimiSessionId, 'fork': fork}
+    if reuseId:
+        data['kimiSessionId'] = reuseId
+        data['fork'] = True
+    fallbackReason = ''
     with _taskCtx(wi.get('lead') or ''):
-        payload, code = tasks_api.createTaskResponse({
-            'prompt': prompt or workitem_prompts.implPrompt(
-                wi, project, workitem_prompts.specRef(
-                    wi.get('worktree') or '', wi.get('specPath') or '',
-                    wi.get('specText') or '')[0]),
-            'node': project.get('node') or 'local',
-            'cwd': wi.get('worktree') or '',
-            'model': model or wi.get('implModel') or '',
-            'effort': wi.get('implEffort') or '',
-            'mode': 'default',
-            'policy': project.get('policy') or {},
-            'expects': 'impl',
-            'title': '%s · 实施' % (wi.get('title') or wi.get('id')),
-            'workItemId': wi.get('id') or '',
-            'kimiSessionId': kimiSessionId, 'fork': fork}, start=True)
+        payload, code = tasks_api.createTaskResponse(data, start=True)
+        if code >= 400 and reuseId:
+            fallbackReason = '复用失败：%s；回落新会话' % (
+                (payload or {}).get('error') or code)
+            data.pop('kimiSessionId', None)
+            data.pop('fork', None)
+            payload, code = tasks_api.createTaskResponse(data, start=True)
     if code >= 400:
         _toJudgment(wi, '建实施任务失败（%s）：%s'
                     % (code, (payload or {}).get('error') or ''))
         return None
+    if reuseSession:
+        workitem_sessions.record(
+            wi, 'impl', reuse,
+            mode='fork' if reuseId and not fallbackReason else 'new',
+            reason=fallbackReason or (reuse or {}).get('reason') or '')
     oldImpl = wi.get('implTask') or ''
     wi['implTask'] = (payload.get('task') or {}).get('id') or ''
     if (wi.get('state') or '') == workitem_state.INTEGRATING:

@@ -55,6 +55,8 @@ def blank():
         'specPath': '', 'specText': '',
         'branch': '', 'worktree': '',
         'implModel': '', 'verifyModel': '',
+        'implSessionFrom': '', 'verifySessionFrom': '',
+        'implSessionSource': {}, 'verifySessionSource': {},
         'state': workitem_state.QUEUED, 'attempt': 0,
         'maxAttempts': workitem_state.MAX_ATTEMPTS_DEFAULT,
         'implTask': '', 'verifyTasks': [],

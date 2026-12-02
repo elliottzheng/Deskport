@@ -9,6 +9,7 @@ deskport.py（`python deskport.py wi ...` 转到这里），复用同一个 Desk
 import argparse
 import json
 import sys
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -90,6 +91,18 @@ def main(argv=None):
                    help="预计改动的文件/目录（glob，至少一项；用于防冲突调度）")
     p.add_argument("--force-parallel", action="store_true",
                    help="足迹相交也并行（记 history）")
+    p.add_argument("--impl-session-from", metavar="WI",
+                   help="显式复用前序工作项的实施会话（默认 fork；失败回落新会话）")
+    p.add_argument("--verify-session-from", metavar="WI",
+                   help="显式复用前序工作项的验收会话（默认 fork；失败回落新会话）")
+
+    p = sub.add_parser("suggest", help="推荐可复用的前序工作项会话（不自动复用）")
+    p.add_argument("--project", required=True, help="项目 id")
+    p.add_argument("--kind", choices=["impl", "verify"], default="impl",
+                   help="推荐实施/验收会话")
+    p.add_argument("--model", help="目标模型（只推荐兼容模型）")
+    p.add_argument("--effort", help="目标 effort（只推荐兼容强度）")
+    p.add_argument("--limit", type=int, default=5, help="候选数量（1–10）")
 
     sub.add_parser("ls", help="列工作项（一行一个）")
 
@@ -110,6 +123,22 @@ def main(argv=None):
     a = ap.parse_args(argv)
     dp = _client(a)
     try:
+        if a.wi_cmd == "suggest":
+            query = "?projectId=%s&kind=%s&limit=%d" % (
+                a.project, a.kind, a.limit)
+            if a.model:
+                query += "&model=" + urllib.parse.quote(a.model)
+            if a.effort:
+                query += "&effort=" + urllib.parse.quote(a.effort)
+            rows = _request(dp, "GET", "/api/workitems/session-suggestions" + query).get("suggestions") or []
+            if not rows:
+                print("没有可复用的前序会话。")
+            for row in rows:
+                print("%s  %-28s %s · %s · %s" % (
+                    row.get("workItemId"), (row.get("title") or "")[:28],
+                    row.get("mode"), row.get("model") or "?",
+                    row.get("reason") or ""))
+            return 0
         if a.wi_cmd == "new":
             if bool(a.spec) == bool(a.spec_text):
                 print("错误：--spec 与 --spec-text 必须二选一（远端项目/仓库外规格用 --spec-text，- 读 stdin）",
@@ -120,7 +149,9 @@ def main(argv=None):
                     "implEffort": a.impl_effort or "",
                     "verifyEffort": a.verify_effort or "",
                     "footprint": a.footprint,
-                    "forceParallel": a.force_parallel}
+                    "forceParallel": a.force_parallel,
+                    "implSessionFrom": a.impl_session_from or "",
+                    "verifySessionFrom": a.verify_session_from or ""}
             if a.spec_text:
                 body["specText"] = (_readStdinUtf8() if a.spec_text == "-"
                                     else a.spec_text)
@@ -146,6 +177,12 @@ def main(argv=None):
             if w.get("state") == "queued":
                 print("已排队：等 %s（共享 %s）"
                       % (w.get("queuedFor") or "?", "、".join(w.get("queuedShare") or [])))
+            for kind, label in (("impl", "实施"), ("verify", "验收")):
+                src = w.get("%sSessionSource" % kind) or {}
+                if src:
+                    print("%s会话：%s%s" % (
+                        label, src.get("mode") or "new",
+                        ("（来源 %s）" % src.get("workItemId")) if src.get("workItemId") else ""))
             return 0
         if a.wi_cmd == "ls":
             for w in _request(dp, "GET", "/api/workitems").get("workItems") or []:
