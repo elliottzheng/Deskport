@@ -151,6 +151,8 @@ def _defaultTitle(clean):
 
 def _schedule(wi):
     """足迹有交集的在跑工作项 → queued；无交集（或主管显式并行）→ 开工。"""
+    project = core._project(wi)
+    shared_files = project.get('sharedFiles') or []
     blockers, share = [], []
     for other in workitem_store.repo.list():
         if other.get('id') == wi.get('id') or other.get('state') not in (
@@ -160,7 +162,7 @@ def _schedule(wi):
             continue
         hit = [p for p in (wi.get('footprint') or [])
                for q in (other.get('footprint') or [])
-               if workitem_state.footprintsIntersect(p, q)]
+               if workitem_state.footprintsIntersect(p, q, shared_files)]
         if hit:
             blockers.append(other)
             share.extend(hit)
@@ -179,7 +181,7 @@ def _schedule(wi):
     if not int(wi.get('attempt') or 0):
         wi['attempt'] = 1
     core._save(wi)
-    return core._startImpl(wi, core._project(wi)) is not None
+    return core._startImpl(wi, project) is not None
 
 
 def _ensureVerify(wi, project, target, base):

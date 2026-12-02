@@ -572,6 +572,17 @@ def test_model_effective_recorded(env, monkeypatch):
     assert t['model'] == 'm1' and t['modelEffective'] == 'm1'
 
 
+def test_effort_recorded_in_task_summary(env):
+    """任务摘要必须回显 effort，避免调用方误判未生效。"""
+    resp = create(env, {'prompt': 'x', 'model': 'm1', 'effort': 'high'})
+    assert resp.status_code == 202
+    tid = resp.get_json()['task']['id']
+    detail = env.client.get('/api/tasks/%s' % tid, headers=H).get_json()['task']
+    assert detail['effort'] == 'high'
+    listed = env.client.get('/api/tasks', headers=H).get_json()['tasks']
+    assert next(t for t in listed if t['id'] == tid)['effort'] == 'high'
+
+
 def test_federation_member_models_discovered(monkeypatch):
     """第三轮反馈 §3：成员模型经其 nodes 接口自动发现（不再只看声明）。"""
     import modules.agent_nodes as nodesMod
@@ -583,9 +594,12 @@ def test_federation_member_models_discovered(monkeypatch):
          'token': 't', 'terminal': True, 'apps': [], 'models': [], 'model': ''}])
 
     def fakeMemberCall(member, method, path, payload=None, timeout=20):
-        assert method == 'GET' and path == '/api/tasks/nodes'
-        return 200, {'nodes': [{'name': 'local', 'models': ['m-b'],
-                                'defaultModel': 'm-b', 'modelSelectable': True}]}
+        assert method == 'GET'
+        if path == '/api/tasks/nodes':
+            return 200, {'nodes': [{'name': 'local', 'kind': 'local'}]}
+        assert path == '/api/tasks/nodes/local/health'
+        return 200, {'models': ['m-b'], 'defaultModel': 'm-b',
+                     'modelSelectable': True}
     monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
     nodesMod._refreshHealthModels()
     cached = nodesMod._healthModelsCached(maxAgeSec=9999)

@@ -430,7 +430,7 @@ class TaskRepository:
             'owner': task.get('owner') or '',
             'lead': task.get('lead') or '',   # 批次 Q：派活的主管（老任务没有这个键时为 ''）
             'node': task_node.of(task),
-            'model': task.get('model') or '',
+            'model': task.get('model') or '', 'effort': task.get('effort') or '',
             'modelEffective': task.get('modelEffective') or '',
             'kimiSessionId': task.get('kimiSessionId') or '',
             'kimiSessionFork': bool(task.get('kimiSessionFork')),
@@ -466,7 +466,7 @@ class TaskRepository:
             'error': task.get('error', ''),
             'sessionId': task.get('sessionId') or '',
             'mode': task.get('mode') or 'auto',
-            'model': task.get('model') or '',
+            'model': task.get('model') or '', 'effort': task.get('effort') or '',
             'modelEffective': task.get('modelEffective') or '',
             'kimiSessionId': task.get('kimiSessionId') or '',
             'kimiSessionFork': bool(task.get('kimiSessionFork')),

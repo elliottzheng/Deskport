@@ -1,12 +1,12 @@
 {
-  "title": "巡检批 13：返工要点不截断 + 空轮不消耗结果追发",
+  "title": "修复集成残留 continue 不重新入队",
   "urgency": "normal",
-  "restart": "full",
-  "summary": "22 时巡检 2 条反馈。① df03d385：主管 decision(rework) 文本约 2600 字被 decide() 静默截成 800 字，必改 2/3 整段丢失，实施方漏修后自动集成。修复：不再截断；超过 3900 字明确 400 让主管拆分/精简；转发消息注明原文长度。② 4754f80a：验收任务连续两轮 0 工具 0 文本空转，平台把空轮计入 submit_result 追发，最终 result_missing。修复：空轮优先走既有空轮自动恢复（连续 2 轮触发唤醒，最多 2 次），不消耗结果追发次数；状态事件记录 stopReason，便于区分供应商空响应/超时。",
+  "restart": "web-only",
+  "summary": "修复工作项在服务重启后进入 needs_judgment、judgmentFrom=integrating 时，主管 continue 只把状态改回 integrating 却没有启动集成作业的问题。现在该路径会重新启动集成线程；当前卡住的 R05 会在 web 重启恢复后重新入队。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_actions.py：decision text 不截断，超长明确 400；返工消息注明原文长度",
-    "modules/task_turn_guard.py：lastTurn 记录 stopReason；空轮优先恢复且不计结果追发",
-    "tests/test_workitem_rework.py + test_task_empty_wake.py：长文本完整转发/超长报错/空轮追发优先级回归"
+    "modules/workitem_actions.py：continue 回到 integrating 时重新启动集成作业",
+    "tests/test_workitem_rework.py：覆盖集成残留 continue 真正重新入队",
+    "docs/agent-api.md：补充集成残留继续语义"
   ],
   "commits": []
 }

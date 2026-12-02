@@ -194,13 +194,22 @@ def decide(wid, action, text='', target=''):
             return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
         if action == 'continue':
             frm = wi.get('judgmentFrom') or workitem_state.IMPLEMENTING
+            dest = frm
+            if want == 'impl':
+                dest = workitem_state.IMPLEMENTING
+            elif want == 'verify':
+                dest = workitem_state.VERIFYING
             err = workitem_state.transition(
-                wi, frm, '主管决定继续：%s' % note[:120])
+                wi, dest, '主管决定继续：%s' % note[:120])
             core._save(wi)
             if err:
                 return {'error': err}, 409
-            toVerify = (want == 'verify') if want \
-                else frm == workitem_state.VERIFYING
+            if dest == workitem_state.INTEGRATING:
+                workitem_integrate.start(wi['id'], core._project(wi),
+                                         wi.get('branch') or '',
+                                         _integrationDone)
+                return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
+            toVerify = dest == workitem_state.VERIFYING
             who = core._verifyTask(wi) if toVerify else core._implTask(wi)
             if note and who is not None:
                 _sendToTask(who, wi, '【主管说明】%s' % note, '主管放行',

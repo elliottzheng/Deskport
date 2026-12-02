@@ -227,12 +227,13 @@ def _closeOutSafe(wi):
 def _notifyIntegrated(wi, commit):
     """§2b 集成后通知：足迹有交集、正在实施的工作项收到"提交前先 merge main"。"""
     mine = wi.get('footprintActual') or wi.get('footprint') or []
+    shared_files = (core._project(wi) or {}).get('sharedFiles') or []
     for other in workitem_store.repo.list():
         if other.get('id') == wi.get('id') \
                 or other.get('state') != workitem_state.IMPLEMENTING \
                 or other.get('projectId') != wi.get('projectId'):
             continue
-        if not any(workitem_state.footprintsIntersect(p, q)
+        if not any(workitem_state.footprintsIntersect(p, q, shared_files)
                    for p in mine for q in (other.get('footprint') or [])):
             continue
         task = core._implTask(other)

@@ -44,6 +44,7 @@ class TaskSummary(TypedDict):
     sessionId: str
     mode: str
     model: str
+    effort: str
     modelEffective: str
     kimiSessionId: str
     kimiSessionFork: bool

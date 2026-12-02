@@ -114,6 +114,12 @@ def _jobBody(wid, project, branch, done):
     try:
         workitem_store.appendLog(wid, '\n########## 集成开始 %s ##########'
                                  % time.strftime('%F %T'))
+        clean, detail = workitem_git.cleanupStaleMerge(repo, branch)
+        if not clean:
+            done(wid, 'rework', {'step': 'merge-cleanup', 'out': detail})
+            return
+        if detail:
+            workitem_store.appendLog(wid, detail)
         ok, out = workitem_git.mergeNoCommit(repo, branch)
         if not ok:
             workitem_git.mergeAbort(repo)

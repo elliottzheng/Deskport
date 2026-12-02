@@ -18,7 +18,7 @@ import urllib.request
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import node_path
+from modules import federation_node_health, node_path
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 log = logging.getLogger('federation-tasks')
@@ -32,7 +32,7 @@ blueprint = Blueprint('federation_tasks', __name__)
 
 @blueprint.route('/api/tasks/nodes')
 def nodesList():
-    from modules.agent_nodes import nodeModelsFor
+    from modules.agent_nodes import nodeModelEffortsMap, nodeModelsFor
     # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
@@ -43,6 +43,7 @@ def nodesList():
         item = {'name': name, 'via': via, 'kind': kind,
                 'models': models, 'defaultModel': defaultModel,
                 'modelSelectable': bool(models or defaultModel),
+                'modelEfforts': nodeModelEffortsMap(name),
                 'os': plat['os'], 'shells': plat['shells'],
                 'cwdRoots': plat['cwdRoots']}
         if plat['defaultCwd']:
@@ -94,12 +95,10 @@ def nodeHealth(name):
     if member is None:
         return jsonify({'error': '节点不存在'}), 404
     try:
-        status, data = _memberCall(member, 'GET', '/health', timeout=8)
+        status, data = federation_node_health.fetchLocalHealth(member, _memberCall)
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)[:200]})
-    if status != 200:
-        return jsonify({'ok': False, 'error': 'HTTP %s' % status})
-    return jsonify({'ok': True, 'kind': 'federation'})
+    return jsonify(data), status
 
 
 def findNode(name):

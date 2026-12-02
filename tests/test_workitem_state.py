@@ -196,6 +196,14 @@ def test_footprint_normalizes_backslash():
     assert ws.footprintsIntersect('modules\\*.py', 'modules/workitem_*.py')
 
 
+def test_shared_files_are_excluded_from_footprint_conflicts():
+    shared = ['homework/tests/registry.json']
+    assert not ws.footprintsIntersect('homework/tests/registry.json',
+                                      'homework/tests/registry.json', shared)
+    assert ws.footprintsIntersect('homework/tests/*',
+                                  'homework/tests/test_*.py', shared)
+
+
 # ---------------------------------------------------------------- 后续批次接口
 
 def test_start_release_signature_only():

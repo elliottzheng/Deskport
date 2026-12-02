@@ -112,6 +112,21 @@ def test_create_list_detail_web_session(env):
     assert env.fresh.get('/api/workitems').status_code == 401
 
 
+def test_workitem_effort_fields_and_task_summary(env):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': 'effort', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2',
+        'implEffort': 'high', 'verifyEffort': 'max', 'footprint': ['*.py']})
+    assert resp.status_code == 201, resp.get_json()
+    wi = resp.get_json()['workItem']
+    assert wi['implEffort'] == 'high' and wi['verifyEffort'] == 'max'
+    assert env.stub.created[0]['effort'] == 'high'
+    detail = call(env, 'get', '/api/workitems/%s' % wi['id']).get_json()['workItem']
+    assert detail['tasks'][0]['effort'] == 'high'
+
+
 def test_lead_token_sees_only_own(env):
     login(env.client)
     token, leadId = newLeadToken(env)
@@ -330,3 +345,52 @@ def test_decision_continue_target_routes_note(env, monkeypatch):
                 {'action': 'continue', 'target': 'impl', 'text': '按 A 方案'})
     assert resp.status_code == 200, resp.get_json()
     assert workitem_store.repo.get(wid)['state'] == workitem_state.IMPLEMENTING
+
+
+def test_decision_continue_target_impl_from_integrating(env, monkeypatch):
+    """集成失败后 target=impl 必须回实施流，不能重跑同一失败集成。"""
+    login(env.client)
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    wi['state'] = workitem_state.NEEDS_JUDGMENT
+    wi['judgmentFrom'] = workitem_state.INTEGRATING
+    workitem_store.repo.save()
+    from modules import workitem_integrate
+    monkeypatch.setattr(workitem_integrate, 'start',
+                        lambda *a, **k: pytest.fail('target=impl 不该重跑集成'))
+    resp = call(env, 'post', '/api/workitems/%s/decision' % wid,
+                {'action': 'continue', 'target': 'impl', 'text': '回实施修门禁'})
+    assert resp.status_code == 200, resp.get_json()
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.IMPLEMENTING
+    assert any('回实施修门禁' in m[1] for m in env.stub.messages)
+
+
+def test_shared_files_do_not_serialize_workitems(env):
+    """项目共享登记文件不参与足迹互斥，避免 registry.json 串行所有工作项。"""
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    project = workitem_projects.repo.get('p1')
+    project['sharedFiles'] = ['homework/tests/registry.json']
+    workitem_projects.repo.put(project)
+    body = {'projectId': 'p1', 'specText': 'x', 'implModel': 'm1',
+            'verifyModel': 'm2', 'footprint': ['homework/tests/registry.json']}
+    first = call(env, 'post', '/api/workitems', dict(body, title='甲'))
+    second = call(env, 'post', '/api/workitems', dict(body, title='乙'))
+    assert first.status_code == 201, first.get_json()
+    assert second.status_code == 201, second.get_json()
+    assert workitem_store.repo.get(first.get_json()['workItem']['id'])['state'] \
+        == workitem_state.IMPLEMENTING
+    assert workitem_store.repo.get(second.get_json()['workItem']['id'])['state'] \
+        == workitem_state.IMPLEMENTING
+
+
+def test_project_shared_files_roundtrip(env):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    project = workitem_projects.repo.get('p1')
+    project['sharedFiles'] = ['homework/tests/registry.json']
+    resp = call(env, 'post', '/api/settings/projects', project)
+    assert resp.status_code == 200, resp.get_json()
+    listed = call(env, 'get', '/api/settings/projects').get_json()['projects']
+    assert next(p for p in listed if p['id'] == 'p1')['sharedFiles'] \
+        == ['homework/tests/registry.json']

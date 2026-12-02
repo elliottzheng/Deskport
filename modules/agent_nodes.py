@@ -78,19 +78,17 @@ def _refreshHealthModels(rounds=8, interval=5):
                 result[node['name']] = node_path.platformEntry(data)
         for member in members:
             try:
+                from modules.federation_node_health import fetchLocalHealth
                 from modules.tasks_federation import _memberCall
-                status, data = _memberCall(member, 'GET', '/api/tasks/nodes',
-                                           timeout=8)
+                status, data = fetchLocalHealth(member, _memberCall)
             except Exception:
                 continue
             if status == 200 and isinstance(data, dict):
-                own = next((n for n in data.get('nodes') or []
-                            if n.get('name') == 'local'), None)
-                if own and (own.get('models') or own.get('defaultModel')
-                            or own.get('os') or own.get('cwdRoots')):
-                    result[member['name']] = node_path.platformEntry(own)
+                result[member['name']] = node_path.platformEntry(data)
         with _healthModelsLock:
-            _healthModels['data'] = result
+            merged = dict(_healthModels.get('data') or {})
+            merged.update(result)
+            _healthModels['data'] = merged
             _healthModels['at'] = time.monotonic()
         if len(result) >= len(targets) + len(members):
             break
@@ -123,10 +121,13 @@ def nodeModelsFor(name, entry=None):
     return [], ''
 
 
+def nodeModelEffortsMap(name):
+    return dict(_healthModelsCached().get(name or '', {}).get('modelEfforts') or {})
+
+
 def nodeModelEfforts(name, model):
     """执行点上报的某模型可选 effort 列表；node 未上报返回 []（视为未知）。"""
-    cached = _healthModelsCached().get(name or '', {})
-    return list((cached.get('modelEfforts') or {}).get(model or '') or [])
+    return list(nodeModelEffortsMap(name).get(model or '') or [])
 
 
 def shutdownNodeSession(nodeName, sessionId):

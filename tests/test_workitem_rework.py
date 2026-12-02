@@ -85,6 +85,25 @@ def mainAdvance(env, filename='other.py', content='o = 1\n'):
 
 # ---------------------------------------------------------------- 必须修 1
 
+def test_continue_from_integrating_restarts_job(env, monkeypatch):
+    """重启残留的 integrating 经 continue 必须真正重新入队。"""
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    wi['state'] = workitem_state.NEEDS_JUDGMENT
+    wi['judgmentFrom'] = workitem_state.INTEGRATING
+    workitem_store.repo.save()
+    from modules import workitem_integrate
+    calls = []
+    monkeypatch.setattr(workitem_integrate, 'start',
+                        lambda *a, **k: calls.append((a, k)))
+    payload, code = workitem_actions.decide(wid, 'continue', '主仓已核对，重新集成')
+    assert code == 200, payload
+    assert workitem_store.repo.get(wid)['state'] == workitem_state.INTEGRATING
+    assert len(calls) == 1
+    assert calls[0][0][0] == wid
+    assert env.stub.messages == []
+
+
 def test_verify_target_includes_main_after_sync(env):
     """§2b：验收对象是"已含最新 main 的提交"——同步后的 worktree 新 HEAD。"""
     wid = newWorkitem(env)
@@ -109,6 +128,48 @@ def test_verify_target_includes_main_after_sync(env):
     delivered = (wi.get('lastImplResult') or {}).get('commit')
     assert delivered and workitem_git.isAncestor(
         repo_path(env), delivered, target['target'])
+
+
+def test_verify_target_uses_head_when_submitted_commit_is_stale(env):
+    """返工后旧交付 commit 仍是 HEAD 祖先时，验收必须以当前 HEAD 为准。"""
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    first = implDelivers(env, wi, env.stub)
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    verdictOf(env, wi, 'rework', ['改它'])
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    second = implDelivers(env, wi, env.stub, content='x = 2\n')
+    task = env.repo.get(wi['implTask'])
+    task['result']['commit'] = first
+    env.repo.save()
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    assert wi['state'] == workitem_state.VERIFYING
+    target = wi['verifyMeta'][wi['verifyTasks'][-1]]['target']
+    assert target != first
+    assert workitem_git.isAncestor(repo_path(env), second, target)
+
+
+def test_verify_rejects_submitted_commit_not_in_head_history(env):
+    """交付 commit 不在当前 HEAD 历史时 fail-closed，不能继续验旧版本。"""
+    wid = newWorkitem(env)
+    wi = workitem_store.repo.get(wid)
+    implDelivers(env, wi, env.stub)
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    verdictOf(env, wi, 'rework', ['改它'])
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    implDelivers(env, wi, env.stub, content='x = 3\n')
+    task = env.repo.get(wi['implTask'])
+    task['result']['commit'] = '0' * 40
+    env.repo.save()
+    workitem_pipeline.tick()
+    wi = workitem_store.repo.get(wid)
+    assert wi['state'] == workitem_state.NEEDS_JUDGMENT
+    assert '不在当前工作树 HEAD' in wi.get('judgmentReason', '')
 
 
 # ---------------------------------------------------------------- 必须修 2

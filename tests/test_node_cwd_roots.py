@@ -231,9 +231,11 @@ def test_federation_member_cwd_roots_from_its_nodes_list(monkeypatch):
          'terminal': True, 'apps': [], 'models': [], 'model': ''}])
 
     def fakeMemberCall(member, method, path, payload=None, timeout=20):
-        assert method == 'GET' and path == '/api/tasks/nodes'
-        return 200, {'nodes': [{'name': 'local', 'os': 'windows',
-                                'cwdRoots': [r'D:\work']}]}
+        assert method == 'GET'
+        if path == '/api/tasks/nodes':
+            return 200, {'nodes': [{'name': 'local', 'kind': 'local'}]}
+        assert path == '/api/tasks/nodes/local/health'
+        return 200, {'os': 'windows', 'cwdRoots': [r'D:\work']}
     monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
     nodesMod._refreshHealthModels(rounds=1)
     assert node_path.nodeCwdRoots('win4710') == [r'D:\work']

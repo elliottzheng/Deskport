@@ -26,9 +26,24 @@ def recover():
         if _adoptTasks(wi):
             adopted += 1
         if (wi.get('state') or '') == workitem_state.INTEGRATING:
-            # 集成作业线程没了：合并可能已提交也可能没有——不猜，交主管
+            # 集成作业线程没了：合并可能已提交也可能没有——不猜，交主管。
+            # 若 MERGE_HEAD 明确属于本工作项分支，先清掉残留合并，避免后续
+            # 所有集成都撞 "You have not concluded your merge"。
+            detail = ''
+            project = core._project(wi)
+            if project and project.get('repoPath'):
+                try:
+                    ok, msg = core.cleanupStaleMerge(
+                        project, wi.get('branch') or '')
+                    if msg:
+                        detail = '；%s' % msg
+                    if not ok:
+                        detail += '（自动清理失败，请主管核对）'
+                except Exception as e:
+                    detail = '；残留合并自动清理异常：%s' % str(e)[:160]
             if core._toJudgment(wi, '服务重启时集成作业在飞，请主管判断'
-                                    '（continue=重新集成，主仓工作树请先核对）'):
+                                    '（continue=重新集成，主仓工作树请先核对）'
+                                    + detail):
                 judged += 1
     if adopted or judged:
         workitem_store.repo.save()

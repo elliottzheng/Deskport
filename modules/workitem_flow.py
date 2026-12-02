@@ -30,10 +30,23 @@ def processImplResult(wi, task):
                          frm=workitem_state.IMPLEMENTING)
         return
     worktree = wi.get('worktree') or ''
-    target = (res.get('commit') or '').strip() or workitem_git.head(worktree)
+    head = workitem_git.head(worktree)
+    submitted = (res.get('commit') or '').strip()
+    if head and submitted and submitted != head and not workitem_git.isAncestor(
+            project.get('repoPath') or '', submitted, head):
+        core._toJudgment(wi, '实施交付提交 %s 不在当前工作树 HEAD %s 的历史中，'
+                         '可能交付了旧提交或工作树被重置；平台暂停验收，请主管核对。'
+                         % (submitted[:12], head[:12]),
+                         frm=workitem_state.IMPLEMENTING)
+        return
+    target = head or submitted
     if not target:
         core._toJudgment(wi, '实施结果没有 commit，且工作树读不到 HEAD')
         return
+    if head and submitted and submitted != head:
+        core.taskStatus(
+            task, '实施交付提交 %s 不是当前分支 HEAD，验收以 %s 为准'
+            % (submitted[:12], head[:12]))
     # 足迹校正（§2b）：用实际 diff 更新声明
     base = workitem_git.mergeBase(project.get('repoPath') or '',
                                   project.get('mainBranch') or 'main', target)
@@ -78,6 +91,7 @@ def processImplResult(wi, task):
             project.get('mainBranch') or 'main', target)
         if freshBase:
             base = freshBase
+    wi['lastImplCommit'] = target
     workitem_setup._ensureVerify(wi, project, target, base)
 
 

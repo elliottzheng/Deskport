@@ -226,14 +226,98 @@ def test_federation_member_platform_from_its_nodes_list(monkeypatch):
          'terminal': True, 'apps': [], 'models': [], 'model': ''}])
 
     def fakeMemberCall(member, method, path, payload=None, timeout=20):
-        assert method == 'GET' and path == '/api/tasks/nodes'
-        return 200, {'nodes': [{'name': 'local', 'os': 'windows',
-                                'shells': ['bash', 'powershell', 'pwsh'],
-                                'defaultCwd': 'D:\\work'}]}
+        assert method == 'GET'
+        if path == '/api/tasks/nodes':
+            return 200, {'nodes': [{'name': 'local', 'kind': 'local'}]}
+        assert path == '/api/tasks/nodes/local/health'
+        return 200, {'os': 'windows', 'shells': ['bash', 'powershell', 'pwsh'],
+                     'defaultCwd': 'D:\\work'}
     monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
     nodesMod._refreshHealthModels(rounds=1)
     assert node_path.nodeOs('win4710') == 'windows'
     assert node_path.nodeDefaultCwd('win4710') == 'D:\\work'
+
+
+def test_federation_member_model_efforts_from_its_nodes_list(monkeypatch):
+    """联邦成员的 modelEfforts 经它自己 nodes 接口进入中枢缓存。"""
+    import modules.tasks_federation as fedMod
+    monkeypatch.setattr(nodesMod, '_healthModels',
+                        {'at': time.monotonic(), 'data': {}})
+    monkeypatch.setattr(nodesMod.config, 'getAgentNodes', lambda: [])
+    monkeypatch.setattr(nodesMod.config, 'getLocalAgentNode', lambda: None)
+    monkeypatch.setattr(nodesMod.config, 'getRemotes', lambda: [
+        {'id': 'win4710', 'name': 'win4710', 'base': 'http://x', 'token': 't',
+         'terminal': True, 'apps': [], 'models': [], 'model': ''}])
+
+    def fakeMemberCall(member, method, path, payload=None, timeout=20):
+        assert method == 'GET'
+        if path == '/api/tasks/nodes':
+            return 200, {'nodes': [{'name': 'local', 'kind': 'local'}]}
+        assert path == '/api/tasks/nodes/local/health'
+        return 200, {'models': ['step-5'], 'defaultModel': 'step-5',
+                     'modelEfforts': {'step-5': ['low', 'high', 'max']}}
+    monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
+    nodesMod._refreshHealthModels(rounds=1)
+    assert nodesMod.nodeModelEfforts('win4710', 'step-5') == ['low', 'high', 'max']
+
+
+def test_failed_refresh_preserves_last_known_member_capabilities(monkeypatch):
+    """联邦健康探测失败时保留上次已知能力，不让 effort 选项时有时无。"""
+    import modules.tasks_federation as fedMod
+    monkeypatch.setattr(nodesMod, '_healthModels', {
+        'at': 0.0, 'data': {'win4710': {
+            'models': ['step-5'], 'default': 'step-5',
+            'modelEfforts': {'step-5': ['low', 'high', 'max']}}}})
+    monkeypatch.setattr(nodesMod.config, 'getAgentNodes', lambda: [])
+    monkeypatch.setattr(nodesMod.config, 'getLocalAgentNode', lambda: None)
+    monkeypatch.setattr(nodesMod.config, 'getRemotes', lambda: [
+        {'id': 'win4710', 'name': 'win4710', 'base': 'http://x', 'token': 't',
+         'terminal': True, 'apps': [], 'models': [], 'model': ''}])
+
+    def fakeMemberCall(member, method, path, payload=None, timeout=20):
+        raise TimeoutError('member unavailable')
+    monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
+    nodesMod._refreshHealthModels(rounds=1)
+    assert nodesMod.nodeModelEfforts('win4710', 'step-5') == ['low', 'high', 'max']
+
+
+def test_nodes_list_exposes_model_efforts(env, monkeypatch):
+    """执行点列表把缓存中的 modelEfforts 交给前端/调用方。"""
+    seedPlatform(monkeypatch, **{'win4710': {
+        'models': ['step-5'], 'default': 'step-5',
+        'modelEfforts': {'step-5': ['low', 'high', 'max']}}})
+    monkeypatch.setattr(configMod, 'getAgentNodes', lambda: [])
+    monkeypatch.setattr(configMod, 'getLocalAgentNode', lambda: None)
+    monkeypatch.setattr(configMod, 'getRemotes', lambda: [
+        {'id': 'win4710', 'name': 'win4710', 'base': 'http://x', 'token': 't',
+         'terminal': True, 'apps': [], 'models': [], 'model': ''}])
+    resp = env.client.get('/api/tasks/nodes', headers=H)
+    byName = {n['name']: n for n in resp.get_json()['nodes']}
+    assert byName['win4710']['modelEfforts'] == {'step-5': ['low', 'high', 'max']}
+
+
+def test_federation_node_health_uses_member_local_health(env, monkeypatch):
+    """联邦健康代理打成员 local 执行点健康口，不再打成员 web /health。"""
+    import modules.tasks_federation as fedMod
+    monkeypatch.setattr(configMod, 'getAgentNodes', lambda: [])
+    monkeypatch.setattr(configMod, 'getLocalAgentNode', lambda: None)
+    monkeypatch.setattr(configMod, 'getRemotes', lambda: [
+        {'id': 'win4710', 'name': 'win4710', 'base': 'http://x', 'token': 't',
+         'terminal': True, 'apps': [], 'models': [], 'model': ''}])
+    calls = []
+
+    def fakeMemberCall(member, method, path, payload=None, timeout=20):
+        calls.append(path)
+        if path == '/api/tasks/nodes':
+            return 200, {'nodes': [{'name': 'local', 'kind': 'local'}]}
+        if path == '/api/tasks/nodes/local/health':
+            return 200, {'ok': True, 'modelEfforts': {'step-5': ['max']}}
+        raise AssertionError(path)
+    monkeypatch.setattr(fedMod, '_memberCall', fakeMemberCall)
+    resp = env.client.get('/api/tasks/nodes/win4710/health', headers=H)
+    assert resp.status_code == 200
+    assert resp.get_json()['modelEfforts'] == {'step-5': ['max']}
+    assert calls == ['/api/tasks/nodes', '/api/tasks/nodes/local/health']
 
 
 # ---------------------------------------------------------------- 路径拼接

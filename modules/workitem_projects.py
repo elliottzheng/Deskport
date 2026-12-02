@@ -27,6 +27,7 @@ NOTES_MAX = 4000
 CMD_MAX = 500
 BRANCH_MAX = 100
 MAX_FALLBACKS = 5
+MAX_SHARED_FILES = 50
 MAX_PROJECTS = 20
 
 DEFAULT_PROJECT_ID = 'deskport'
@@ -108,7 +109,7 @@ def defaultProject():
         'mainBranch': 'main', 'worktreeRoot': DESKPORT_WORKTREE_ROOT,
         'gatesCmd': DEFAULT_GATES_CMD, 'testCmd': DEFAULT_TEST_CMD,
         'setupNotes': DEFAULT_SETUP_NOTES,
-        'fallbackModels': [], 'policy': dict(DEFAULT_POLICY),
+        'fallbackModels': [], 'sharedFiles': [], 'policy': dict(DEFAULT_POLICY),
         'builtin': True,
         'createdAt': _now(), 'updatedAt': _now(),
     }
@@ -206,6 +207,8 @@ def validate(data, isNew=True):
         errors['setupNotes'] = 'setupNotes 过长（≤%d 字）' % NOTES_MAX
     fallbackModels = _cleanStrList(data.get('fallbackModels'), MAX_FALLBACKS, 100,
                                    'fallbackModels', errors, 'fallbackModels')
+    sharedFiles = _cleanStrList(data.get('sharedFiles'), MAX_SHARED_FILES, 200,
+                                'sharedFiles', errors, 'sharedFiles')
     try:
         policy = task_policy.validatePolicy(data.get('policy'))
     except ValueError as e:
@@ -215,7 +218,7 @@ def validate(data, isNew=True):
              'mainBranch': mainBranch, 'worktreeRoot': worktreeRoot,
              'gatesCmd': gatesCmd, 'testCmd': testCmd,
              'setupNotes': setupNotes, 'fallbackModels': fallbackModels,
-             'policy': policy}
+             'sharedFiles': sharedFiles, 'policy': policy}
     if isNew:
         clean['id'] = pid
     return clean, errors

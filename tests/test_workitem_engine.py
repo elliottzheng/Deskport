@@ -94,7 +94,7 @@ class Stub:
             'kimiSessionId': data.get('kimiSessionId') or '',
             'kimiSessionFork': bool(data.get('fork')),
             'owner': '面板', 'lead': '', 'mode': data.get('mode') or 'default',
-            'model': data.get('model') or '',
+            'model': data.get('model') or '', 'effort': data.get('effort') or '',
             'modelEffective': data.get('model') or '',
             'policy': data.get('policy') or {}, 'resume': True,
             'closedByUser': False, 'pendingPermission': '',

@@ -217,6 +217,29 @@ def mergeAbort(repo):
     run(repo, ['merge', '--abort'], check=False)
 
 
+def mergeHead(repo):
+    """当前未完成合并的 MERGE_HEAD；没有则返回空串。"""
+    code, out = run(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'],
+                    check=False)
+    return out.strip().splitlines()[0] if code == 0 and out.strip() else ''
+
+
+def cleanupStaleMerge(repo, branch):
+    """仅清理由本工作项分支发起的残留集成合并。
+
+    返回 (ok, detail)。没有 MERGE_HEAD = 无需清理；MERGE_HEAD 不是 branch
+    的祖先 = 可能是用户正在进行的合并，fail-closed，绝不擅自 abort。
+    """
+    stale = mergeHead(repo)
+    if not stale:
+        return True, ''
+    if not branchExists(repo, branch) or not isAncestor(repo, stale, branch):
+        return False, ('主仓有未完成合并 %s，但它不属于工作项分支 %s，'
+                       '平台不自动 abort，请主管核对。' % (stale[:12], branch))
+    mergeAbort(repo)
+    return True, '已自动清理残留集成合并 %s（分支 %s）' % (stale[:12], branch)
+
+
 def commitMerge(repo, message):
     """提交合并（--no-edit 之外显式给信息，便于回溯到工作项）。"""
     run(repo, ['commit', '--no-edit', '-m', message])

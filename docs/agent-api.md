@@ -393,7 +393,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 |---|---|---|
 | GET | /api/tasks | 任务列表 + `running`/`queued` 计数（全局实数）、`limit`（缺省上限）与 `nodes[]`（各执行点 `{name, running, limit}`，按执行点计数） |
 | POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`，`cwd` 缺省任务目录；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
-| GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
+| GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`effort`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
 | PATCH | /api/tasks/<id> | 改名 `{title}`（网页会话与令牌均可；令牌只能改它建的或绑主管名下的）→ `{ok, title, titleSource, task}` |
 | GET | /api/tasks/<id>/events?after=N | 增量事件（`since` 等价接受） |
 | GET | /api/tasks/<id>/events/stream?since=N | SSE 推送 |
@@ -404,23 +404,23 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/tasks/<id>/answer | 主管答复下属提问 `{requestId, text}`（批次 L L2）：审批按「允许」放行 + 答复以 steer 立即投递。主管令牌只许答复 `task.lead` 是自己的任务；网页会话均可；requestId 对不上当前挂起的审批 → 409 |
 | POST | /api/tasks/<id>/mode | 切换批准模式 |
 | POST | /api/tasks/<id>/cancel · /close | 停止当前轮 / 结束会话（均返回 `status`） |
-| GET | /api/tasks/nodes | 执行点列表，含 `models`/`defaultModel`/`modelSelectable`/`os`/`shells`/`defaultCwd`/`cwdRoots`/`modelStatus`/`usableModels` |
+| GET | /api/tasks/nodes | 执行点列表，含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`/`modelStatus`/`usableModels` |
 | POST | /api/tasks/nodes/<node>/probe | 手动触发模型可用性探测 `{models?: [...]}`（缺省=全部声明模型），立即入队后台探测 |
 | POST | /api/tasks/files | 上传文件 → 返回本机路径（塞进 paths 用） |
 | GET | /api/tasks/kimi-sessions?cwd= | 已存在的 Kimi CLI 会话（接手候选，按最近更新排序） |
 | GET | /api/tasks/<id>/event/<seq> | 单条事件（按 seq 从流水里取，`assistant_chunk` 不返回；流式参数后到的 `tool.args` 按补丁行还原） |
 | GET | /api/tasks/<id>/log | 全量流水 jsonl（`application/x-ndjson`；`?download=1` 作为附件下载；无日志 404）。流式参数后到（真实 Kimi 形状）时会混入**不带 `seq`** 的 `tool_args_patch` 补丁行：`{"type":"tool_args_patch","targetSeq":<被补事件的 seq>,"args":...,"truncated":...,"at":...}`——它不是事件、不占序号，按 `targetSeq` 应用到对应 `tool` 事件（同目标多次补丁以最后一次为准）；`/events` 与 `/event/<seq>` 返回的已是应用后的形状，`/log` 原样透出，自建解析方按 `type` 跳过即可 |
 | GET | /api/tasks/<id>/download?path= | 取工作区里的结果文件（相对 `workspace` 解析；越界 403、不存在 404） |
-| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验） → 201 `{workItem}`。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
+| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验） → 201 `{workItem}`。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
-| GET | /api/workitems/<id> | 工作项详情：brief + 名下任务 + 集成日志尾部 |
-| POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?}`（仅 needs_judgment；越权 403） |
+| GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`）+ 名下任务（含 `effort`）+ 集成日志尾部 |
+| POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?, target?}`（仅 needs_judgment；越权 403）。`continue` 的 `target=impl/verify` 显式决定回到实施/验收流；从集成重启残留继续时重新启动集成作业；集成重启残留的 MERGE_HEAD 仅在其属于本工作项分支时自动 abort。 |
 | POST | /api/workitems/<id>/cancel | 取消工作项（关任务、拆 worktree；幂等） |
-| GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令等） |
-| POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删） |
+| GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令/sharedFiles 等） |
+| POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删）。`sharedFiles` 中的精确足迹不参与工作项互斥判定。 |
 | DELETE | /api/settings/projects/<id> | 删项目配置（网页会话或全权令牌，批次 REMOTE+） |
 | POST | /api/tasks/<id>/policy | 更新审批边界（整份替换 `policy`；本轮 `running` 时 409，挂起中的审批不重判） |
-| GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发 `/health` |
+| GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发其 `local` 执行点的 `/api/tasks/nodes/<local>/health` |
 
 `/log` 是逐 chunk 的完整流水（`assistant_chunk` 也在里面），事件流里只落回合结束的终版回答；
 对账时先用 `/log` 找到 seq，再用 `/event/<seq>` 取单条。`/download` 只能读该任务工作区内的文件，

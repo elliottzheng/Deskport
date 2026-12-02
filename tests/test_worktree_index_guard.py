@@ -57,6 +57,7 @@ def _stubGit(monkeypatch, dirty):
     monkeypatch.setattr(workitem_git, 'head', lambda p: 'abc1234')
     monkeypatch.setattr(workitem_git, 'mergeBase', lambda *a: 'base123')
     monkeypatch.setattr(workitem_git, 'diffFiles', lambda *a: [])
+    monkeypatch.setattr(workitem_git, 'isAncestor', lambda *a: True)
     monkeypatch.setattr(workitem_git, 'indexDirty', lambda p: dirty)
 
 

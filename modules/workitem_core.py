@@ -140,6 +140,17 @@ def _markSeen(wi, task):
     wi.setdefault('resultSeen', {})[task['id']] = _resultCount(task)
 
 
+def taskStatus(task, text):
+    store.repo.append_event(task, 'status', text=text)
+
+
+def cleanupStaleMerge(project, branch):
+    if not project or not project.get('repoPath'):
+        return True, ''
+    with workitem_git.useNode(project.get('node')):
+        return workitem_git.cleanupStaleMerge(project.get('repoPath'), branch)
+
+
 def _toJudgment(wi, reason, frm=''):
     """进 needs_judgment：写 history + 主管收件箱（带原因与可选动作）。"""
     frm = frm or wi.get('state') or ''

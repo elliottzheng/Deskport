@@ -229,7 +229,18 @@ def _isLiteral(pattern):
     return not any(ch in pattern for ch in '*?[')
 
 
-def footprintsIntersect(patternA, patternB):
+def _sharedFootprint(pattern, sharedFiles):
+    p = str(pattern or '').strip().replace('\\', '/')
+    if not p:
+        return False
+    for shared in sharedFiles or []:
+        s = str(shared or '').strip().replace('\\', '/')
+        if s and (p == s or fnmatch.fnmatchcase(p, s)):
+            return True
+    return False
+
+
+def footprintsIntersect(patternA, patternB, sharedFiles=()):
     """两个足迹 glob 是否可能命中同一文件（§2b 调度判定）。
 
     判定：相同；静态前缀互相包含（一方目录覆盖另一方文件）；前缀相同则
@@ -243,6 +254,8 @@ def footprintsIntersect(patternA, patternB):
     a = str(patternA or '').strip().replace('\\', '/')
     b = str(patternB or '').strip().replace('\\', '/')
     if not a or not b:
+        return False
+    if _sharedFootprint(a, sharedFiles) or _sharedFootprint(b, sharedFiles):
         return False
     if a == b:
         return True
