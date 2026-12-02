@@ -342,7 +342,10 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         if kind == 'ready':
             self.agent_info = event.get('agentInfo') or {}
         elif kind == 'result':
-            # 提交面下沉（2026-11-30）：本机提交经 ring 随 SSE 回流（去重在任务层）
+            # session/load 的历史结果属于来源任务，不能补交成新任务结果；
+            # 真正的换手补救走 create 响应里的 pendingResults（按 rid 去重）。
+            if event.get('replay'):
+                return
             try:
                 self.on_result(event)
             except Exception:

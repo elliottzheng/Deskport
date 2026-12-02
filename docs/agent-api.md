@@ -414,7 +414,8 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, implSessionFrom?, verifySessionFrom?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验） → 201 `{workItem}`。`implSessionFrom`/`verifySessionFrom` 显式指定前序工作项，默认 fork 复用；来源不可用或不兼容时回落新会话并写 history。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
 | GET | /api/workitems/session-suggestions | 会话复用建议 `{suggestions[]}`；查询 `projectId` 必填，`kind=impl|verify`，可选 `model/effort/limit`。只推荐同项目、同执行点、已集成且会话可用的来源，不自动复用。 |
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
-| GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`）+ 名下任务（含 `effort`）+ 集成日志尾部 |
+| GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`/会话来源）+ 名下任务（含 `effort`）+ 集成日志尾部。`integration` 含 `gates/tests`（pass/fail/timeout/not-run）与 `failureStep/failureSummary`。 |
+| GET | /api/workitems/<id>/integration-log | 集成日志 `{integration, log, logTail}`；解决远端项目日志只暴露 Hub 本机路径、智能体无法读取失败项的问题。 |
 | POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?, target?}`（仅 needs_judgment；越权 403）。`continue` 的 `target=impl/verify` 显式决定回到实施/验收流；从集成重启残留继续时重新启动集成作业；集成重启残留的 MERGE_HEAD 仅在其属于本工作项分支时自动 abort。文本含孤立代理字符时返回 400，不改状态。 |
 | POST | /api/workitems/<id>/cancel | 取消工作项（关任务、拆 worktree；幂等） |
 | GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令/gateTimeoutSec/sharedFiles 等） |

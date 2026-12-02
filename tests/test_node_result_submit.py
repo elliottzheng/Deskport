@@ -134,10 +134,45 @@ def test_create_takes_pending_results_of_same_kimi_session(tmp_path,
         'rid': 'r2', 'kimiSessionId': 'session_other',
         'result': {'summary': '不该被捡走'}}), encoding='utf-8')
     h = mgr.create('/mnt/x', 'auto', 't', None, 'm',
-                   kimi_session_id='session_x', expects='impl')
+                   kimi_session_id='session_x', fork=False, expects='impl')
     assert [r['rid'] for r in h.pendingResults] == ['r1']
     assert not (wdir / 'old-sid.result.json').exists()      # 捡走即删
     assert (wdir / 'other.result.json').exists()            # 不匹配的留着
+
+
+def test_fork_does_not_inherit_source_pending_results(tmp_path, monkeypatch):
+    """fork 新任务只复制上下文，不把来源任务的旧结果补交成新结果。"""
+    mgr = _registry(tmp_path)
+    monkeypatch.setattr(mgr.pool, 'spawnWorker',
+                        lambda sid, spec: SimpleNamespace(pid=7))
+    monkeypatch.setattr(mgr.pool, 'waitWorkerReady',
+                        lambda sid, budget=None: (True, {
+                            'kimiSessionId': 'session_forked',
+                            'attachSeq': 0, 'replayCount': 0}))
+    monkeypatch.setattr(mgr.pool, 'readPort',
+                        lambda sid: {'port': 9999, 'codeStamp': 'abc'})
+    wdir = tmp_path / 'data' / 'workers'
+    wdir.mkdir(parents=True, exist_ok=True)
+    source_result = wdir / 'source.result.json'
+    source_result.write_text(json.dumps({
+        'rid': 'old', 'kimiSessionId': 'session_x', 'expects': 'impl',
+        'result': {'summary': '来源任务旧结果'}}), encoding='utf-8')
+    h = mgr.create('/mnt/x', 'auto', 't', None, 'm',
+                   kimi_session_id='session_x', fork=True, expects='impl')
+    assert h.pendingResults == []
+    assert source_result.exists()
+
+
+def test_remote_acp_ignores_replay_result_events():
+    from modules.agent_nodes import RemoteAcpClient
+    client = object.__new__(RemoteAcpClient)
+    seen = []
+    client.on_result = seen.append
+    client._handleEvent({'type': 'result', 'replay': True,
+                         'result': {'summary': '旧结果'}})
+    assert seen == []
+    client._handleEvent({'type': 'result', 'result': {'summary': '新结果'}})
+    assert len(seen) == 1
 
 
 # ---------------------------------------------------------------- C. worker /mcp

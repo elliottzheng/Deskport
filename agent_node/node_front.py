@@ -261,7 +261,7 @@ class WorkerRegistry:
         return _CreateHandle(sid, entry['kimiSessionId'],
                              int(payload.get('attachSeq') or 0),
                              int(payload.get('replayCount') or 0),
-                             self._takePendingResults(kimi_session_id))
+                             [] if fork else self._takePendingResults(kimi_session_id))
 
     def list(self):
         out = []

@@ -143,6 +143,33 @@ def _verifyTick(wi):
 
 # ---------------------------------------------------------------- 集成回调
 
+def _failureSummary(step, out):
+    """从门禁/测试输出里提取主管能直接读的失败摘要。"""
+    lines = [str(line).rstrip() for line in str(out or '').splitlines()]
+    if step == 'gates':
+        for i, line in enumerate(lines):
+            if '失败项' in line:
+                return '\n'.join(lines[i:i + 20])[-2000:]
+    marked = [line for line in lines
+              if any(mark in line for mark in ('✗', 'FAILED', 'FAIL:', 'ERROR', '失败'))]
+    if marked:
+        return '\n'.join(marked[-20:])[-2000:]
+    return '\n'.join(lines[-20:])[-2000:]
+
+
+def _integrationStatus(outcome, step):
+    """返回 (gates, tests)，失败前阶段用 not-run，超时用 timeout。"""
+    if outcome == 'ok':
+        return 'pass', 'pass'
+    if outcome == 'timeout':
+        return ('timeout', 'not-run') if step == 'gates' else ('not-run', 'timeout')
+    if outcome == 'rework' and step == 'gates':
+        return 'fail', 'not-run'
+    if outcome == 'rework' and step == 'tests':
+        return 'pass', 'fail'
+    return 'not-run', 'not-run'
+
+
 def integrationDone(wid, outcome, detail):
     """集成作业线程回call（单一写者：整段在 _lock 里读改写）。"""
     with core._lock:
@@ -151,10 +178,16 @@ def integrationDone(wid, outcome, detail):
             return                  # 已被取消/主管改判
         project = core._project(wi)
         wi['integration']['log'] = workitem_store.logPath(wid)
+        detailDict = detail if isinstance(detail, dict) else {}
+        step = str(detailDict.get('step') or ('sync' if outcome == 'sync' else outcome))
+        out = detailDict.get('out') or ('' if isinstance(detail, dict) else str(detail or ''))
+        gates, tests = _integrationStatus(outcome, step)
+        wi['integration']['gates'] = gates
+        wi['integration']['tests'] = tests
         if outcome == 'ok':
             wi['integration']['commit'] = detail or ''
-            wi['integration']['gates'] = 'pass'
-            wi['integration']['tests'] = 'pass'
+            wi['integration'].pop('failureStep', None)
+            wi['integration'].pop('failureSummary', None)
             # 先收尾再进终态：integrated 就意味着任务已关、worktree 已拆
             _closeOutSafe(wi)
             err = workitem_state.transition(wi, workitem_state.INTEGRATED,
@@ -164,6 +197,8 @@ def integrationDone(wid, outcome, detail):
             if not err:
                 _notifyIntegrated(wi, detail or '')
             return
+        wi['integration']['failureStep'] = step
+        wi['integration']['failureSummary'] = _failureSummary(step, out)
         if outcome == 'sync':
             # §2b：集成时 main 又动了 → 回"同步"，不是直接返工
             try:

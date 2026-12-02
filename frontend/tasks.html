@@ -160,6 +160,9 @@
                             <div class="cmd-wi-line2" v-if="row.integration && row.integration.commit">
                                 <span class="cmd-wi-merged">已合并 {{ row.integration.commit.slice(0, 12) }}</span>
                             </div>
+                            <div class="cmd-wi-line2" v-if="row.integration && row.integration.failureSummary">
+                                <span class="cmd-wi-reason">{{ row.integration.failureStep || '集成' }}失败：{{ row.integration.failureSummary }}</span>
+                            </div>
                         </div>
                         <div class="cmd-wi-actions" v-if="row.state === 'needs_judgment'" @click.stop>
                             <button type="button" class="btn btn-secondary"

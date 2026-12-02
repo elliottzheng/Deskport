@@ -13,7 +13,7 @@ import logging
 from flask import Blueprint, g, jsonify, request
 
 from modules import events, workitem_actions, workitem_projects, workitem_setup
-from modules import workitem_sessions, workitem_view
+from modules import workitem_sessions, workitem_store, workitem_view
 
 blueprint = Blueprint('workitems', __name__)
 log = logging.getLogger('workitem-api')
@@ -92,6 +92,18 @@ def getWorkitem(wid):
     if _boundLead() and detail.get('lead') != _boundLead():
         return jsonify({'error': '只能看自己名下的工作项'}), 403
     return jsonify({'workItem': detail})
+
+
+@blueprint.route('/api/workitems/<wid>/integration-log', methods=['GET'])
+def integrationLog(wid):
+    wi = workitem_view.briefOf(wid)
+    if wi is None:
+        return jsonify({'error': '工作项不存在'}), 404
+    if _forbidden(wi):
+        return jsonify({'error': '只能看自己名下的工作项'}), 403
+    log = workitem_store.readLog(wid)
+    return jsonify({'integration': wi.get('integration') or {},
+                    'log': log, 'logTail': log[-8000:]})
 
 
 @blueprint.route('/api/workitems/<wid>/decision', methods=['POST'])

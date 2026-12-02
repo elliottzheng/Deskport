@@ -1,15 +1,15 @@
 {
-  "title": "工作项支持显式复用前序会话",
+  "title": "修复集成失败可见性与 fork 旧结果覆盖",
   "urgency": "normal",
-  "restart": "web-only",
-  "summary": "工作项新增显式会话来源 implSessionFrom/verifySessionFrom，默认 fork 复用前序已集成工作项的实施/验收会话；来源不可用、不兼容或建任务失败时回落新会话并写 history。平台提供 session-suggestions 与 wi suggest 只推荐不自动复用，详情回显实际来源。仅重启 web，不重启 sessiond/sshd。",
+  "restart": "full",
+  "summary": "修复两处工作项问题：① fork 会话时节点把来源任务旧 pendingResults 补交成新任务结果，且 SSE replay 结果未过滤，导致验收目标被旧提交覆盖；现在 fork 不继承旧结果，replay 结果只保留在来源任务。② 集成失败时 gates/tests 为空、日志只有 Hub 本机路径；现在写入 pass/fail/timeout/not-run 与失败摘要，并新增 GET /api/workitems/<id>/integration-log。需重启 web 与 agent node。",
   "changes": [
-    "modules/workitem_sessions.py：来源解析、兼容校验、候选建议与历史回显",
-    "modules/workitem_core.py + workitem_setup.py：实施/验收首次建任务优先 fork，失败回落新会话",
-    "modules/workitem_api.py + workitem_view.py：建议接口与来源字段",
-    ".agents/skills/deskport/wi.py：wi suggest 与 --impl-session-from/--verify-session-from",
-    "frontend/tasks.html：推荐入口与详情来源展示",
-    "tests/test_workitem_sessions.py：复用、建议与回落回归"
+    "agent_node/node_front.py：fork 不捡回来源会话 pendingResults",
+    "modules/agent_nodes.py：忽略 session/load replay 结果事件",
+    "modules/workitem_pipeline.py：集成状态与失败摘要落库",
+    "modules/workitem_api.py：新增 integration-log 读取接口",
+    "frontend/tasks.html：展示集成失败摘要",
+    "tests/test_node_result_submit.py + test_workitem_integration_visibility.py：fork/replay/集成可见性回归"
   ],
   "commits": []
 }
