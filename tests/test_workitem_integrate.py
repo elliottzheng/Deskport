@@ -88,6 +88,7 @@ def _realProject(tmp_path, gatesCmd, testCmd):
 def test_gate_timeout_goes_to_judgment_not_rework(env, monkeypatch):
     """门禁超时（ Terminated/被杀）≠ 代码红：转判断、不计返工。"""
     project = _project(env.tmp)
+    project['gateTimeoutSec'] = 1500
     wi = workitem_store.repo.create({
         'id': 'wi-a1b2c3', 'projectId': 'p1', 'title': '超时', 'specText': 'x',
         'branch': 'wi/wi-to1', 'worktree': str(env.tmp / 'wt' / 'wi-to1'),
@@ -99,9 +100,11 @@ def test_gate_timeout_goes_to_judgment_not_rework(env, monkeypatch):
     monkeypatch.setattr(workitem_git, 'mergeNoCommit',
                         lambda repo, branch: (True, ''))
     monkeypatch.setattr(workitem_git, 'mergeAbort', lambda repo: None)
-    monkeypatch.setattr(workitem_integrate, '_step',
-                        lambda wid, name, cmd, cwd, timeout, tmp,
-                        project=None: ('timeout', 'Terminated'))
+    timeouts = []
+    def fakeStep(wid, name, cmd, cwd, timeout, tmp, project=None):
+        timeouts.append(timeout)
+        return 'timeout', 'Terminated'
+    monkeypatch.setattr(workitem_integrate, '_step', fakeStep)
     done = []
     workitem_integrate.start(wi['id'], project, wi['branch'],
                              lambda wid, outcome, detail: done.append(
@@ -110,6 +113,7 @@ def test_gate_timeout_goes_to_judgment_not_rework(env, monkeypatch):
     while not done and time.monotonic() < deadline:
         time.sleep(0.05)
     assert done and done[0][0] == 'timeout'
+    assert timeouts == [1500]
     # 流水线：转判断，attempt 不动
     before = workitem_store.repo.get(wi['id']).get('attempt')
     workitem_pipeline.integrationDone(wi['id'], 'timeout', {'step': 'gates'})

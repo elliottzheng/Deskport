@@ -389,8 +389,10 @@ def test_project_shared_files_roundtrip(env):
     makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
     project = workitem_projects.repo.get('p1')
     project['sharedFiles'] = ['homework/tests/registry.json']
+    project['gateTimeoutSec'] = 1500
     resp = call(env, 'post', '/api/settings/projects', project)
     assert resp.status_code == 200, resp.get_json()
     listed = call(env, 'get', '/api/settings/projects').get_json()['projects']
     assert next(p for p in listed if p['id'] == 'p1')['sharedFiles'] \
         == ['homework/tests/registry.json']
+    assert next(p for p in listed if p['id'] == 'p1')['gateTimeoutSec'] == 1500

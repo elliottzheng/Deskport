@@ -29,6 +29,9 @@ BRANCH_MAX = 100
 MAX_FALLBACKS = 5
 MAX_SHARED_FILES = 50
 MAX_PROJECTS = 20
+DEFAULT_GATE_TIMEOUT = 900
+MIN_GATE_TIMEOUT = 60
+MAX_GATE_TIMEOUT = 7200
 
 DEFAULT_PROJECT_ID = 'deskport'
 DESKPORT_REPO = r'E:\事项\远程\web-platform-dev'
@@ -108,6 +111,7 @@ def defaultProject():
         'node': 'local', 'repoPath': DESKPORT_REPO,
         'mainBranch': 'main', 'worktreeRoot': DESKPORT_WORKTREE_ROOT,
         'gatesCmd': DEFAULT_GATES_CMD, 'testCmd': DEFAULT_TEST_CMD,
+        'gateTimeoutSec': DEFAULT_GATE_TIMEOUT,
         'setupNotes': DEFAULT_SETUP_NOTES,
         'fallbackModels': [], 'sharedFiles': [], 'policy': dict(DEFAULT_POLICY),
         'builtin': True,
@@ -210,6 +214,14 @@ def validate(data, isNew=True):
     sharedFiles = _cleanStrList(data.get('sharedFiles'), MAX_SHARED_FILES, 200,
                                 'sharedFiles', errors, 'sharedFiles')
     try:
+        gateTimeout = int(data.get('gateTimeoutSec') or DEFAULT_GATE_TIMEOUT)
+    except (TypeError, ValueError):
+        errors['gateTimeoutSec'] = 'gateTimeoutSec 必须是整数'
+        gateTimeout = DEFAULT_GATE_TIMEOUT
+    if not MIN_GATE_TIMEOUT <= gateTimeout <= MAX_GATE_TIMEOUT:
+        errors['gateTimeoutSec'] = ('gateTimeoutSec 需在 %d–%d 秒之间'
+                                    % (MIN_GATE_TIMEOUT, MAX_GATE_TIMEOUT))
+    try:
         policy = task_policy.validatePolicy(data.get('policy'))
     except ValueError as e:
         errors['policy'] = str(e)
@@ -217,6 +229,7 @@ def validate(data, isNew=True):
     clean = {'name': name, 'node': node, 'repoPath': repoPath,
              'mainBranch': mainBranch, 'worktreeRoot': worktreeRoot,
              'gatesCmd': gatesCmd, 'testCmd': testCmd,
+             'gateTimeoutSec': gateTimeout,
              'setupNotes': setupNotes, 'fallbackModels': fallbackModels,
              'sharedFiles': sharedFiles, 'policy': policy}
     if isNew:

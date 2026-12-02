@@ -416,8 +416,8 @@ DELETE /api/agent/ssh/sessions/<sid>
 | GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`）+ 名下任务（含 `effort`）+ 集成日志尾部 |
 | POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?, target?}`（仅 needs_judgment；越权 403）。`continue` 的 `target=impl/verify` 显式决定回到实施/验收流；从集成重启残留继续时重新启动集成作业；集成重启残留的 MERGE_HEAD 仅在其属于本工作项分支时自动 abort。 |
 | POST | /api/workitems/<id>/cancel | 取消工作项（关任务、拆 worktree；幂等） |
-| GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令/sharedFiles 等） |
-| POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删）。`sharedFiles` 中的精确足迹不参与工作项互斥判定。 |
+| GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令/gateTimeoutSec/sharedFiles 等） |
+| POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删）。`gateTimeoutSec` 为集成门禁超时（60–7200 秒，默认 900）；`sharedFiles` 中的精确足迹不参与工作项互斥判定。 |
 | DELETE | /api/settings/projects/<id> | 删项目配置（网页会话或全权令牌，批次 REMOTE+） |
 | POST | /api/tasks/<id>/policy | 更新审批边界（整份替换 `policy`；本轮 `running` 时 409，挂起中的审批不重判） |
 | GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发其 `local` 执行点的 `/api/tasks/nodes/<local>/health` |
