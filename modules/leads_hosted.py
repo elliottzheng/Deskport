@@ -5,8 +5,7 @@
 失败都回滚已做的步骤、不留半成品（规格 A1）：
 
 1. 建主管记录（kind='hosted'）；
-2. 签发专属令牌（名字 主管·<name>，超长截断；上限 20，不占 agentTokens
-   的 10 个手工名额——两套名额在 agent_tokens.tokenCounts 分开数）；
+2. 签发专属令牌（名字 主管·<name>，超长截断；令牌数量不设上限）；
 3. 建主管自己的任务（node 只支持 local；lead 必须为空——它是主管本人，
    不是下属；工作目录用 Deskport 分配的任务目录，cwd 只写进角色说明）；
 4. 工作区里放好技能包：解出与 /api/agent/skill.zip 同内容的整包到
@@ -104,15 +103,9 @@ def issueToken(lead):
 
     名字 主管·<name>（超长截断到 24，重名追加数字后缀）；绑定到该主管；
     明文只进返回值——调用方负责只写 <workspace>/.agent-token 一个文件，
-    绝不进响应、事件流、日志。名额校验：托管名额 20 个（不占 10 个手工
-    名额，agent_tokens.tokenCounts）。
+    绝不进响应、事件流、日志。令牌数量不设上限。
     """
     tokens = config.getAgentTokens()
-    _plainUsed, hostedUsed = agent_tokens.tokenCounts(tokens)
-    if hostedUsed >= agent_tokens.MAX_HOSTED_TOKENS:
-        return '', '', ('托管主管的专属令牌最多 %d 个（已 %d）——先停用或删除'
-                        '不用的托管主管'
-                        % (agent_tokens.MAX_HOSTED_TOKENS, hostedUsed))
     taken = {str(t.get('name') or '').strip() for t in tokens}
     base = (TOKEN_PREFIX + str(lead.get('name') or ''))[:agent_tokens.MAX_NAME]
     name, n = base, 2

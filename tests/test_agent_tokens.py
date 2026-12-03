@@ -3,7 +3,7 @@
 
 覆盖: 管理接口只认网页会话（全权令牌打过来也 401）、签发后真打一次
 /api/agent/hosts、明文只出现一次（GET 响应体正则扫 tokenHash/长 base64）、
-非法 scopes 400 并列可选、名称校验与重名 400、超 10 条 400、删最后一条
+非法 scopes 400 并列可选、名称校验与重名 400、数量不设上限、删最后一条
 全权令牌被拒、吊销后立刻 401、权限档位生效（share/upload+share 打 exec
 403 need=full）、只落 hash 不落明文、审计。全部桩化，不碰真实配置。
 """
@@ -195,12 +195,11 @@ def test_name_validation_and_duplicate(env):
     assert [t['name'] for t in listed(env.client)] == ['ok']
 
 
-def test_max_ten_tokens(env):
+def test_no_token_count_limit(env):
     session(env.client)
-    for i in range(10):
+    for i in range(12):
         assert create(env.client, 't%d' % i).status_code == 200
-    resp = create(env.client, 't10')
-    assert resp.status_code == 400 and '10' in resp.get_json()['error']
+    assert len(listed(env.client)) == 12
 
 
 # ---------------------------------------------------------------- 吊销

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""批次 A A1：一键建托管主管（例子 1–5 + 令牌名额 + 角色模板）。
+"""批次 A A1：一键建托管主管（例子 1–5 + 令牌无数量上限 + 角色模板）。
 
 POST /api/settings/leads/hosted 的完整编排：建主管记录 → 签发专属令牌 →
 建卡（node=local、lead 为空、start=False）→ 工作区落技能包 /
@@ -321,30 +321,18 @@ def test_delete_blocked_by_subordinate_keeps_token(env):
     assert call(env, 'get', '/api/agent/lead', token=plain).status_code == 200
 
 
-# ---------------------------------------------------------------- 名额
+# ---------------------------------------------------------------- 令牌数量
 
-def test_hosted_token_quota_separate_from_plain(env):
-    """两套名额：托管专属令牌 20 个不占 10 个手工名额（A1-2）。"""
+def test_no_token_count_limits(env):
+    """手工与托管专属令牌都不设数量上限。"""
     login(env.client)
-    from modules import agent_tokens
-    for i in range(9):
+    for i in range(11):
         newToken(env, 'p%d' % i)
-    out, _plain = hosted(env, '甲', 'x')
-    lead = leads_store.get(out['lead']['id'])
-    tokens = configMod.getAgentTokens()
-    assert agent_tokens.tokenCounts(tokens) == (9, 1)
-    # 手工名额第 10 个还能建，第 11 个被拦
-    assert newToken(env, 'p9')['name'] == 'p9'
-    resp = call(env, 'post', '/api/settings/agent-tokens', {'name': 'p10'})
-    assert resp.status_code == 400 and '10' in resp.get_json()['error']
-    # 托管名额不受影响：还能再签发（直接调签发函数，免跑完整流程）
-    for _ in range(19):
-        assert leads_hosted.issueToken(lead)[2] == ''
-    assert agent_tokens.tokenCounts() == (10, 20)
-    resp = call(env, 'post', '/api/settings/agent-tokens', {'name': 'p11'})
-    assert resp.status_code == 400 and '10' in resp.get_json()['error']
-    _plain2, _entry, err = leads_hosted.issueToken(lead)
-    assert '20' in err        # 托管名额第 21 个被拦
+    lead = {'id': 'ld_test', 'name': '甲'}
+    for _ in range(21):
+        _plain, _entry, err = leads_hosted.issueToken(lead)
+        assert err == ''
+    assert len(configMod.getAgentTokens()) == 32
 
 
 # ---------------------------------------------------------------- 角色模板（A3）
