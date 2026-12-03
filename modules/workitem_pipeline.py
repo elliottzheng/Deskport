@@ -113,9 +113,15 @@ def _verifyTick(wi):
         if task.get('status') in ('running', 'queued'):
             return              # 等当前轮结束；旧结论先不消费
         wi.pop('verifyPending', None)
-        workitem_setup._ensureVerify(wi, core._project(wi),
-                                     pending.get('target') or '',
-                                     pending.get('base') or '')
+        if pending.get('extra'):
+            workitem_setup._ensureVerify(wi, core._project(wi),
+                                         pending.get('target') or '',
+                                         pending.get('base') or '',
+                                         pending.get('extra') or '')
+        else:
+            workitem_setup._ensureVerify(wi, core._project(wi),
+                                         pending.get('target') or '',
+                                         pending.get('base') or '')
         core._save(wi)
         return
     if task.get('result') and core._resultCount(task) > core._seen(wi, task):

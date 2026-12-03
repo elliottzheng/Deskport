@@ -1,15 +1,13 @@
 {
-  "title": "修复集成失败可见性与 fork 旧结果覆盖",
+  "title": "继续验收时强制使用当前分支 tip",
   "urgency": "normal",
-  "restart": "full",
-  "summary": "修复两处工作项问题：① fork 会话时节点把来源任务旧 pendingResults 补交成新任务结果，且 SSE replay 结果未过滤，导致验收目标被旧提交覆盖；现在 fork 不继承旧结果，replay 结果只保留在来源任务。② 集成失败时 gates/tests 为空、日志只有 Hub 本机路径；现在写入 pass/fail/timeout/not-run 与失败摘要，并新增 GET /api/workitems/<id>/integration-log。需重启 web 与 agent node。",
+  "restart": "web-only",
+  "summary": "修复 continue(target=verify) 与验收任务接回路径优先使用 verifyMeta/lastImplCommit、导致实施已提交新分支 tip 却仍验旧提交的问题。现在重新验收以当前工作树分支 HEAD 为准，同步刷新 lastImplCommit、verifyMeta.target/base，并保留主管说明。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "agent_node/node_front.py：fork 不捡回来源会话 pendingResults",
-    "modules/agent_nodes.py：忽略 session/load replay 结果事件",
-    "modules/workitem_pipeline.py：集成状态与失败摘要落库",
-    "modules/workitem_api.py：新增 integration-log 读取接口",
-    "frontend/tasks.html：展示集成失败摘要",
-    "tests/test_node_result_submit.py + test_workitem_integration_visibility.py：fork/replay/集成可见性回归"
+    "modules/workitem_setup.py：新增 verifyTarget，验收目标统一取分支 tip",
+    "modules/workitem_actions.py：continue/verify 与 revive/verify 刷新验收元数据",
+    "modules/workitem_pipeline.py：verifyPending 保留主管说明",
+    "tests/test_workitem_verify_target.py：分支 tip 与旧元数据回归"
   ],
   "commits": []
 }

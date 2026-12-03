@@ -69,19 +69,29 @@ def _revive(wi, task, instruction, why, kind='impl'):
             log.info('revive close %s failed: %s', task.get('id'), e)
     if kind == 'verify':
         from modules import workitem_setup      # 延迟导入：setup→actions
+        project = core._project(wi)
+        with workitem_git.useNode(project.get('node')):
+            target, base = workitem_setup.verifyTarget(wi, project)
         meta = (wi.get('verifyMeta') or {}).get((task or {}).get('id') or '') \
             or {}
-        target = meta.get('target') or wi.get('lastImplCommit') or ''
+        if not target:
+            target = meta.get('target') or wi.get('lastImplCommit') or ''
+            base = meta.get('base') or ''
         if target:
+            wi['lastImplCommit'] = target
+            if task is not None:
+                wi.setdefault('verifyMeta', {})[task['id']] = {
+                    'target': target, 'base': base,
+                    'attempt': int(wi.get('attempt') or 1)}
+            core._save(wi)
             # _ensureVerify 里跑 git（worktree add/checkout）——本函数可能被
             # API 线程直调（主管 decision continue(target=verify) → _sendToTask
             # → 本路径），没有 pipeline tick 的 useNode 上下文，git 会落到
             # hub 本机：Windows 上拿 Linux 路径报 [WinError 267]（反馈
             # 33c86cad）。这里补上执行点上下文。
-            project = core._project(wi)
             with workitem_git.useNode(project.get('node')):
-                workitem_setup._ensureVerify(wi, project, target,
-                                             meta.get('base') or '')
+                workitem_setup._ensureVerify(wi, project, target, base,
+                                             extra=instruction)
             return True
         core._toJudgment(wi, '验收任务 %s 需要重建但找不到被验收 commit'
                          % ((task or {}).get('id') or '')[:8])
@@ -213,10 +223,32 @@ def decide(wid, action, text='', target=''):
                                          _integrationDone)
                 return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
             toVerify = dest == workitem_state.VERIFYING
-            who = core._verifyTask(wi) if toVerify else core._implTask(wi)
+            if toVerify:
+                from modules import workitem_setup
+                project = core._project(wi)
+                with workitem_git.useNode(project.get('node')):
+                    target, base = workitem_setup.verifyTarget(wi, project)
+                vtask = core._verifyTask(wi)
+                meta = (wi.get('verifyMeta') or {}).get((vtask or {}).get('id') or '') or {}
+                if not target:
+                    target = wi.get('lastImplCommit') or meta.get('target') or ''
+                    base = meta.get('base') or ''
+                if not target:
+                    return {'error': '找不到当前分支 tip，无法重新验收'}, 409
+                wi['lastImplCommit'] = target
+                if vtask is not None:
+                    wi.setdefault('verifyMeta', {})[vtask['id']] = {
+                        'target': target, 'base': base,
+                        'attempt': int(wi.get('attempt') or 1)}
+                core._save(wi)
+                with workitem_git.useNode(project.get('node')):
+                    workitem_setup._ensureVerify(wi, project, target, base,
+                                                 extra=note)
+                return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
+            who = core._implTask(wi)
             if note and who is not None:
                 _sendToTask(who, wi, '【主管说明】%s' % note, '主管放行',
-                            kind='verify' if toVerify else 'impl')
+                            kind='impl')
             return {'ok': True, 'workItem': _decisionBrief(wi)}, 200
         if not core._beginAttempt(wi):
             return {'error': '返工次数已达上限（%d/%d）'

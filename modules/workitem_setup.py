@@ -186,7 +186,29 @@ def _schedule(wi):
     return core._startImpl(wi, project, reuseSession=True) is not None
 
 
-def _ensureVerify(wi, project, target, base):
+def verifyTarget(wi, project):
+    """验收目标永远取当前分支 tip；读不到时才由调用方回落旧元数据。"""
+    worktree = wi.get('worktree') or ''
+    target = workitem_git.head(worktree)
+    if not target:
+        code, out = workitem_git.run(project.get('repoPath') or '',
+                                     ['rev-parse', wi.get('branch') or ''],
+                                     check=False)
+        target = out.strip().splitlines()[0] if code == 0 and out.strip() else ''
+    base = workitem_git.mergeBase(project.get('repoPath') or '',
+                                  project.get('mainBranch') or 'main',
+                                  target) if target else ''
+    return target, base
+
+
+def _reverifyText(target, base, extra=''):
+    text = workitem_prompts.reverifyMessage(target, base)
+    if extra:
+        text += '\n\n【主管说明】%s' % extra
+    return text
+
+
+def _ensureVerify(wi, project, target, base, extra=''):
     """建/复用验收任务（规格 §2）。
 
     - 活着：复用同一验收会话（worktree 切到新 commit + 发重验消息）；
@@ -204,9 +226,17 @@ def _ensureVerify(wi, project, target, base):
             # pipeline 再切（反馈 79e3088e：验收必须绑定具体 commit）
             meta = wi.setdefault('verifyMeta', {}).setdefault(vtask['id'], {})
             if meta.get('target') != target:
-                wi['verifyPending'] = {'taskId': vtask['id'],
-                                       'target': target, 'base': base}
+                pending = {'taskId': vtask['id'],
+                           'target': target, 'base': base}
+                if extra:
+                    pending['extra'] = extra
+                wi['verifyPending'] = pending
                 core._save(wi)
+            elif extra:
+                from modules import workitem_actions
+                workitem_actions._sendToTask(
+                    vtask, wi, '【主管说明】%s' % extra, '主管放行',
+                    kind='verify')
             return
         try:
             workitem_git.checkoutDetached(verifyWorktree, target)
@@ -229,7 +259,7 @@ def _ensureVerify(wi, project, target, base):
             return
         from modules import workitem_actions    # 延迟导入：actions → core，不成环
         workitem_actions._sendToTask(
-            vtask, wi, workitem_prompts.reverifyMessage(target, base),
+            vtask, wi, _reverifyText(target, base, extra),
             '返工后再验收')
         return
     # 先建/切 worktree 再落规格副本——反序会让 makedirs 占住路径，git add 报
@@ -261,13 +291,13 @@ def _ensureVerify(wi, project, target, base):
     if kimiId:
         vid = _createVerifyTask(
             wi, project, target, base, kimiSessionId=kimiId, quiet=True,
-            prompt=workitem_prompts.reverifyMessage(target, base))
+            prompt=_reverifyText(target, base, extra))
     reuse = workitem_sessions.resolve(wi, 'verify') if vtask is None else None
     if reuse and reuse.get('kimiSessionId'):
         vid = _createVerifyTask(
             wi, project, target, base,
             kimiSessionId=reuse.get('kimiSessionId') or '', fork=True,
-            quiet=True)
+            quiet=True, extra=extra)
         if vid:
             workitem_sessions.record(wi, 'verify', reuse, mode='fork')
         else:
@@ -277,7 +307,7 @@ def _ensureVerify(wi, project, target, base):
             wi, 'verify', reuse or {'mode': 'new', 'reason': '未指定来源'},
             mode='new', reason=fallbackReason or (reuse or {}).get('reason') or '')
     if not vid:
-        vid = _createVerifyTask(wi, project, target, base)
+        vid = _createVerifyTask(wi, project, target, base, extra=extra)
     if not vid:
         return                      # _createVerifyTask 已转 needs_judgment
     err = workitem_state.transition(
@@ -290,7 +320,7 @@ def _ensureVerify(wi, project, target, base):
 
 
 def _createVerifyTask(wi, project, target, base, kimiSessionId='', quiet=False,
-                      prompt='', fork=False):
+                      prompt='', fork=False, extra=''):
     """建一张验收任务卡（expects=verify）。返回任务 id；失败转判断返回 ''。
 
     quiet=True（接回尝试）：失败不转判断，交还调用方决定是否新开。
@@ -307,6 +337,8 @@ def _createVerifyTask(wi, project, target, base, kimiSessionId='', quiet=False,
         prompt = workitem_prompts.verifyPrompt(
             wi, project, core._specInTree(verifyWorktree), target, base,
             int(wi.get('attempt') or 1), gates, tests)
+    if extra:
+        prompt += '\n\n【主管说明】%s' % extra
     with core._taskCtx(wi.get('lead') or ''):
         payload, code = tasks_api.createTaskResponse({
             'prompt': prompt,

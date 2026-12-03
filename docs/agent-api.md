@@ -416,7 +416,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
 | GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`/会话来源）+ 名下任务（含 `effort`）+ 集成日志尾部。`integration` 含 `gates/tests`（pass/fail/timeout/not-run）与 `failureStep/failureSummary`。 |
 | GET | /api/workitems/<id>/integration-log | 集成日志 `{integration, log, logTail}`；解决远端项目日志只暴露 Hub 本机路径、智能体无法读取失败项的问题。 |
-| POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?, target?}`（仅 needs_judgment；越权 403）。`continue` 的 `target=impl/verify` 显式决定回到实施/验收流；从集成重启残留继续时重新启动集成作业；集成重启残留的 MERGE_HEAD 仅在其属于本工作项分支时自动 abort。文本含孤立代理字符时返回 400，不改状态。 |
+| POST | /api/workitems/<id>/decision | 主管判断 `{action: continue/rework/integrate/cancel, text?, target?}`（仅 needs_judgment；越权 403）。`continue` 的 `target=impl/verify` 显式决定回到实施/验收流；`target=verify` 以当前分支 tip 重新计算验收目标并同步 verifyMeta，不再使用旧 lastImplCommit；从集成重启残留继续时重新启动集成作业；集成重启残留的 MERGE_HEAD 仅在其属于本工作项分支时自动 abort。文本含孤立代理字符时返回 400，不改状态。 |
 | POST | /api/workitems/<id>/cancel | 取消工作项（关任务、拆 worktree；幂等） |
 | GET | /api/settings/projects | 项目配置列表（批次 G3 起对持全权令牌的智能体只读开放——`wi new --project` 的发现通道；返回 id/name/repoPath/worktreeRoot/门禁命令/gateTimeoutSec/sharedFiles 等） |
 | POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删）。`gateTimeoutSec` 为集成门禁超时（60–7200 秒，默认 900）；`sharedFiles` 中的精确足迹不参与工作项互斥判定。 |
