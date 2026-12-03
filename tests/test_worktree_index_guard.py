@@ -59,6 +59,7 @@ def _stubGit(monkeypatch, dirty):
     monkeypatch.setattr(workitem_git, 'diffFiles', lambda *a: [])
     monkeypatch.setattr(workitem_git, 'isAncestor', lambda *a: True)
     monkeypatch.setattr(workitem_git, 'indexDirty', lambda p: dirty)
+    monkeypatch.setattr(workitem_git, 'dirtyFiles', lambda p: [])
 
 
 def test_dirty_index_goes_to_judgment_without_merge(env, monkeypatch):

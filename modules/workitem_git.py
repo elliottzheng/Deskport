@@ -186,6 +186,30 @@ def indexDirty(worktree):
     return code != 0
 
 
+def dirtyFiles(worktree):
+    """工作树里所有未提交路径：已暂存、未暂存与未跟踪文件。
+
+    交付闸门不能只看暂存区：实施方可能提交了基线 commit，却把真实改动留在
+    工作树（反馈 a2fb4426）。这里 fail-closed——任一 status 命令失败就抛，
+    不让“读不到脏状态”被当成“干净”。
+    """
+    paths = set()
+    commands = (
+        ['diff', '--name-only', '--no-renames', '-z'],
+        ['diff', '--cached', '--name-only', '--no-renames', '-z'],
+        ['ls-files', '--others', '--exclude-standard', '-z'],
+    )
+    for args in commands:
+        code, out = run(worktree, args, check=False)
+        if code != 0:
+            raise GitError(args, code, out)
+        for raw in out.split('\0'):
+            path = raw.strip().replace('\\', '/')
+            if path:
+                paths.add(path)
+    return sorted(paths)
+
+
 def mergeMain(worktree, mainBranch):
     """验收前同步（§2b）：在工作项 worktree 里 git merge <mainBranch>。
 

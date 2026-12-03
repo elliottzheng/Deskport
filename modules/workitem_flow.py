@@ -63,6 +63,26 @@ def processImplResult(wi, task):
                          '请先 git reset --mixed HEAD 或提交后再继续。' % target[:12],
                          frm=workitem_state.IMPLEMENTING)
         return
+    # 未暂存的跟踪文件改动与未跟踪文件同样不属于已提交交付（反馈
+    # a2fb4426）：只拦本工作项足迹内的脏路径，避免无关本地文件误伤。
+    dirtyScope = list(wi.get('footprint') or []) \
+        + list(wi.get('footprintActual') or [])
+    dirty = [p for p in workitem_git.dirtyFiles(worktree)
+             if workitem_state.footprintHits(dirtyScope, p)]
+    if dirty:
+        core._toJudgment(wi, '实施交付前工作树有未提交的足迹改动（HEAD %s）：%s。'
+                         '平台暂停同步 main，验收只接受已提交内容；请先提交或清理'
+                         '这些改动后再继续。'
+                         % (target[:12], '、'.join(dirty[:8])),
+                         frm=workitem_state.IMPLEMENTING)
+        return
+    # 基线 commit 本身不是交付：即使工作树干净，也不能拿它建验收 worktree。
+    if base and target == base:
+        core._toJudgment(wi, '实施交付提交 %s 与基线 %s 相同，没有已提交差异；'
+                         '平台暂停验收，请先提交实际改动后再交付。'
+                         % (target[:12], base[:12]),
+                         frm=workitem_state.IMPLEMENTING)
+        return
     # 验收前先同步 main（§2b）：有冲突发回实施任务解决（算一次 attempt）
     ok, out = workitem_git.mergeMain(worktree,
                                      project.get('mainBranch') or 'main')
