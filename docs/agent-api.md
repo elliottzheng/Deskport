@@ -326,7 +326,7 @@ POST /api/agent/ssh/exec
 `POST /api/agent/local/sftp/list`、`POST /api/agent/local/sftp/get`、`POST /api/agent/local/sftp/put`
 同理等价于 `/api/agent/sftp/*` + 本机（免填 `node`）。
 
-## SFTP（读写文件，整读 8MB，可分块）
+## SFTP（读写文件，整读 8MB，单次 PUT 64MiB）
 
 ```text
 POST /api/agent/sftp/list  {"node": "...", "path": "/srv"}      → {path, entries}
@@ -354,9 +354,9 @@ POST /api/agent/sftp/rename  {"node": "...", "from": "...", "to": "...", "overwr
   `target`，`dir`/`size` 跟随链接目标；
 - `get` 整读上限 8MB，超限 413 响应带 `total`/`chunkLimit`，用
   `offset`/`length` 分块读完整个文件；
-- `put` 严格校验 base64（坏编码 400 拒写，**原文件绝不会被清空**）；可选
-  `sha256` 校验；写临时文件后原子 rename，覆盖时保留原文件权限；响应回显
-  `sha256`。
+- `put` 单次文件上限 64MiB，超限 413；严格校验 base64（坏编码 400 拒写，
+  **原文件绝不会被清空**）；可选 `sha256` 校验；写临时文件后原子 rename，
+  覆盖时保留原文件权限；响应回显 `sha256`。
 
 > 联邦文件读写与新的 agent_sftp 写操作（delete/mkdir/rename）见 [federation-files.md](federation-files.md)。
 

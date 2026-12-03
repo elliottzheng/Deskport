@@ -1,13 +1,14 @@
 {
-  "title": "工作项交付校验拒绝基线提交与未提交改动",
+  "title": "SFTP PUT 单次上传上限提高到 64MiB",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "实施方提交基线 commit 或把真实改动留在工作树时，平台不再据干净基线建验收工作树。新增两道闸门：交付提交不能等于 main 基线；足迹内不能有未暂存、已暂存或未跟踪的未提交改动。无关目录的本地文件不拦截。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "修复 16MiB 文件块上传被旧 8MiB 上限提前拒绝并导致连接中止的问题。GET 仍保持 8MiB 分块读取；本机与 SSH 主机的 PUT 单次文件上限提高到 64MiB，请求体按 base64 膨胀预留。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_git.py：新增 dirtyFiles，读取暂存、未暂存与未跟踪路径",
-    "modules/workitem_flow.py：拒绝基线提交与足迹内未提交改动",
-    "tests/test_workitem_delivery_guard.py：覆盖基线、未跟踪、未暂存与无关文件场景",
-    "tests/test_worktree_index_guard.py：补齐新闸门测试桩"
+    "modules/agent_sftp.py：拆分 GET/PUT 上限，PUT 提高到 64MiB",
+    "modules/agent_local.py：本机 SFTP PUT 同步提高到 64MiB",
+    "tests/test_sftp_put_large.py：16MiB 一次上传回归",
+    "tests/test_agent_api.py：超限提前拒绝回归改用 PUT 上限",
+    "docs/agent-api.md、.agents/skills/deskport/SKILL.md：同步 64MiB 契约"
   ],
   "commits": []
 }

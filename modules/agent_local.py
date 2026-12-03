@@ -24,6 +24,8 @@ from modules.fsutil import ensureParentDir
 from modules.agent_sftp import mapSftpError
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_PUT_BYTES = 64 * 1024 * 1024
+MAX_PUT_BODY_BYTES = MAX_PUT_BYTES * 2 + 65536
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 _LOCAL_SESSES = {}
 _LOCAL_SESS_LOCK = threading.Lock()
@@ -366,8 +368,8 @@ def sftpPutLocal(path, contentB64, wantSha='', mkdirs=False):
     except ValueError:
         return jsonify({'error': 'contentB64 不是合法 base64（已拒绝写入，'
                                  '原文件未被改动）'}), 400
-    if len(raw) > MAX_FILE_BYTES:
-        return jsonify({'error': '文件超过上限 (%d bytes)' % MAX_FILE_BYTES}), 413
+    if len(raw) > MAX_PUT_BYTES:
+        return jsonify({'error': '文件超过上限 (%d bytes)' % MAX_PUT_BYTES}), 413
     if wantSha and hashlib.sha256(raw).hexdigest() != wantSha.lower():
         return jsonify({'error': 'sha256 校验失败：内容与调用方摘要不一致'}), 400
     parent = os.path.dirname(native) or '.'
@@ -476,8 +478,8 @@ def agentLocalSftpPut():
     agent, err = requireAgentScope()
     if agent is None:
         return err
-    if request.content_length and request.content_length > MAX_FILE_BYTES * 2 + 65536:
-        return jsonify({'error': '请求体超过上限（文件上限 %d bytes）' % MAX_FILE_BYTES}), 413
+    if request.content_length and request.content_length > MAX_PUT_BODY_BYTES:
+        return jsonify({'error': '请求体超过上限（文件上限 %d bytes）' % MAX_PUT_BYTES}), 413
     data = request.get_json(silent=True) or {}
     resp = sftpPutLocal(data.get('path'), data.get('contentB64'),
                         str(data.get('sha256') or ''),

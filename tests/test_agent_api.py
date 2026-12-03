@@ -601,10 +601,10 @@ def test_sftp_put_rejects_oversized_body_early(env, monkeypatch):
     """§4：Content-Length 超限时收到请求即拒，不等整个上传。"""
     fake = FakeSftp()
     installSftp(monkeypatch, fake)
-    big = base64.b64encode(b'x' * (agent_sftp.MAX_FILE_BYTES + 1024)).decode()
+    monkeypatch.setattr(agent_sftp, 'MAX_PUT_BODY_BYTES', 1024)
+    big = base64.b64encode(b'x' * 2048).decode()
     resp = env.client.post('/api/agent/sftp/put', headers={'X-Agent-Token': TOKEN},
-                           data=json.dumps({'host': 'office',
-                                            'path': '/srv/big.bin',
+                           data=json.dumps({'host': 'office', 'path': '/srv/big.bin',
                                             'contentB64': big}),
                            content_type='application/json')
     assert resp.status_code == 413

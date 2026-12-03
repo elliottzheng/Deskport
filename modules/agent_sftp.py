@@ -11,8 +11,9 @@
     - list 返回 type(file/dir/symlink/fifo/…)、mode、symlink 的 target，
       path 统一为远端规范化的绝对路径（`~` 与相对路径都解析）；
     - get 支持 offset/length 分块读取大文件（整读上限 MAX_FILE_BYTES）；
-    - put 严格校验 base64（坏编码直接 400，绝不静默写空文件），可选 sha256
-      校验，写临时文件后 rename 原子落盘，覆盖时保留原文件权限。
+    - put 单次文件上限 MAX_PUT_BYTES（64MiB），严格校验 base64（坏编码直接
+      400，绝不静默写空文件），可选 sha256 校验，写临时文件后 rename 原子落盘，
+      覆盖时保留原文件权限。
 """
 import base64
 import hashlib
@@ -27,6 +28,8 @@ from modules.fsutil import decodeBase64
 from modules.ssh_sftp import _openSftp
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_PUT_BYTES = 64 * 1024 * 1024
+MAX_PUT_BODY_BYTES = MAX_PUT_BYTES * 2 + 65536
 
 _TYPE_NAMES = {
     statMod.S_IFDIR: 'dir', statMod.S_IFREG: 'file', statMod.S_IFLNK: 'symlink',
@@ -244,8 +247,8 @@ def agentSftpPut():
     if agent is None:
         return err
     # 解析请求体之前先看体量：超大上传直接拒，不等收完
-    if request.content_length and request.content_length > MAX_FILE_BYTES * 2 + 65536:
-        return jsonify({'error': '请求体超过上限（文件上限 %d bytes）' % MAX_FILE_BYTES}), 413
+    if request.content_length and request.content_length > MAX_PUT_BODY_BYTES:
+        return jsonify({'error': '请求体超过上限（文件上限 %d bytes）' % MAX_PUT_BYTES}), 413
     data = request.get_json(silent=True) or {}
     node, nodeErr = nodeArg(data)
     if nodeErr is not None:
@@ -272,8 +275,8 @@ def agentSftpPut():
     except ValueError:
         return jsonify({'error': 'contentB64 不是合法 base64（已拒绝写入，'
                                  '原文件未被改动）'}), 400
-    if len(raw) > MAX_FILE_BYTES:
-        return jsonify({'error': '文件超过上限 (%d bytes)' % MAX_FILE_BYTES}), 413
+    if len(raw) > MAX_PUT_BYTES:
+        return jsonify({'error': '文件超过上限 (%d bytes)' % MAX_PUT_BYTES}), 413
     wantSha = str(data.get('sha256') or '').lower()
     if wantSha and hashlib.sha256(raw).hexdigest() != wantSha:
         return jsonify({'error': 'sha256 校验失败：内容与调用方摘要不一致'}), 400
