@@ -35,7 +35,7 @@ def env(tmp_path, monkeypatch):
         'id': 'p1', 'name': 'p1', 'repoPath': str(tmp_path / 'repo'),
         'worktreeRoot': str(tmp_path / 'wt'), 'mainBranch': 'main',
         'gatesCmd': 'gates', 'testCmd': 'tests',
-        'devRestartCmd': 'restart-dev'})
+        'devRestartCmd': 'restart-dev', 'devRestartTimeoutSec': 900})
     wi = workitem_store.repo.create({
         'id': 'wi-a1b2c3', 'projectId': 'p1', 'title': 'dev restart',
         'state': workitem_state.INTEGRATING, 'attempt': 1,
@@ -56,10 +56,12 @@ def _gitStubs(env, calls):
 
 def test_gate_failure_restarts_dev_before_and_after_abort(env):
     calls = []
+    timeouts = []
     _gitStubs(env, calls)
 
     def step(wid, name, cmd, cwd, timeout, tmp, project=None):
         calls.append(name)
+        timeouts.append((name, timeout))
         return ('fail', 'bad gate') if name == 'gates' else ('ok', '')
 
     env.monkeypatch.setattr(workitem_integrate, '_step', step)
@@ -67,6 +69,7 @@ def test_gate_failure_restarts_dev_before_and_after_abort(env):
     workitem_integrate._jobBody(env.wi['id'], env.project, 'wi/x',
                                 lambda *a: done.append(a))
     assert calls == ['dev-restart', 'gates', 'abort', 'dev-restart']
+    assert [t for n, t in timeouts if n == 'dev-restart'] == [900, 900]
     assert done and done[0][1] == 'rework'
 
 

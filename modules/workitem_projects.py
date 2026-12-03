@@ -32,6 +32,9 @@ MAX_PROJECTS = 20
 DEFAULT_GATE_TIMEOUT = 900
 MIN_GATE_TIMEOUT = 60
 MAX_GATE_TIMEOUT = 7200
+DEFAULT_DEV_RESTART_TIMEOUT = 120
+MIN_DEV_RESTART_TIMEOUT = 30
+MAX_DEV_RESTART_TIMEOUT = 1800
 
 DEFAULT_PROJECT_ID = 'deskport'
 DESKPORT_REPO = r'E:\事项\远程\web-platform-dev'
@@ -112,6 +115,7 @@ def defaultProject():
         'mainBranch': 'main', 'worktreeRoot': DESKPORT_WORKTREE_ROOT,
         'gatesCmd': DEFAULT_GATES_CMD, 'testCmd': DEFAULT_TEST_CMD,
         'gateTimeoutSec': DEFAULT_GATE_TIMEOUT, 'devRestartCmd': '',
+        'devRestartTimeoutSec': DEFAULT_DEV_RESTART_TIMEOUT,
         'setupNotes': DEFAULT_SETUP_NOTES,
         'fallbackModels': [], 'sharedFiles': [], 'policy': dict(DEFAULT_POLICY),
         'builtin': True,
@@ -224,6 +228,16 @@ def validate(data, isNew=True):
         errors['gateTimeoutSec'] = ('gateTimeoutSec 需在 %d–%d 秒之间'
                                     % (MIN_GATE_TIMEOUT, MAX_GATE_TIMEOUT))
     try:
+        devRestartTimeout = int(data.get('devRestartTimeoutSec')
+                                or DEFAULT_DEV_RESTART_TIMEOUT)
+    except (TypeError, ValueError):
+        errors['devRestartTimeoutSec'] = 'devRestartTimeoutSec 必须是整数'
+        devRestartTimeout = DEFAULT_DEV_RESTART_TIMEOUT
+    if not MIN_DEV_RESTART_TIMEOUT <= devRestartTimeout <= MAX_DEV_RESTART_TIMEOUT:
+        errors['devRestartTimeoutSec'] = (
+            'devRestartTimeoutSec 需在 %d–%d 秒之间'
+            % (MIN_DEV_RESTART_TIMEOUT, MAX_DEV_RESTART_TIMEOUT))
+    try:
         policy = task_policy.validatePolicy(data.get('policy'))
     except ValueError as e:
         errors['policy'] = str(e)
@@ -232,6 +246,7 @@ def validate(data, isNew=True):
              'mainBranch': mainBranch, 'worktreeRoot': worktreeRoot,
              'gatesCmd': gatesCmd, 'testCmd': testCmd,
              'gateTimeoutSec': gateTimeout, 'devRestartCmd': devRestartCmd,
+             'devRestartTimeoutSec': devRestartTimeout,
              'setupNotes': setupNotes, 'fallbackModels': fallbackModels,
              'sharedFiles': sharedFiles, 'policy': policy}
     if isNew:

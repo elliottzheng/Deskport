@@ -1,13 +1,13 @@
 {
-  "title": "集成门禁前后同步重启 DEV",
+  "title": "集成门禁前构建 SPA 并重启 DEV",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "新增项目级 devRestartCmd：集成合并后、跑门禁前执行项目配置的 DEV 重启命令，门禁/测试失败回滚后再次执行，避免 terminal_check 使用上次重启时加载的旧 Python 代码。course 将配置重启 homework-dev-app 并等待 healthz。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "在 devRestartCmd 基础上新增 devRestartTimeoutSec（30–1800 秒，默认 120），支持 SPA 构建这类长耗时钩子。course 将配置先 build_webapp.sh 重建 static/app-v2，再重启 homework-dev-app 并等待 healthz；失败回滚后同样重建并重启。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_projects.py：项目配置新增 devRestartCmd",
-    "modules/workitem_integrate.py：门禁前与失败回滚后执行 DEV 重启钩子",
-    "tests/test_workitem_dev_restart.py：前后重启与失败回滚顺序回归",
-    "docs/agent-api.md：补充 devRestartCmd 语义"
+    "modules/workitem_projects.py：新增 devRestartTimeoutSec 校验与默认值",
+    "modules/workitem_integrate.py：DEV 钩子使用项目级超时",
+    "tests/test_workitem_dev_restart.py：钩子超时传参回归",
+    "docs/agent-api.md：补充 devRestartTimeoutSec 语义"
   ],
   "commits": []
 }

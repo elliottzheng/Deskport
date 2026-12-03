@@ -92,7 +92,8 @@ def _restartDev(wid, project, repo, tmp):
     cmd = project.get('devRestartCmd') or ''
     if not cmd:
         return 'ok', ''
-    return _step(wid, 'dev-restart', cmd, repo, 120, tmp, project)
+    timeout = int(project.get('devRestartTimeoutSec') or 120)
+    return _step(wid, 'dev-restart', cmd, repo, timeout, tmp, project)
 
 
 def _abortAndRestoreDev(repo, wid, project, tmp):
