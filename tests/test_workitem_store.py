@@ -55,7 +55,8 @@ def test_create_and_reload(env):
     assert wi['state'] == ws.QUEUED and wi['attempt'] == 0
     assert wi['maxAttempts'] == 3
     assert wi['verifyTasks'] == [] and wi['implTask'] == ''
-    assert wi['integration'] == {'commit': '', 'gates': '', 'tests': '', 'log': ''}
+    assert wi['integration'] == {'commit': '', 'failedCommit': '', 'gates': '',
+                                 'tests': '', 'log': ''}
     # 新仓储实例（重启恢复）：从盘上读回同一份
     fresh = workitem_store.WorkitemRepository(repo.store_path)
     assert fresh.get(wi['id'])['title'] == '存储'

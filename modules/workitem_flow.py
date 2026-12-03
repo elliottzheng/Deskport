@@ -43,6 +43,14 @@ def processImplResult(wi, task):
     if not target:
         core._toJudgment(wi, '实施结果没有 commit，且工作树读不到 HEAD')
         return
+    previous = wi.get('lastImplCommit') or ''
+    if previous and target == previous:
+        core.taskStatus(task, '实施交付提交 %s 未变化；平台等待新的提交后再验收'
+                        % target[:12])
+        workitem_actions.sendToImpl(
+            wi, '本次交付提交 %s 与上次相同，平台不会重复验收/集成。请完成修复并'
+                '产生新提交后再 submit_result。' % target[:12], '提交未变化')
+        return
     if head and submitted and submitted != head:
         core.taskStatus(
             task, '实施交付提交 %s 不是当前分支 HEAD，验收以 %s 为准'
@@ -131,6 +139,14 @@ def processVerdict(wi, task):
     wi['earlyStreak'] = 0            # 验收真交了结论：连续计数清零
     verdict = res.get('verdict') or ''
     if verdict == 'pass':
+        failed = (wi.get('integration') or {}).get('failedCommit') or ''
+        target = str(res.get('target') or expected or '')
+        if failed and target and (target.startswith(failed) or failed.startswith(target)):
+            core._toJudgment(wi, '验收目标 %s 与上次集成失败提交 %s 相同，平台不自动'
+                             '重复集成；请主管决定重新集成或返工。'
+                             % (target[:12], failed[:12]),
+                             frm=workitem_state.VERIFYING)
+            return
         wi['integration']['log'] = workitem_store.logPath(wi['id'])
         err = workitem_state.transition(wi, workitem_state.INTEGRATING,
                                         '验收通过，开始集成',

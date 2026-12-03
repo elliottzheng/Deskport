@@ -192,6 +192,7 @@ def integrationDone(wid, outcome, detail):
         wi['integration']['tests'] = tests
         if outcome == 'ok':
             wi['integration']['commit'] = detail or ''
+            wi['integration'].pop('failedCommit', None)
             wi['integration'].pop('failureStep', None)
             wi['integration'].pop('failureSummary', None)
             # 先收尾再进终态：integrated 就意味着任务已关、worktree 已拆
@@ -203,6 +204,7 @@ def integrationDone(wid, outcome, detail):
             if not err:
                 _notifyIntegrated(wi, detail or '')
             return
+        wi['integration']['failedCommit'] = wi.get('lastImplCommit') or ''
         wi['integration']['failureStep'] = step
         wi['integration']['failureSummary'] = _failureSummary(step, out)
         if outcome == 'sync':

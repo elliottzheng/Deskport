@@ -61,7 +61,7 @@ def blank():
         'maxAttempts': workitem_state.MAX_ATTEMPTS_DEFAULT,
         'implTask': '', 'verifyTasks': [],
         'lastImplResult': None, 'lastVerdict': None,
-        'integration': {'commit': '', 'gates': '', 'tests': '', 'log': ''},
+        'integration': {'commit': '', 'failedCommit': '', 'gates': '', 'tests': '', 'log': ''},
         'history': [],
         # §2b 防冲突：创建时声明，实施结束后用实际 diff 校正
         'footprint': [], 'footprintActual': [], 'forceParallel': False,
