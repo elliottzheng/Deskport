@@ -111,7 +111,7 @@ def defaultProject():
         'node': 'local', 'repoPath': DESKPORT_REPO,
         'mainBranch': 'main', 'worktreeRoot': DESKPORT_WORKTREE_ROOT,
         'gatesCmd': DEFAULT_GATES_CMD, 'testCmd': DEFAULT_TEST_CMD,
-        'gateTimeoutSec': DEFAULT_GATE_TIMEOUT,
+        'gateTimeoutSec': DEFAULT_GATE_TIMEOUT, 'devRestartCmd': '',
         'setupNotes': DEFAULT_SETUP_NOTES,
         'fallbackModels': [], 'sharedFiles': [], 'policy': dict(DEFAULT_POLICY),
         'builtin': True,
@@ -203,7 +203,9 @@ def validate(data, isNew=True):
         errors['mainBranch'] = 'mainBranch 过长（≤%d 字符）' % BRANCH_MAX
     gatesCmd = str(data.get('gatesCmd') or '').strip()
     testCmd = str(data.get('testCmd') or '').strip()
-    for key, cmd in (('gatesCmd', gatesCmd), ('testCmd', testCmd)):
+    devRestartCmd = str(data.get('devRestartCmd') or '').strip()
+    for key, cmd in (('gatesCmd', gatesCmd), ('testCmd', testCmd),
+                     ('devRestartCmd', devRestartCmd)):
         if len(cmd) > CMD_MAX:
             errors[key] = '命令过长（≤%d 字符）' % CMD_MAX
     setupNotes = str(data.get('setupNotes') or '').strip()
@@ -229,7 +231,7 @@ def validate(data, isNew=True):
     clean = {'name': name, 'node': node, 'repoPath': repoPath,
              'mainBranch': mainBranch, 'worktreeRoot': worktreeRoot,
              'gatesCmd': gatesCmd, 'testCmd': testCmd,
-             'gateTimeoutSec': gateTimeout,
+             'gateTimeoutSec': gateTimeout, 'devRestartCmd': devRestartCmd,
              'setupNotes': setupNotes, 'fallbackModels': fallbackModels,
              'sharedFiles': sharedFiles, 'policy': policy}
     if isNew:

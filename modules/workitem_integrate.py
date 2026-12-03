@@ -87,6 +87,22 @@ def _step(wid, name, cmd, cwd, timeout, tmp, project=None):
     return status, out
 
 
+def _restartDev(wid, project, repo, tmp):
+    """项目级 DEV 重启钩子；未配置时空操作。"""
+    cmd = project.get('devRestartCmd') or ''
+    if not cmd:
+        return 'ok', ''
+    return _step(wid, 'dev-restart', cmd, repo, 120, tmp, project)
+
+
+def _abortAndRestoreDev(repo, wid, project, tmp):
+    workitem_git.mergeAbort(repo)
+    try:
+        _restartDev(wid, project, repo, tmp)
+    except Exception as e:
+        log.warning('dev restore after abort %s failed: %s', wid, e)
+
+
 def start(wid, project, branch, done):
     """起集成作业（后台线程；同项目串行）。done(wid, outcome, detail) 回流水线。"""
     thread = threading.Thread(target=_job,
@@ -131,6 +147,11 @@ def _jobBody(wid, project, branch, done):
                 done(wid, 'rework', {'step': 'merge', 'out': out[-REWORK_OUT_MAX:]})
             return
         tmp = tempfile.mkdtemp(prefix='wi-integrate-')
+        status, out = _restartDev(wid, project, repo, tmp)
+        if status != 'ok':
+            workitem_git.mergeAbort(repo)
+            done(wid, 'rework', {'step': 'dev-restart', 'out': out[-REWORK_OUT_MAX:]})
+            return
         gateTimeout = int(project.get('gateTimeoutSec') or GATES_TIMEOUT)
         status, out = _step(wid, 'gates', project.get('gatesCmd') or 'true',
                             repo, gateTimeout, tmp, project)
@@ -138,23 +159,23 @@ def _jobBody(wid, project, branch, done):
             # 门禁超时/被杀 ≠ 代码红：不计返工、不自动派实施，交主管判断
             # （反馈 00c871b0：并发跑门禁时 pyright 被 Terminated，平台却判
             # 「gates 不绿」自动返工，复跑全绿）
-            workitem_git.mergeAbort(repo)
+            _abortAndRestoreDev(repo, wid, project, tmp)
             done(wid, 'timeout', {'step': 'gates',
                                   'out': out[-REWORK_OUT_MAX:]})
             return
         if status != 'ok':
-            workitem_git.mergeAbort(repo)
+            _abortAndRestoreDev(repo, wid, project, tmp)
             done(wid, 'rework', {'step': 'gates', 'out': out[-REWORK_OUT_MAX:]})
             return
         status, out = _step(wid, 'tests', project.get('testCmd') or 'true',
                             repo, TEST_TIMEOUT, tmp, project)
         if status == 'timeout':
-            workitem_git.mergeAbort(repo)
+            _abortAndRestoreDev(repo, wid, project, tmp)
             done(wid, 'timeout', {'step': 'tests',
                                   'out': out[-REWORK_OUT_MAX:]})
             return
         if status != 'ok':
-            workitem_git.mergeAbort(repo)
+            _abortAndRestoreDev(repo, wid, project, tmp)
             done(wid, 'rework', {'step': 'tests', 'out': out[-REWORK_OUT_MAX:]})
             return
         commit = workitem_git.commitMerge(
@@ -163,10 +184,7 @@ def _jobBody(wid, project, branch, done):
         done(wid, 'ok', commit)
     except Exception as e:      # 作业自己炸了：abort 保主仓干净，交回流水线
         log.warning('integrate job %s failed: %s', wid, e)
-        try:
-            workitem_git.mergeAbort(repo)
-        except Exception:
-            pass
+        _abortAndRestoreDev(repo, wid, project, tmp)
         workitem_store.appendLog(wid, '作业异常：%s' % e)
         done(wid, 'rework', {'step': 'job',
                         'out': '集成作业异常：%s' % str(e)[:REWORK_OUT_MAX]})

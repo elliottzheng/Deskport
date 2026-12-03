@@ -1,13 +1,13 @@
 {
-  "title": "继续验收时强制使用当前分支 tip",
+  "title": "集成门禁前后同步重启 DEV",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "修复 continue(target=verify) 与验收任务接回路径优先使用 verifyMeta/lastImplCommit、导致实施已提交新分支 tip 却仍验旧提交的问题。现在重新验收以当前工作树分支 HEAD 为准，同步刷新 lastImplCommit、verifyMeta.target/base，并保留主管说明。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "新增项目级 devRestartCmd：集成合并后、跑门禁前执行项目配置的 DEV 重启命令，门禁/测试失败回滚后再次执行，避免 terminal_check 使用上次重启时加载的旧 Python 代码。course 将配置重启 homework-dev-app 并等待 healthz。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_setup.py：新增 verifyTarget，验收目标统一取分支 tip",
-    "modules/workitem_actions.py：continue/verify 与 revive/verify 刷新验收元数据",
-    "modules/workitem_pipeline.py：verifyPending 保留主管说明",
-    "tests/test_workitem_verify_target.py：分支 tip 与旧元数据回归"
+    "modules/workitem_projects.py：项目配置新增 devRestartCmd",
+    "modules/workitem_integrate.py：门禁前与失败回滚后执行 DEV 重启钩子",
+    "tests/test_workitem_dev_restart.py：前后重启与失败回滚顺序回归",
+    "docs/agent-api.md：补充 devRestartCmd 语义"
   ],
   "commits": []
 }
