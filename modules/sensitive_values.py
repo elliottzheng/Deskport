@@ -27,20 +27,27 @@ TOKEN_FILE = os.path.join(os.path.expanduser('~'), '.deskport-agent-node',
 REDACT_TYPES = frozenset(('tool', 'tool_result', 'assistant',
                           'permission_request', 'result'))
 
-# 疑似密钥的形状（2026-11-30 反馈 f10b6e05）：容器 SERVICE_SECRET 明文进过
-# 任务事件流——它不是任何已注册值，已知值脱敏拦不住。补一层模式脱敏：
-# 键名像凭据（secret/token/password/api key/credential/private key）且值
-# ≥8 字符的赋值/JSON 形态，连同 PEM 私钥块一起打码。键名不像的一律放过
-# ——误伤正常输出的代价大于泄露残余；这不是猜裸值，是认「键=值」形状。
+# 疑似密钥的形状（2026-11-30 反馈 f10b6e05 / 2026-12-04 反馈 3aee49c3）：
+# 容器 SERVICE_SECRET、curl 的 X-Session-Token/Authorization/Cookie 请求头
+# 都可能把明文写进任务事件流——它们不一定是已注册值。补一层模式脱敏：
+# 键名像凭据且值 ≥8 字符的赋值/JSON 形态、凭据请求头、Bearer 令牌与 PEM
+# 私钥块一起打码；键名不像的一律放过，不猜裸值。
 SECRET_ASSIGN_RE = re.compile(
     # 前瞻先确认标识符里含凭据词（词在开头也算——前缀的 [A-Za-z_] 会吃掉
     # 首字母，直接写进前缀里 PASSWORD_HINT 这类永远匹配不上），再整体吃下
     # 标识符；分隔符两侧的可选引号照顾 JSON 形态（"api_key": "sk-…"）
     r'(?P<key>(?=[A-Za-z0-9_.-]*'
-    r'(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY|INVITE[_-]?CODE))'
+    r'(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY|'
+    r'INVITE[_-]?CODE|AUTHORIZATION|COOKIE))'
     r'[A-Za-z_][A-Za-z0-9_.-]*)'
     r'["\']?\s*[=:]\s*["\']?'
-    r'(?P<val>[^\s"\',;{}\[\]<>]{8,})', re.I)
+    r'(?P<val>[^\s"\',;{}\[\]\\]{8,})', re.I)
+HEADER_CREDENTIAL_RE = re.compile(
+    r'(?P<key>\b(?:X-[A-Za-z0-9-]*(?:Token|Key|Secret|Password)|Authorization)'
+    r'\s*:\s*)(?P<val>[^\s"\'\\]+)', re.I)
+COOKIE_HEADER_RE = re.compile(
+    r'(?P<key>\bCookie\s*:\s*)(?P<val>[^"\\\r\n]+)', re.I)
+BEARER_RE = re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{8,}', re.I)
 PEM_RE = re.compile(
     r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----',
     re.S | re.I)
@@ -48,11 +55,14 @@ SUSPECT_LABEL = 'suspected-secret'
 
 
 def _maskSuspected(text):
-    """模式脱敏：疑似密钥赋值与 PEM 私钥块 → <redacted:suspected-secret>。"""
+    """模式脱敏：疑似密钥赋值、凭据请求头与 PEM 私钥块。"""
     def repl(m):
         return m.group(0)[:m.start('val') - m.start(0)] \
             + '<redacted:%s>' % SUSPECT_LABEL
     text = SECRET_ASSIGN_RE.sub(repl, text)
+    text = BEARER_RE.sub('Bearer <redacted:%s>' % SUSPECT_LABEL, text)
+    text = HEADER_CREDENTIAL_RE.sub(repl, text)
+    text = COOKIE_HEADER_RE.sub(repl, text)
     return PEM_RE.sub('<redacted:%s>' % SUSPECT_LABEL, text)
 
 # 批 PS2 追件：stat 缓存粒度。append_event 每事件都过

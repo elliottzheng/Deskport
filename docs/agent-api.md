@@ -500,22 +500,27 @@ DELETE /api/agent/ssh/sessions/<sid>
   `permission_request` 事件（含 /log 的 jsonl 流水与 full 全文）写入前，
   中枢已知的明文令牌（remotes[].token、agentNodes[].token、federationToken、
   password、decisionApiKey、本机 node token-file；<12 字符不纳入）替换为
-  `<redacted:来源>`，config.json 热改即时生效。`exec` / `sftp` / `get` 响应
-  **不脱敏**（主控显式取数据）。policy 内建 deny：命令或文件工具路径命中
-  `config.json` / 令牌文件（`*.agent-token`、`agent_node_token`、
-  `deskport-agent-node/token`）→ 一律 ask，`allowCommands` 压不掉；
+  `<redacted:来源>`，config.json 热改即时生效。疑似凭据赋值、`X-*-Token` /
+  `Authorization` / `Cookie` 请求头与 Bearer 令牌另做模式脱敏。`exec` /
+  `sftp` / `get` 响应**不脱敏**（主控显式取数据）。policy 内建 deny：命令或
+  文件工具路径命中 `config.json` / 令牌文件（`*.agent-token`、
+  `agent_node_token`、`deskport-agent-node/token`）→ 一律 ask，
+  `allowCommands` 压不掉；
 - **policy（审批边界，R4-1/R4-2/R5-7）**：建任务可带 `policy`
   `{allowPaths, allowCommands, denyCommands, default: ask|allow|deny,
   timeoutSec, allowBackground}`（正则各 ≤30 项；`timeoutSec` 0=不超时）。
   命中 allow/deny 的调用自动落 `auto_approved` / `auto_denied` 事件，
-  只有 ask 才产生 permission_request 等人。两条服务端强制规则：
+  只有 ask 才产生 permission_request 等人。服务端强制规则：
   ① `allowBackground` 缺省 false——工具参数带 `run_in_background: true`
   的调用直接拒绝、不产生审批（`auto_denied rule=background`，原因
   「后台任务被禁用，请在前台运行」落事件给主控；ACP permission 响应只有
   selected / cancelled 两种 outcome，带不了原因文字）；② 轮次之间收到的
   审批若 callId 在本任务 tool 事件里查不到（后台幽灵审批），自动拒绝
-  （`auto_denied rule=orphan`），不挂起、不挡 message。没有 policy 的
-  任务两条都不生效，行为不变。命令按 `&& || | ;` 拆段后每段都命中
+  （`auto_denied rule=orphan`），不挂起、不挡 message；③ 命令含疑似凭据参数
+  （`X-*-Token`、`Authorization`、`Cookie`、`TOKEN=`、`--token` 等）直接
+  `auto_denied rule=danger:secret-arg:*`，不产生 permission_request，所有
+  任务生效（没有 policy 也拦），防止 inbox 监控器自动批准。没有 policy 的
+  任务前两条不生效，行为不变。命令按 `&& || | ;` 拆段后每段都命中
   `allowCommands` 才放行；**管道下游的只读消费段**（`|` 右侧的
   head/tail/grep/wc/sort/uniq 且只带普通参数）豁免逐段命中，上游段仍须
   整段命中（`cat .agent-token | head`、`rm -rf x | head` 照旧 ask）——

@@ -1,14 +1,16 @@
 {
-  "title": "工作项返工后禁止旧提交重复验收集成",
-  "urgency": "normal",
+  "title": "凭据参数禁止自动批准并加强事件脱敏",
+  "urgency": "critical",
   "restart": "web-only",
-  "summary": "修复主管 continue impl 后旧实施结果被再次消费、对同一失败提交重复验收并自动集成的问题。返工后实施交付必须产生新提交；集成失败记录 failedCommit，验收目标与该提交相同时转 needs_judgment，不再自动集成。仅重启 web，不重启 sessiond/sshd。",
+  "summary": "修复监控器从 inbox 自动批准含 X-Session-Token 等凭据参数的命令、导致令牌进入监控日志的问题。所有任务在审批前直接拒绝疑似凭据参数（auto_denied rule=danger:secret-arg:*），不产生 permission_request；事件落盘前新增凭据请求头、Cookie、Bearer 与赋值形态脱敏。仅重启 web，不重启 sessiond/sshd。",
   "changes": [
-    "modules/workitem_flow.py：拒绝未前进的实施提交与相同失败目标的自动集成",
-    "modules/workitem_pipeline.py：记录集成失败提交 failedCommit",
-    "modules/workitem_store.py：工作项集成状态增加 failedCommit",
-    "tests/test_workitem_repeat_integration_guard.py：旧提交重复验收/集成回归",
-    "docs/agent-api.md：同步返工提交与重复集成约束"
+    "modules/task_policy_readonly.py：新增凭据参数识别规则",
+    "modules/task_policy.py：疑似凭据参数返回 deny",
+    "modules/task_permission.py：无 policy 任务也先拦凭据参数",
+    "modules/sensitive_values.py：请求头/Cookie/Bearer 模式脱敏",
+    "tests/test_task_policy_secret_args.py：凭据参数拒绝与脱敏回归",
+    "tests/test_r57_background_guard.py：有/无 policy 均不产生审批请求",
+    "docs/agent-api.md：同步凭据参数强制拒绝契约"
   ],
   "commits": []
 }

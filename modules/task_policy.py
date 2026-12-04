@@ -9,8 +9,8 @@
        → deny（rule=background，R5-7 幽灵审批循环的源头；policy 缺省时
        evaluate 不会被调用，行为不变）；
     1. 命令段命中 denyCommands → ask（deny 的语义是"强制人工"）；
-    1b. 命令段或文件工具的路径参数命中敏感文件（config.json / 令牌文件）
-        → ask（R5-2 内建 deny，policy 压不掉，read-only 白名单也压不掉）；
+    1b. 命令段/文件工具路径命中敏感文件 → ask；命令含疑似 secret 参数
+        → deny（rule=danger:secret-arg:*，阻止 inbox 自动批准）；
     1c. 命令含未闭合 heredoc（<<TAG 找不到终止行）→ ask
         （rule=danger:heredoc）：`cat <<EOF & rm -rf y` 里 & 之后的命令
         bash 实测会执行，而剩余文本不可判定，整条不猜（四验返工；闭合
@@ -51,8 +51,8 @@ import os
 import re
 
 from modules import task_policy_pipe
-from modules.task_policy_readonly import (ENV_DUMP_RES, SENSITIVE_FILE_RE,
-                                         segmentsReadonly, underAny)
+from modules.task_policy_readonly import (ENV_DUMP_RES, SECRET_ARG_RES,
+                                         SENSITIVE_FILE_RE, segmentsReadonly, underAny)
 
 READONLY_KINDS = {'read'}
 WRITE_KINDS = {'edit', 'delete'}
@@ -354,9 +354,9 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
         # L5：按名字批量杀进程——内建询问压过 allowCommands/default（一律 ask）
         if killByNameHit(args):
             return 'ask', 'danger:kill-by-name'
-        for pattern, label in ENV_DUMP_RES:   # 反馈 f10b6e05：env-dump 一律 ask
+        for pattern, label in ENV_DUMP_RES + SECRET_ARG_RES:
             if pattern.search(cmdNoHeredoc):
-                return 'ask', 'danger:' + label
+                return ('deny' if label.startswith('secret-arg:') else 'ask'), 'danger:' + label
         # 敏感路径按未剥引号原文先查——引号里的路径会被 stripped 剥掉，
         # 若等 segments 才查，allowCommands:^ 会先放行（反馈 415ffdb8：
         # cat "/.../deskport-agent-node/x.py" 实测绕过）。heredoc 已在

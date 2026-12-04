@@ -125,6 +125,23 @@ SENSITIVE_FILE_RE = tuple(re.compile(p, re.I) for p in (
 # 线上实例：内置规则放行 `docker exec <容器> printenv | grep -i secret`，
 # 容器 SERVICE_SECRET 明文进了任务事件流；同一任务还被放行读 .secret_key。
 # 与 kill-by-name 同族：段首判定（引号内文本同样参与，宁多问）。
+# 凭据参数（2026-12-04 反馈 3aee49c3）：请求头/赋值/CLI flag 里直接带明文
+# 令牌时，监控器可能从 inbox 自动批准——服务端直接 deny，不给它批的机会。
+SECRET_ARG_RES = (
+    (re.compile(r'(?:^|[\s"\'])X-[A-Za-z0-9-]*(?:Token|Key|Secret|Password)\s*[:=]',
+                re.I), 'secret-arg:header-credential'),
+    (re.compile(r'(?:^|[\s"\'])(?:Proxy-)?Authorization\s*[:=]', re.I),
+     'secret-arg:header-authorization'),
+    (re.compile(r'(?:^|[\s"\'])Cookie\s*[:=]', re.I), 'secret-arg:header-cookie'),
+    (re.compile(r'(?:^|[\s;&|])(?:[A-Za-z_][A-Za-z0-9_]*[_-])?'
+                r'(?:Token|Secret|Password|Passwd|Api[_-]?Key|Session[_-]?Key|'
+                r'Private[_-]?Key)\s*=', re.I), 'secret-arg:env-assignment'),
+    (re.compile(r'--(?:Token|Password|Passwd|Secret|Api[_-]?Key|Access[_-]?Token|'
+                r'Session[_-]?Token)(?:\s+|=)', re.I), 'secret-arg:cli-credential'),
+    (re.compile(r'\bBearer\s+[A-Za-z0-9._~+/=-]{8,}', re.I), 'secret-arg:bearer-token'),
+)
+
+
 ENV_DUMP_RES = (
     (re.compile(r'\bdocker\s+exec\b[^\r\n]*\b(?:printenv|env)\b', re.I),
      'env:docker-exec'),

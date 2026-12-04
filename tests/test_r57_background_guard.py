@@ -206,6 +206,31 @@ def test_orphan_rule_not_applied_mid_turn(env):
     assert 'auto_denied' not in types
 
 
+@pytest.mark.parametrize('policy', [
+    None,
+    {'allowCommands': [r'^'], 'default': 'allow', 'timeoutSec': 1},
+])
+def test_secret_header_call_auto_denied_not_sent_to_controller(env, policy):
+    """凭据请求头直接 auto_denied，监控器无从从 inbox 自动批准。"""
+    from modules.tasks_runner import _handleAcpPermission, _handleAcpUpdate
+    cmd = 'curl -H "X-Session-Token: test-token-123" http://127.0.0.1/x'
+    body = {'prompt': 'x'}
+    if policy:
+        body['policy'] = policy
+    tid = create(env, body).get_json()['task']['id']
+    task, agent = _adopt(env, tid)
+    _handleAcpUpdate(task, {'sessionUpdate': 'tool_call',
+                            'toolCallId': 'call-secret-1', 'title': 'Bash',
+                            'kind': 'execute', 'status': 'in_progress',
+                            'rawInput': {'command': cmd}})
+    assert _handleAcpPermission(task, agent, permParams('call-secret-1'),
+                                'req-secret') is None
+    denied = [e for e in task['events'] if e['type'] == 'auto_denied']
+    assert len(denied) == 1
+    assert denied[0]['rule'] == 'danger:secret-arg:header-credential'
+    assert 'permission_request' not in [e['type'] for e in task['events']]
+
+
 def test_orphan_rule_not_applied_when_callid_known(env):
     """轮次之间但 callId 在 tool 事件里查得到：不是孤儿，照常走审批流程。"""
     from modules.tasks_runner import _handleAcpPermission, _handleAcpUpdate

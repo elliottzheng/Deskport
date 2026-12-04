@@ -168,6 +168,16 @@ def handleAcpPermission(task, agent, params, requestId):
     argsForEvent = rawInput if isinstance(rawInput, (dict, list)) \
         else str(rawInput or '')
     paths = task_policy.permissionPaths(params)
+    # 凭据参数在所有任务上先拦一道：没有 policy 的任务也必须阻止 inbox
+    # 监控器自动批准（反馈 3aee49c3）。有 policy 时下面还会再判一次。
+    secretRule = task_policy.evaluate(
+        {'default': 'ask'}, kind, title, rawInput,
+        cwd=task.get('workspace') or '', paths=paths)[1]
+    if secretRule.startswith('danger:secret-arg:'):
+        store.repo.append_event(
+            task, 'auto_denied', callId=callId, rule=secretRule, name=title,
+            text='检测到疑似凭据参数，已拒绝自动批准；请使用平台提供的凭据入口或由人工执行。')
+        return None
     options = []
     for opt in params.get('options') or []:
         options.append({'optionId': opt.get('optionId') or '',
