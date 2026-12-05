@@ -322,10 +322,9 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                 if sessionEnded:
                     return   # 进程已退出且事件推完，无需再连
             except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    # 会话已被 node 侧删除：安静待命直至 close
-                    time.sleep(10)
-                    continue
+                if e.code in (404, 409):
+                    # 会话已删除/归档：旧 client 不再重连，续接会创建新 client。
+                    return
             except Exception:
                 pass
             # 断连（NAT 掐断/隧道死）是暂时的：重建隧道、放慢节奏重连，
@@ -375,6 +374,11 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                     '/api/sessions/%s/permission' % self.node_sid,
                     {'requestId': requestId, 'optionId': optionId or ''},
                     timeout=10)
+                if status == 404 and isinstance(data, dict) and data.get('ok') is False:
+                    # worker 已不再挂这条请求（重复/重启后的陈旧审批）。它不是
+                    # 任务错误，也不是传输故障；忽略即可，别把 404 写进任务 error。
+                    log.info('permission decision stale requestId=%s', requestId)
+                    return
                 if status != 200:
                     raise RuntimeError('HTTP %s: %s'
                                        % (status, data.get('error') or data))

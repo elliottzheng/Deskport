@@ -1,16 +1,15 @@
 {
-  "title": "凭据参数禁止自动批准并加强事件脱敏",
+  "title": "修复节点重启后会话恢复与陈旧审批错误",
   "urgency": "critical",
-  "restart": "web-only",
-  "summary": "修复监控器从 inbox 自动批准含 X-Session-Token 等凭据参数的命令、导致令牌进入监控日志的问题。所有任务在审批前直接拒绝疑似凭据参数（auto_denied rule=danger:secret-arg:*），不产生 permission_request；事件落盘前新增凭据请求头、Cookie、Bearer 与赋值形态脱敏。仅重启 web，不重启 sessiond/sshd。",
+  "restart": "full",
+  "summary": "修复 ai-xmyz 多个工作项在 Deskport 重启后连续失败的问题。节点 front 在归档会话上尊重 hub 请求的 fork，不再强制 session/load 导致 60 秒超时；hub 忽略陈旧审批 404，并在 SSE 收到 404/409 终止状态时停止无限重连。需重启 web 与 ai-xmyz agent node front；worker 不重启。",
   "changes": [
-    "modules/task_policy_readonly.py：新增凭据参数识别规则",
-    "modules/task_policy.py：疑似凭据参数返回 deny",
-    "modules/task_permission.py：无 policy 任务也先拦凭据参数",
-    "modules/sensitive_values.py：请求头/Cookie/Bearer 模式脱敏",
-    "tests/test_task_policy_secret_args.py：凭据参数拒绝与脱敏回归",
-    "tests/test_r57_background_guard.py：有/无 policy 均不产生审批请求",
-    "docs/agent-api.md：同步凭据参数强制拒绝契约"
+    "agent_node/node_front.py：resume 归档会话时保留 fork 请求",
+    "modules/agent_nodes.py：陈旧审批 404 不写任务错误",
+    "modules/agent_nodes.py：SSE 404/409 停止重连",
+    "tests/test_node_resume_fork.py：fork、陈旧审批、终止重连回归",
+    "agent_node/README.md：更新重启续接语义",
+    "tools/structure_data.py：同步 agent_nodes 行数预算"
   ],
   "commits": []
 }

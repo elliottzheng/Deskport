@@ -218,7 +218,7 @@ class WorkerRegistry:
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                 'model': model, 'effort': str(effort or '').strip(),
                 'kimiSessionId': resume_session_id or kimi_session_id,
-                'fork': bool(fork) and not resume_session_id,
+                'fork': bool(fork),
                 'httpToken': uuid.uuid4().hex, 'expects': str(expects or '').strip(),
                 'mcpServers': _localMcpServers(mcp_servers, mcp_key, self.port,
                                                self.token, mcp_token)}

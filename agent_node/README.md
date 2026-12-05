@@ -63,8 +63,9 @@ pgrep 自身也会匹配到 bash 包装壳，要确认拿到的是 python 进程
 `~/.deskport-agent-node/token`（hub 的 `config.getAgentNodeToken` 读这个，
 现役 node 也用这个）；重启命令用错文件 hub 会 401（任务报「远端会话创建
 失败(401)」）。② node 重启后 hub 内存里持旧 node_sid 的客户端会 prompt 到
-已归档 husk 吃到 409「会话已归档」，任务转 failed——**再戳一次**即走全新
-create + fork/load 恢复（首次戳活失败是预期的，不是bug）。
+已归档 husk 吃到 409「会话已归档」；旧 SSE client 收到 404/409 会停止重连。
+续接/重建 client 走全新 create + fork/session load，`fork` 请求在归档会话上
+也会被尊重（反馈 a9374d9b：旧实现强制 fork=False，导致大会话反复 load 超时）。
 `/health` 的 `workers.codeStamps` 旧戳随旧 worker 跑完自然归零。
 
 **想让在途会话立刻用上新 worker 代码（停车回收，分钟级）**：
