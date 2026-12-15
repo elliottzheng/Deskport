@@ -161,8 +161,8 @@ def test_model_preflight_refreshes_fresh_cache_after_async_probe(monkeypatch):
     monkeypatch.setattr(nodes, 'nodeRequest', request)
     err, got = avail.modelPreflight('fake', model, timeoutSec=0.6)
     assert err is None
-    assert got['modelStatus'][model]['usable'] is True and nodes._healthModels['data'][
-        'fake']['modelStatus'][model]['usable'] is True
+    assert (state['healthReads'] >= 2 and got['modelStatus'][model]['usable'] is True
+            and nodes._healthModels['data']['fake']['modelStatus'][model]['usable'] is True)
     assert calls[0][1:] == ('POST', '/api/probe-models', {'models': [model]}) and all(
         call[0] == 'fake' for call in calls)
 
