@@ -118,3 +118,16 @@ def test_impl_prompt_rejects_overlong_plain_spec_block():
 
     with pytest.raises(ValueError, match='实施提示超长'):
         prompts.implPrompt(wi, {}, '规' * 4000)
+
+
+def test_impl_prompt_rejects_fixed_body_without_room_for_spec_ref():
+    wi = {'worktree': r'E:\repo\worktree'}
+    fixedLength = len(prompts.implPrompt(wi, {}, ''))
+    refLength = len(prompts.specRef(wi['worktree'], '', '规' * 4000)[0])
+    defaultTitle = '完成本工作项'
+    titleLength = len(defaultTitle) + 4000 - fixedLength - refLength + 1
+    wi['title'] = '题' * titleLength
+    specBlock = prompts.specRef(wi['worktree'], '', '规' * 4000)[0]
+
+    with pytest.raises(ValueError, match='无法容纳规格引用'):
+        prompts.implPrompt(wi, {}, specBlock)
