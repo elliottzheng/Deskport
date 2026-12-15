@@ -168,16 +168,41 @@ def test_local_exec_timeout_kills_tree(env):
 
 # ---- _findBash fallback（反馈 ced9ad57：prod PATH 只有 Git\cmd，which 全挂） ----
 
-def test_findBash_prefers_which(monkeypatch, tmp_path):
-    """which 命中时行为不变：原路径优先，不走 fallback。"""
+def test_findBash_prefers_git_fallback(monkeypatch, tmp_path):
+    """固定 Git Bash 路径存在且是 GNU bash 时优先于 PATH 候选。"""
     import modules.agent_local as localMod
-    fake = tmp_path / 'which-bash.exe'
-    fake.write_bytes(b'')
+    whichFake = tmp_path / 'which-bash.exe'
+    whichFake.write_bytes(b'')
+    fallback = tmp_path / 'git-bash.exe'
+    fallback.write_bytes(b'')
     monkeypatch.setattr('shutil.which',
-                        lambda name: str(fake) if name == 'bash' else None)
-    monkeypatch.setattr(localMod, '_bashFallbackPaths',
-                        lambda: [r'C:\Program Files\Git\bin\bash.exe'])
-    assert localMod._findBash() == str(fake)
+                        lambda name: str(whichFake) if name == 'bash' else None)
+    monkeypatch.setattr(localMod, '_bashFallbackPaths', lambda: [str(fallback)])
+    monkeypatch.setattr(localMod, '_isGnuBash', lambda p: True)
+    assert localMod._findBash() == str(fallback)
+
+
+def test_findBash_ignores_non_gnu_path_bash(monkeypatch, tmp_path):
+    """PATH 里的 ps-bash（--version 非 GNU bash）不被选中，回退 Git 固定路径。"""
+    import modules.agent_local as localMod
+    psBash = tmp_path / 'ps-bash.exe'
+    psBash.write_bytes(b'')
+    gitBash = tmp_path / 'git-bash.exe'
+    gitBash.write_bytes(b'')
+    monkeypatch.setattr('shutil.which',
+                        lambda name: str(psBash) if name == 'bash' else None)
+    monkeypatch.setattr(localMod, '_bashFallbackPaths', lambda: [str(gitBash)])
+    monkeypatch.setattr(localMod, '_isGnuBash', lambda p: p == str(gitBash))
+    assert localMod._findBash() == str(gitBash)
+
+
+def test_isGnuBash_rejects_ps_bash():
+    """真机回归：.local/bin 的 ps-bash 0.12.0 不能通过 GNU bash 校验。"""
+    ps = os.path.expanduser('~/.local/bin/bash.exe')
+    if not os.path.isfile(ps):
+        pytest.skip('本机无 ps-bash')
+    import modules.agent_local as localMod
+    assert localMod._isGnuBash(ps) is False
 
 
 def test_bashFallbackPaths_standard_locations():
@@ -199,6 +224,7 @@ def test_findBash_fallback_candidates(monkeypatch, tmp_path):
         cands.append(cand)
     monkeypatch.setattr(localMod, '_bashFallbackPaths',
                         lambda: [str(c) for c in cands])
+    monkeypatch.setattr(localMod, '_isGnuBash', lambda p: os.path.isfile(p))
     assert localMod._findBash() is None
     for cand in cands:
         assert localMod._findBash() is None
