@@ -71,6 +71,30 @@ def test_impl_prompt_still_inlines_short_spec():
     assert len(text) <= 4000
 
 
+def test_impl_prompt_switches_to_file_ref_one_char_over_budget():
+    wi = {
+        'title': '预算边界',
+        'worktree': r'E:\repo\worktree',
+        'branch': 'wi/boundary',
+        'footprint': ['modules/workitem_prompts.py'],
+    }
+    project = {'mainBranch': 'main', 'setupNotes': '只改声明足迹'}
+    fixedLength = len(prompts.implPrompt(wi, project, ''))
+    header = '【规格全文】\n'
+    specText = '规' * (4000 - fixedLength - len(header))
+
+    exactBlock = prompts.specRef(wi['worktree'], '', specText)[0]
+    exactText = prompts.implPrompt(wi, project, exactBlock)
+    overBlock = prompts.specRef(wi['worktree'], '', specText + '多')[0]
+    overText = prompts.implPrompt(wi, project, overBlock)
+
+    assert len(exactText) == 4000
+    assert exactText.startswith('【目标】预算边界\n\n【规格全文】\n')
+    assert len(overText) <= 4000
+    assert '【规格】' in overText and '.wi-spec.md' in overText
+    assert '【规格全文】' not in overText
+
+
 def test_impl_prompt_keeps_spec_path_file_reference():
     wi = {'worktree': r'E:\repo\worktree', 'branch': 'wi/path'}
     specBlock = prompts.specRef(wi['worktree'], '/tmp/spec.md', '')[0]
