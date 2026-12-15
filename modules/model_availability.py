@@ -68,6 +68,38 @@ def nodeModelDecl(name=''):
     return decl(name)
 
 
+def _refreshNodeHealth(name):
+    """只刷新当前执行点的 /health 缓存，不触发其它节点或模型探测。"""
+    from modules import agent_nodes as nodes, node_path
+    wanted = str(name or '').strip() or 'local'
+    node = nodes.findNode(wanted)
+    if node is not None:
+        try:
+            status, data = nodes.nodeRequest(node, 'GET', '/health', timeout=5)
+        except Exception:
+            return False
+    else:
+        from modules.federation_node_health import fetchLocalHealth
+        from modules.tasks_federation import _memberCall, findFederationMember
+        member = findFederationMember(wanted)
+        if member is None:
+            return False
+        try:
+            status, data = fetchLocalHealth(
+                member, lambda m, method, path, timeout=30:
+                _memberCall(m, method, path, timeout=5))
+        except Exception:
+            return False
+    if status != 200 or not isinstance(data, dict):
+        return False
+    with nodes._healthModelsLock:
+        merged = dict(nodes._healthModels.get('data') or {})
+        merged[wanted] = node_path.platformEntry(data)
+        nodes._healthModels['data'] = merged
+        nodes._healthModels['at'] = time.monotonic()
+    return True
+
+
 def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
     """工作项创建前的同步模型预检，返回 (拒绝理由, 可用性)。
 
@@ -108,6 +140,17 @@ def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
                 % (status, '：' + detail if detail else '')), avail
 
     while True:
+        avail = nodeModelStatus(node)
+        item = avail['modelStatus'].get(model)
+        if item and item.get('usable') is True:
+            return None, avail
+        if item and item.get('usable') is False:
+            return _unavailableReason(node, model, avail), avail
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return '模型可用性探测超时，请稍后重试或手动探测', avail
+        # 探测端点仅入队；结果异步写入 /health，轮询时定向刷新当前节点缓存。
+        _refreshNodeHealth(node)
         avail = nodeModelStatus(node)
         item = avail['modelStatus'].get(model)
         if item and item.get('usable') is True:
