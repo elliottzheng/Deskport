@@ -828,18 +828,18 @@ def taskMode(task, taskId):
     with store.repo.lock:
         if task.get('status') == 'running':
             return jsonify({'error': '这一轮还在执行，等结束再切换模式'}), 409
-        task['mode'] = mode
-        agent = store.repo.agentOf(taskId)
-        store.repo.save()
-    client = agent.get('client') if agent else None
-    if isinstance(client, KimiAcp):
+    client = (store.repo.agentOf(taskId) or {}).get('client')
+    text = '模式将在下次唤醒时生效: ' + mode
+    if client is not None and callable(getattr(client, 'set_mode', None)):
         try:
             client.set_mode(mode)
         except Exception as e:
             return jsonify({'error': str(e)[:300]}), 502
-        store.repo.append_event(task, 'status', text='模式已切换: ' + mode)
-    else:
-        store.repo.append_event(task, 'status', text='模式将在下次唤醒时生效: ' + mode)
+        text = '模式已切换: ' + mode
+    with store.repo.lock:
+        task['mode'] = mode
+        store.repo.save()
+    store.repo.append_event(task, 'status', text=text)
     return jsonify({'ok': True, 'mode': mode})
 
 

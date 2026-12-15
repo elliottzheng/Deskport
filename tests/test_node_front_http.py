@@ -54,7 +54,7 @@ class _StubManager:
                                attachSeq=1, replayCount=0, pendingResults=[])
 
     def list(self):
-        return [{'sid': 's-http', 'dead': False, 'createdAt': 1}]
+        return [{'sid': 's-http', 'mode': 'plan', 'dead': False, 'createdAt': 1}]
 
     def get(self, sid):
         if sid == 's-http':
@@ -126,6 +126,67 @@ def _req(port, method, path, body=None, token='tok-http', extra=None):
         return e.code, {}
 
 
+@pytest.fixture
+def modeApi(tmp_path, monkeypatch):
+    from flask import Flask
+    from modules import tasks_api, tasks_store as store
+    from modules.tasks_store import TaskRepository
+    repo = TaskRepository(str(tmp_path / 'tasks.json'), str(tmp_path / 'logs'))
+    repo.load()
+    monkeypatch.setattr(store, 'repo', repo)
+    app = Flask(__name__)
+    app.register_blueprint(tasks_api.blueprint)
+    task = {'id': 'mode-1', 'status': 'waiting', 'mode': 'default', 'seq': 0, 'events': []}
+    repo.put(task)
+    return SimpleNamespace(client=app.test_client(), repo=repo, task=task)
+
+
+def _setMode(api, mode):
+    return api.client.post('/api/tasks/mode-1/mode', json={'mode': mode})
+
+
+def test_task_mode_calls_remote_client_before_persisting(modeApi, monkeypatch):
+    from modules.agent_nodes import RemoteAcpClient
+    client = RemoteAcpClient(cwd='/tmp', node='ai-xmyz')
+    calls = []
+    monkeypatch.setattr(client, 'set_mode',
+                        lambda mode: calls.append((mode, modeApi.task['mode'])))
+    modeApi.repo.setAgent('mode-1', {'client': client})
+    assert _setMode(modeApi, 'plan').status_code == 200
+    assert calls == [('plan', 'default')]
+    assert modeApi.task['mode'] == 'plan'
+    assert modeApi.task['events'][-1]['text'] == '模式已切换: plan'
+
+
+def test_task_mode_running_stays_409(modeApi):
+    calls = []
+    modeApi.repo.setAgent('mode-1', {'client': SimpleNamespace(set_mode=calls.append)})
+    modeApi.task['status'] = 'running'
+    beforeSeq = modeApi.task['seq']
+    assert _setMode(modeApi, 'auto').status_code == 409
+    assert not calls and modeApi.task['mode'] == 'default'
+    assert modeApi.task['seq'] == beforeSeq
+
+
+def test_task_mode_failure_keeps_mode_and_events(modeApi):
+    def fail(mode):
+        raise RuntimeError('remote mode failed')
+
+    modeApi.repo.setAgent('mode-1', {'client': SimpleNamespace(set_mode=fail)})
+    beforeSeq = modeApi.task['seq']
+    resp = _setMode(modeApi, 'yolo')
+    assert resp.status_code == 502
+    assert resp.get_json()['error'] == 'remote mode failed'
+    assert modeApi.task['mode'] == 'default' and modeApi.task['seq'] == beforeSeq
+    assert all('模式已切换' not in e.get('text', '') for e in modeApi.task['events'])
+
+
+def test_task_mode_without_client_defers(modeApi):
+    assert _setMode(modeApi, 'plan').status_code == 200
+    assert modeApi.task['mode'] == 'plan'
+    assert modeApi.task['events'][-1]['text'] == '模式将在下次唤醒时生效: plan'
+
+
 def test_front_http_create_body_reaches_registry(frontHttp):
     status, body = _req(frontHttp.port, 'POST', '/api/sessions', {
         'cwd': '/mnt/x', 'mode': 'default', 'sessionId': 'session_a',
@@ -166,7 +227,8 @@ def test_front_http_auth_required(frontHttp):
 
 
 def test_front_http_session_routes_proxy(frontHttp):
-    assert _req(frontHttp.port, 'GET', '/api/sessions')[0] == 200
+    status, body = _req(frontHttp.port, 'GET', '/api/sessions')
+    assert status == 200 and body['sessions'][0]['mode'] == 'plan'
     assert _req(frontHttp.port, 'GET', '/api/sessions/s-http')[0] == 200
     assert _req(frontHttp.port, 'GET', '/api/sessions/nope')[0] == 404
     assert _req(frontHttp.port, 'POST', '/api/sessions/s-http/prompt',

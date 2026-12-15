@@ -281,7 +281,7 @@ class WorkerRegistry:
                 s.update(running=bool(meta.get('running')),
                          dead=bool(meta.get('dead')), seq=int(meta.get('seq') or 0),
                          lastActive=int(meta.get('lastActive') or s['lastActive']),
-                         exitCode=meta.get('exitCode'))
+                         exitCode=meta.get('exitCode'), mode=meta.get('mode') or s.get('mode'))
             except Exception:
                 pass
             out.append(self._metaOf(s))

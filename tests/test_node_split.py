@@ -287,9 +287,11 @@ def test_front_list_and_workers_summary(tmp_path, monkeypatch):
                         lambda sid, m, p, timeout=30: (200, {'running': True,
                                                              'dead': False,
                                                              'seq': 3,
-                                                             'lastActive': 66}))
+                                                             'lastActive': 66,
+                                                             'mode': 'plan'}))
     out = {s['sid']: s for s in mgr.list()}
     assert out['a']['archived'] is True and out['b']['running'] is True
+    assert out['b']['mode'] == 'plan' and mgr.get('b')['mode'] == 'plan'
     summary = mgr.workersSummary()
     assert summary == {'total': 1, 'alive': 1, 'codeStamps': {'st1': 1}}
 
