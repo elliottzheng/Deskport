@@ -152,7 +152,7 @@ def test_model_preflight_refreshes_fresh_cache_after_async_probe(monkeypatch):
             return 200, {'queued': 1, 'models': [model]}
         if method == 'GET' and path == '/health':
             state['healthReads'] += 1
-            ready = state['probed'] and state['healthReads'] >= 2
+            ready = state['probed'] and state['healthReads'] >= 2  # 首次空、二次就绪
             status = {model: {'usable': True, 'checkedAt': 2, 'error': ''}} if ready else {}
             return 200, {'models': [model], 'defaultModel': model,
                          'modelStatus': status, 'usableModels': [model] if ready else []}
