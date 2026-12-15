@@ -13,7 +13,7 @@ import pytest
 from types import SimpleNamespace
 
 import config as configMod
-from modules import agent_nodes, events as eventsMod, leads_store
+from modules import agent_nodes, events as eventsMod, leads_store, model_availability
 from modules import task_result, tasks_store as store, tasks_api
 from modules import workitem_projects, workitem_state
 from modules import workitem_store
@@ -49,6 +49,15 @@ def env(tmp_path, monkeypatch):
                             str(tmp_path / 'state' / 'projects.json')))
     monkeypatch.setattr(agent_nodes, 'shutdownNodeSession',
                         lambda node, sid: True)
+    monkeypatch.setattr(agent_nodes, 'nodeModelDecl',
+                        lambda node='': {'name': node or 'local',
+                                         'models': ['m1', 'm2'], 'default': 'm1'})
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', lambda node: {
+        'modelStatus': {m: {'usable': True, 'checkedAt': 1, 'error': ''}
+                        for m in ('m1', 'm2')},
+        'usableModels': ['m1', 'm2']})
+    monkeypatch.setattr(model_availability, 'probeNodeModels',
+                        lambda node, models=None: pytest.fail('缓存可用时不应发起探测'))
     repo.load()
     from app import create_app
     app, _sock = create_app(pluginRoots=[], pluginNavDir=str(tmp_path / 'nav'))
@@ -97,6 +106,12 @@ def newWorkitem(env, lead=''):
     return resp.get_json()['workItem']['id']
 
 
+def assertNoWorktreeOrCard(env):
+    assert not (env.tmp / 'wt').exists()
+    assert workitem_store.repo.list() == []
+    assert env.stub.created == []
+
+
 # ---------------------------------------------------------------- 创建与鉴权
 
 def test_create_list_detail_web_session(env):
@@ -125,6 +140,136 @@ def test_workitem_effort_fields_and_task_summary(env):
     assert env.stub.created[0]['effort'] == 'high'
     detail = call(env, 'get', '/api/workitems/%s' % wi['id']).get_json()['workItem']
     assert detail['tasks'][0]['effort'] == 'high'
+
+
+@pytest.mark.parametrize('field', ['implModel', 'verifyModel'])
+def test_create_rejects_cached_unavailable_model_before_worktree(env, monkeypatch, field):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    unavailable = 'm1' if field == 'implModel' else 'm2'
+    status = {m: {'usable': m != unavailable, 'checkedAt': 1,
+                  'error': '' if m != unavailable else 'API Key 已过期'}
+              for m in ('m1', 'm2')}
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', lambda node: {
+        'modelStatus': status,
+        'usableModels': [m for m in ('m1', 'm2') if m != unavailable]})
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': '模型预检', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert resp.status_code == 400, resp.get_json()
+    body = resp.get_json()
+    assert body['model'] == unavailable
+    assert body['usableModels'] == [m for m in ('m1', 'm2') if m != unavailable]
+    assert body['probedModelStatus']['usable'] is False
+    assert '不可用' in body['error']
+    assertNoWorktreeOrCard(env)
+
+
+def test_create_rejects_undeclared_model_before_worktree(env, monkeypatch):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    monkeypatch.setattr(agent_nodes, 'nodeModelDecl',
+                        lambda node='': {'name': node or 'local',
+                                         'models': ['m1'], 'default': 'm1'})
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', lambda node: {
+        'modelStatus': {'m1': {'usable': True, 'checkedAt': 1, 'error': ''}},
+        'usableModels': ['m1']})
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': '白名单', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert resp.status_code == 400, resp.get_json()
+    body = resp.get_json()
+    assert body['model'] == 'm2'
+    assert body['usableModels'] == ['m1']
+    assert body['probedModelStatus'] is None
+    assert '不支持模型' in body['error']
+    assertNoWorktreeOrCard(env)
+
+
+@pytest.mark.parametrize('usable', [False, True])
+def test_create_workitem_probes_unknown_verify_model(env, monkeypatch, usable):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    status = {'m1': {'usable': True, 'checkedAt': 1, 'error': ''},
+              'm2': {'usable': None, 'checkedAt': 0, 'error': ''}}
+    calls = []
+
+    def nodeStatus(node):
+        return {'modelStatus': {m: dict(v) for m, v in status.items()
+                                if v.get('usable') is not None},
+                'usableModels': sorted(m for m, v in status.items()
+                                       if v.get('usable') is True)}
+
+    def probe(node, models=None):
+        calls.append((node, models))
+        status['m2'] = {'usable': usable, 'checkedAt': 2,
+                        'error': '' if usable else 'API Key 已过期'}
+        return 200, {}
+
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', nodeStatus)
+    monkeypatch.setattr(model_availability, 'probeNodeModels', probe)
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': '未知模型', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert calls == [('local', ['m2'])]
+    if usable:
+        assert resp.status_code == 201, resp.get_json()
+        assert len(workitem_store.repo.list()) == 1
+        assert (env.tmp / 'wt').is_dir()
+    else:
+        assert resp.status_code == 400, resp.get_json()
+        body = resp.get_json()
+        assert body['model'] == 'm2'
+        assert body['probedModelStatus']['usable'] is False
+        assert '不可用' in body['error']
+        assertNoWorktreeOrCard(env)
+
+
+def test_create_workitem_probe_timeout_returns_400(env, monkeypatch):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    clock = {'now': 0.0}
+
+    def sleep(sec):
+        clock['now'] += sec
+
+    monkeypatch.setattr(model_availability, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'], sleep=sleep))
+    status = {'m1': {'usable': True, 'checkedAt': 1, 'error': ''},
+              'm2': {'usable': None, 'checkedAt': 0, 'error': ''}}
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', lambda node: {
+        'modelStatus': {'m1': dict(status['m1'])}, 'usableModels': ['m1']})
+    calls = []
+    monkeypatch.setattr(model_availability, 'probeNodeModels',
+                        lambda node, models=None: calls.append((node, models)) or (200, {}))
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': '探测超时', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert resp.status_code == 400, resp.get_json()
+    body = resp.get_json()
+    assert '探测超时' in body['error']
+    assert body['model'] == 'm2'
+    assert body['usableModels'] == ['m1']
+    assert body['probedModelStatus'] is None
+    assert calls == [('local', ['m2'])]
+    assertNoWorktreeOrCard(env)
+
+
+def test_create_workitem_legacy_probe_404_still_creates(env, monkeypatch):
+    login(env.client)
+    makeRepo(env.tmp, 'echo ok', 'echo ok', env.monkeypatch)
+    monkeypatch.setattr(model_availability, 'nodeModelStatus', lambda node: {
+        'modelStatus': {'m1': {'usable': True, 'checkedAt': 1, 'error': ''}},
+        'usableModels': ['m1']})
+    calls = []
+    monkeypatch.setattr(model_availability, 'probeNodeModels',
+                        lambda node, models=None: calls.append((node, models)) or (404, {}))
+    resp = call(env, 'post', '/api/workitems', {
+        'projectId': 'p1', 'title': '旧节点', 'specText': 'x',
+        'implModel': 'm1', 'verifyModel': 'm2', 'footprint': ['*.py']})
+    assert resp.status_code == 201, resp.get_json()
+    assert calls == [('local', ['m2'])]
+    assert len(workitem_store.repo.list()) == 1
 
 
 def test_lead_token_sees_only_own(env):

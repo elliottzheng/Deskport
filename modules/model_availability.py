@@ -7,6 +7,7 @@ web 侧的三件事：
   /health 缓存；本机执行点未启用时明确报错，不做 web 内探测兜底）
 - probeNodeModels(name, models): 手动触发探测，转发到 node / 联邦成员
 - modelGate(node, model): 建任务门禁——已知 usable=false 拒绝，没探测过的放行
+- modelPreflight(node, model): 工作项创建前的同步预检——未知模型只探当前模型
 """
 import time
 
@@ -47,6 +48,60 @@ def modelGate(node, model):
                      ', '.join(avail['usableModels']) or '（无）'))
         return reason, avail
     return None, avail
+
+
+MODEL_PREFLIGHT_TIMEOUT_SEC = 35
+MODEL_PREFLIGHT_POLL_SEC = 0.5
+
+
+def _unavailableReason(node, model, avail):
+    item = avail['modelStatus'].get(model) or {}
+    return ('执行点 %s 的模型 %s 可用性探测失败：不可用（%s）；已验证可用: %s'
+            % (str(node or 'local'), model, item.get('error') or '原因未知',
+               ', '.join(avail['usableModels']) or '（无）'))
+
+
+def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
+    """工作项创建前的同步模型预检，返回 (拒绝理由, 可用性)。
+
+    已缓存 true/false 直接结论；未探测只请求当前显式模型，并在总时限内轮询。
+    探测端点 404/405 是旧节点/旧成员的兼容分支：它们没有该端点，沿用旧行为
+    放行；这不是把未知状态当可用，其他失败与超时都明确拒绝。
+    """
+    model = str(model or '').strip()
+    if not model:
+        return None, {'modelStatus': {}, 'usableModels': []}
+    avail = nodeModelStatus(node)
+    item = avail['modelStatus'].get(model)
+    if item and item.get('usable') is True:
+        return None, avail
+    if item and item.get('usable') is False:
+        return _unavailableReason(node, model, avail), avail
+
+    deadline = time.monotonic() + max(0.0, float(timeoutSec))
+    try:
+        status, data = probeNodeModels(node, [model])
+    except Exception as e:
+        return ('模型可用性探测请求失败：%s；请稍后重试或手动探测' % e), avail
+    if status in (404, 405):
+        # 兼容分支：旧节点/旧成员没有探测端点，不能因此阻止创建工作项。
+        return None, avail
+    if not 200 <= status < 300:
+        detail = str((data or {}).get('error') or '').strip()
+        return ('模型可用性探测失败（HTTP %s）%s；请稍后重试或手动探测'
+                % (status, '：' + detail if detail else '')), avail
+
+    while True:
+        avail = nodeModelStatus(node)
+        item = avail['modelStatus'].get(model)
+        if item and item.get('usable') is True:
+            return None, avail
+        if item and item.get('usable') is False:
+            return _unavailableReason(node, model, avail), avail
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return '模型可用性探测超时，请稍后重试或手动探测', avail
+        time.sleep(min(MODEL_PREFLIGHT_POLL_SEC, remaining))
 
 
 def probeNodeModels(name, models=None):

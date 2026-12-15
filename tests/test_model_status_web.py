@@ -5,6 +5,7 @@
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,7 +31,6 @@ class _NullProber:
 @pytest.fixture
 def webEnv(tmp_path, monkeypatch):
     import hashlib
-    from types import SimpleNamespace
     import modules.agent_nodes as nodesMod
     import modules.model_availability as availMod
     from modules import events as eventsMod
@@ -108,6 +108,94 @@ def test_create_task_allows_unprobed_model(webEnv):
         'prompt': 'x', 'node': 'ai-xmyz', 'cwd': '/tmp',
         'model': 'idle/m3'}), content_type='application/json')
     assert resp.status_code == 202
+
+
+def test_model_preflight_empty_and_cached_true_skip_probe(webEnv, monkeypatch):
+    calls = []
+    avail = {'modelStatus': {'good/m2': {'usable': True, 'checkedAt': 1,
+                                        'error': ''}},
+             'usableModels': ['good/m2']}
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus', lambda name: avail)
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: calls.append((name, models)))
+    assert webEnv.availMod.modelPreflight('ai-xmyz', '') == (
+        None, {'modelStatus': {}, 'usableModels': []})
+    assert webEnv.availMod.modelPreflight('ai-xmyz', 'good/m2') == (None, avail)
+    assert calls == []
+
+
+def test_model_preflight_cached_false_returns_status(webEnv, monkeypatch):
+    calls = []
+    avail = {'modelStatus': {'bad/m1': {'usable': False, 'checkedAt': 1,
+                                       'error': 'API Key 已过期'}},
+             'usableModels': ['good/m2']}
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus', lambda name: avail)
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: calls.append((name, models)))
+    err, got = webEnv.availMod.modelPreflight('ai-xmyz', 'bad/m1')
+    assert '不可用' in err and 'API Key 已过期' in err
+    assert got == avail
+    assert calls == []
+
+
+@pytest.mark.parametrize('usable', [False, True])
+def test_model_preflight_probes_only_selected_model(webEnv, monkeypatch, usable):
+    initial = {'modelStatus': {'idle/m3': {'usable': None, 'checkedAt': 0,
+                                          'error': ''}},
+               'usableModels': []}
+    final = {'modelStatus': {'idle/m3': {'usable': usable, 'checkedAt': 2,
+                                        'error': '' if usable else '挂'}},
+             'usableModels': ['idle/m3'] if usable else []}
+    statuses = iter([initial, final])
+    calls = []
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus', lambda name: next(statuses))
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: calls.append((name, models)) or (200, {}))
+    err, got = webEnv.availMod.modelPreflight('ai-xmyz', 'idle/m3')
+    assert calls == [('ai-xmyz', ['idle/m3'])]
+    assert got == final
+    assert (err is None) is usable
+    if not usable:
+        assert '不可用' in err
+
+
+def test_model_preflight_timeout_is_explicit(webEnv, monkeypatch):
+    clock = {'now': 0.0}
+
+    def sleep(sec):
+        clock['now'] += sec
+
+    monkeypatch.setattr(webEnv.availMod, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'], sleep=sleep))
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus',
+                        lambda name: {'modelStatus': {}, 'usableModels': []})
+    calls = []
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: calls.append((name, models)) or (200, {}))
+    err, _avail = webEnv.availMod.modelPreflight('ai-xmyz', 'idle/m3', timeoutSec=1)
+    assert '探测超时' in err
+    assert calls == [('ai-xmyz', ['idle/m3'])]
+    assert clock['now'] == 1
+
+
+@pytest.mark.parametrize('status', [404, 405])
+def test_model_preflight_legacy_probe_endpoint_passes(webEnv, monkeypatch, status):
+    calls = []
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus',
+                        lambda name: {'modelStatus': {}, 'usableModels': []})
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: calls.append((name, models)) or (status, {}))
+    assert webEnv.availMod.modelPreflight('ai-xmyz', 'idle/m3')[0] is None
+    assert calls == [('ai-xmyz', ['idle/m3'])]
+
+
+def test_model_preflight_probe_http_error_does_not_pass(webEnv, monkeypatch):
+    monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus',
+                        lambda name: {'modelStatus': {}, 'usableModels': []})
+    monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
+                        lambda name, models=None: (500, {'error': 'boom'}))
+    err, _avail = webEnv.availMod.modelPreflight('ai-xmyz', 'idle/m3')
+    assert 'HTTP 500' in err and 'boom' in err
 
 
 def test_probe_route_slim_response(webEnv, monkeypatch):
