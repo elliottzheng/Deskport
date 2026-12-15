@@ -8,7 +8,7 @@ create()：校验 → 平台建 worktree 与分支（不经智能体）→ 规�
 import logging
 import os
 
-from modules import agent_nodes, model_availability, tasks_api
+from modules import model_availability, tasks_api
 from modules import workitem_git, workitem_integrate
 from modules import task_effort, workitem_prompts, workitem_projects, workitem_sessions, workitem_state
 from modules import workitem_store, workitem_view
@@ -99,7 +99,7 @@ def create(data):
         if err:
             return {'error': err, 'efforts': opts}, 400
     node = project.get('node') or 'local'
-    decl = agent_nodes.nodeModelDecl(node)
+    decl = model_availability.nodeModelDecl(node)
     for _model in (clean['implModel'], clean['verifyModel']):
         if _model and decl['models'] and _model not in decl['models']:
             avail = model_availability.nodeModelStatus(node)

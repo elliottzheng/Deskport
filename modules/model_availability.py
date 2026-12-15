@@ -52,6 +52,7 @@ def modelGate(node, model):
 
 MODEL_PREFLIGHT_TIMEOUT_SEC = 35
 MODEL_PREFLIGHT_POLL_SEC = 0.5
+LOCAL_PROBE_DISABLED_ERROR = '本机执行点未启用（localAgentNodePort=0），无法探测模型'
 
 
 def _unavailableReason(node, model, avail):
@@ -61,14 +62,22 @@ def _unavailableReason(node, model, avail):
                ', '.join(avail['usableModels']) or '（无）'))
 
 
+def nodeModelDecl(name=''):
+    """执行点模型声明；延迟导入节点注册表，供工作项预检复用。"""
+    from modules.agent_nodes import nodeModelDecl as decl
+    return decl(name)
+
+
 def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
     """工作项创建前的同步模型预检，返回 (拒绝理由, 可用性)。
 
     已缓存 true/false 直接结论；未探测只请求当前显式模型，并在总时限内轮询。
-    探测端点 404/405 是旧节点/旧成员的兼容分支：它们没有该端点，沿用旧行为
-    放行；这不是把未知状态当可用，其他失败与超时都明确拒绝。
+    探测端点 404/405 是旧节点/旧成员的兼容分支；localAgentNodePort=0 的本机
+    503 是无探测通道的兼容分支。两者均沿用旧行为放行，不是把未知状态当可用；
+    其他失败与超时都明确拒绝。
     """
     model = str(model or '').strip()
+    wanted = str(node or '').strip() or 'local'
     if not model:
         return None, {'modelStatus': {}, 'usableModels': []}
     avail = nodeModelStatus(node)
@@ -86,8 +95,15 @@ def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
     if status in (404, 405):
         # 兼容分支：旧节点/旧成员没有探测端点，不能因此阻止创建工作项。
         return None, avail
+    if (status == 503 and wanted == 'local'
+            and config.getLocalAgentNodePort() == 0
+            and isinstance(data, dict)
+            and data.get('error') == LOCAL_PROBE_DISABLED_ERROR):
+        # 兼容分支：local 未启用托管 node，属于无探测通道；不是把未知状态
+        # 当可用。仅放行这一种 503，远端 503、连接失败和超时仍拒绝。
+        return None, avail
     if not 200 <= status < 300:
-        detail = str((data or {}).get('error') or '').strip()
+        detail = str(data.get('error') or '').strip() if isinstance(data, dict) else ''
         return ('模型可用性探测失败（HTTP %s）%s；请稍后重试或手动探测'
                 % (status, '：' + detail if detail else '')), avail
 
@@ -124,7 +140,7 @@ def probeNodeModels(name, models=None):
                            payload, timeout=15)
     if wanted == 'local':
         # 没有本机 node 就没有探测通道；不再退回 web 内 stdio prober
-        return 503, {'error': '本机执行点未启用（localAgentNodePort=0），无法探测模型'}
+        return 503, {'error': LOCAL_PROBE_DISABLED_ERROR}
     return 404, {'error': '节点不存在'}
 
 
