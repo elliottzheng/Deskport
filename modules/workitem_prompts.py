@@ -3,10 +3,12 @@
 
 口径来源：COLLABORATION.md §2 派活结构、§5 验收独立做、验方任务模板、
 规格 §2 各异常分支。模板只组装文本，不含流程——流程在 workitem_pipeline。
-所有文本都要过 createTaskResponse 的 4000 字上限，超长规格走文件引用。
+所有文本都要过 createTaskResponse 的 4000 字上限；实施提示先扣除固定正文，
+超长规格走文件引用。
 """
 import os
 
+MAX_PROMPT_CHARS = 4000
 SPEC_IN_TREE = '.wi-spec.md'      # 平台放入 worktree 的规格副本（勿提交）
 NUDGE_TEXT = '继续；不要用工具自带后台任务，前台跑'
 
@@ -25,30 +27,51 @@ PLATFORM_RULES = """【平台强制规则】
 - 交付必须调用 submit_result 工具提交结构化结果；自由文本只作补充。"""
 
 
-def specRef(worktree, specPath, specText, budget=4000):
+def _specPath(worktree):
+    return os.path.join(worktree, SPEC_IN_TREE).replace('\\', '/')
+
+
+def _specText(path, specPath, specText, budget):
+    if specText:
+        head = '【规格全文】\n%s' % specText.strip()
+        if len(head) <= budget:
+            return head
+    if specPath:
+        ref = ('【规格】%s\n（平台已把全文副本放到 %s，开工前先读它）'
+               % (specPath, path))
+    else:
+        ref = '【规格】全文见 %s，开工前先读它' % path
+    if len(ref) > budget:
+        raise ValueError('规格引用超出提示预算（可用 %d 字）' % budget)
+    return ref
+
+
+class _SpecBlock(str):
+    """保留规格来源，供 implPrompt 按固定正文剩余预算重新渲染。"""
+
+    def __new__(cls, text, worktree, specPath, specText):
+        block = super().__new__(cls, text)
+        block.worktree = worktree
+        block.specPath = specPath
+        block.specText = specText
+        return block
+
+
+def specRef(worktree, specPath, specText, budget=MAX_PROMPT_CHARS):
     """规格在提示里的形态：能内联就内联（≤预算），否则指路 worktree 副本。
 
     副本由平台在开工前写进 worktree（两种来源都落 .wi-spec.md），执行方
     相对 cwd 就能读，不依赖外部路径与审批边界。
     """
-    path = os.path.join(worktree, SPEC_IN_TREE).replace('\\', '/')
-    if specText:
-        head = '【规格全文】\n%s' % specText.strip()
-        if len(head) <= budget:
-            return head, path
-    if specPath:
-        return ('【规格】%s\n（平台已把全文副本放到 %s，开工前先读它）'
-                % (specPath, path)), path
-    return ('【规格】全文见 %s，开工前先读它' % path), path
+    path = _specPath(worktree)
+    return _SpecBlock(_specText(path, specPath, specText, budget),
+                      worktree, specPath, specText), path
 
 
 def implPrompt(wi, project, specBlock):
     """实施方提示：目标/规格/边界/交付，照 COLLABORATION §2 的固定结构。"""
+    prefix = '【目标】%s\n\n' % (wi.get('title') or '完成本工作项')
     lines = [
-        '【目标】%s' % (wi.get('title') or '完成本工作项'),
-        '',
-        specBlock,
-        '',
         '【仓库与分支】',
         '- 工作树（cwd，你的改动只在这里）：%s' % (wi.get('worktree') or ''),
         '- 分支：%s（从 %s 切出；提交后不要推送、不要合并）'
@@ -63,7 +86,26 @@ def implPrompt(wi, project, specBlock):
         'tests 必填，gates / risks / questions 按实际填；有问题要主管拍板就写进 '
         'questions（平台会转给主管）。',
     ]
-    return '\n'.join(lines)[:4000]
+    suffix = '\n\n' + '\n'.join(lines)
+    fixedLength = len(prefix) + len(suffix)
+    budget = MAX_PROMPT_CHARS - fixedLength
+    if budget < 0:
+        raise ValueError('实施提示固定正文超长（%d 字，上限 %d 字）'
+                         % (fixedLength, MAX_PROMPT_CHARS))
+    if isinstance(specBlock, _SpecBlock):
+        try:
+            specText = str(specRef(specBlock.worktree, specBlock.specPath,
+                                   specBlock.specText, budget)[0])
+        except ValueError as exc:
+            raise ValueError(
+                '实施提示固定正文超长，无法容纳规格引用：%s' % exc) from exc
+    else:
+        specText = str(specBlock)
+    prompt = prefix + specText + suffix
+    if len(prompt) > MAX_PROMPT_CHARS:
+        raise ValueError('实施提示超长（%d 字，上限 %d 字）'
+                         % (len(prompt), MAX_PROMPT_CHARS))
+    return prompt
 
 
 def verifyPrompt(wi, project, specPathInTree, target, base, attempt,
