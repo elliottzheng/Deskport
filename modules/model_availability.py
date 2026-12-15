@@ -7,6 +7,7 @@ web 侧的三件事：
   /health 缓存；本机执行点未启用时明确报错，不做 web 内探测兜底）
 - probeNodeModels(name, models): 手动触发探测，转发到 node / 联邦成员
 - modelGate(node, model): 建任务门禁——已知 usable=false 拒绝，没探测过的放行
+- modelPreflight(node, model): 工作项创建前的同步预检——未知模型只探当前模型
 """
 import time
 
@@ -49,6 +50,119 @@ def modelGate(node, model):
     return None, avail
 
 
+MODEL_PREFLIGHT_TIMEOUT_SEC = 35
+MODEL_PREFLIGHT_POLL_SEC = 0.5
+LOCAL_PROBE_DISABLED_ERROR = '本机执行点未启用（localAgentNodePort=0），无法探测模型'
+
+
+def _unavailableReason(node, model, avail):
+    item = avail['modelStatus'].get(model) or {}
+    return ('执行点 %s 的模型 %s 可用性探测失败：不可用（%s）；已验证可用: %s'
+            % (str(node or 'local'), model, item.get('error') or '原因未知',
+               ', '.join(avail['usableModels']) or '（无）'))
+
+
+def nodeModelDecl(name=''):
+    """执行点模型声明；延迟导入节点注册表，供工作项预检复用。"""
+    from modules.agent_nodes import nodeModelDecl as decl
+    return decl(name)
+
+
+def _refreshNodeHealth(name):
+    """只刷新当前执行点的 /health 缓存，不触发其它节点或模型探测。"""
+    from modules import agent_nodes as nodes, node_path
+    wanted = str(name or '').strip() or 'local'
+    node = nodes.findNode(wanted)
+    if node is not None:
+        try:
+            status, data = nodes.nodeRequest(node, 'GET', '/health', timeout=5)
+        except Exception:
+            return False
+    else:
+        from modules.federation_node_health import fetchLocalHealth
+        from modules.tasks_federation import _memberCall, findFederationMember
+        member = findFederationMember(wanted)
+        if member is None:
+            return False
+        try:
+            status, data = fetchLocalHealth(
+                member, lambda m, method, path, timeout=30:
+                _memberCall(m, method, path, timeout=5))
+        except Exception:
+            return False
+    if status != 200 or not isinstance(data, dict):
+        return False
+    with nodes._healthModelsLock:
+        merged = dict(nodes._healthModels.get('data') or {})
+        merged[wanted] = node_path.platformEntry(data)
+        nodes._healthModels['data'] = merged
+        nodes._healthModels['at'] = time.monotonic()
+    return True
+
+
+def modelPreflight(node, model, timeoutSec=MODEL_PREFLIGHT_TIMEOUT_SEC):
+    """工作项创建前的同步模型预检，返回 (拒绝理由, 可用性)。
+
+    已缓存 true/false 直接结论；未探测只请求当前显式模型，并在总时限内轮询。
+    探测端点 404/405 是旧节点/旧成员的兼容分支；localAgentNodePort=0 的本机
+    503 是无探测通道的兼容分支。两者均沿用旧行为放行，不是把未知状态当可用；
+    其他失败与超时都明确拒绝。
+    """
+    model = str(model or '').strip()
+    wanted = str(node or '').strip() or 'local'
+    if not model:
+        return None, {'modelStatus': {}, 'usableModels': []}
+    avail = nodeModelStatus(node)
+    item = avail['modelStatus'].get(model)
+    if item and item.get('usable') is True:
+        return None, avail
+    if item and item.get('usable') is False:
+        return _unavailableReason(node, model, avail), avail
+
+    deadline = time.monotonic() + max(0.0, float(timeoutSec))
+    try:
+        status, data = probeNodeModels(node, [model])
+    except Exception as e:
+        return ('模型可用性探测请求失败：%s；请稍后重试或手动探测' % e), avail
+    if status in (404, 405):
+        # 兼容分支：旧节点/旧成员没有探测端点，不能因此阻止创建工作项。
+        return None, avail
+    if (status == 503 and wanted == 'local'
+            and config.getLocalAgentNodePort() == 0
+            and isinstance(data, dict)
+            and data.get('error') == LOCAL_PROBE_DISABLED_ERROR):
+        # 兼容分支：local 未启用托管 node，属于无探测通道；不是把未知状态
+        # 当可用。仅放行这一种 503，远端 503、连接失败和超时仍拒绝。
+        return None, avail
+    if not 200 <= status < 300:
+        detail = str(data.get('error') or '').strip() if isinstance(data, dict) else ''
+        return ('模型可用性探测失败（HTTP %s）%s；请稍后重试或手动探测'
+                % (status, '：' + detail if detail else '')), avail
+
+    while True:
+        avail = nodeModelStatus(node)
+        item = avail['modelStatus'].get(model)
+        if item and item.get('usable') is True:
+            return None, avail
+        if item and item.get('usable') is False:
+            return _unavailableReason(node, model, avail), avail
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return '模型可用性探测超时，请稍后重试或手动探测', avail
+        # 探测端点仅入队；结果异步写入 /health，轮询时定向刷新当前节点缓存。
+        _refreshNodeHealth(node)
+        avail = nodeModelStatus(node)
+        item = avail['modelStatus'].get(model)
+        if item and item.get('usable') is True:
+            return None, avail
+        if item and item.get('usable') is False:
+            return _unavailableReason(node, model, avail), avail
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return '模型可用性探测超时，请稍后重试或手动探测', avail
+        time.sleep(min(MODEL_PREFLIGHT_POLL_SEC, remaining))
+
+
 def probeNodeModels(name, models=None):
     """手动触发探测；返回 (status_code, data)。models 空 = 该执行点声明全部。"""
     wanted = str(name or '').strip() or 'local'
@@ -69,7 +183,7 @@ def probeNodeModels(name, models=None):
                            payload, timeout=15)
     if wanted == 'local':
         # 没有本机 node 就没有探测通道；不再退回 web 内 stdio prober
-        return 503, {'error': '本机执行点未启用（localAgentNodePort=0），无法探测模型'}
+        return 503, {'error': LOCAL_PROBE_DISABLED_ERROR}
     return 404, {'error': '节点不存在'}
 
 

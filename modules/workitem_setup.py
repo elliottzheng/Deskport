@@ -8,7 +8,8 @@ create()：校验 → 平台建 worktree 与分支（不经智能体）→ 规�
 import logging
 import os
 
-from modules import tasks_api, workitem_git, workitem_integrate
+from modules import model_availability, tasks_api
+from modules import workitem_git, workitem_integrate
 from modules import task_effort, workitem_prompts, workitem_projects, workitem_sessions, workitem_state
 from modules import workitem_store, workitem_view
 from modules import workitem_core as core
@@ -97,6 +98,21 @@ def create(data):
                                          _model, _effort)
         if err:
             return {'error': err, 'efforts': opts}, 400
+    node = project.get('node') or 'local'
+    decl = model_availability.nodeModelDecl(node)
+    for _model in (clean['implModel'], clean['verifyModel']):
+        if _model and decl['models'] and _model not in decl['models']:
+            avail = model_availability.nodeModelStatus(node)
+            return {'error': '执行点 %s 不支持模型 %s'
+                              % (decl['name'], _model),
+                    'model': _model,
+                    'usableModels': avail['usableModels'],
+                    'probedModelStatus': avail['modelStatus'].get(_model)}, 400
+        err, avail = model_availability.modelPreflight(node, _model)
+        if err:
+            return {'error': err, 'model': _model,
+                    'usableModels': avail['usableModels'],
+                    'probedModelStatus': avail['modelStatus'].get(_model)}, 400
     wid = workitem_store.newId()
     worktree = _worktreePath(project, wid)
     branch = 'wi/%s' % wid

@@ -411,7 +411,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | GET | /api/tasks/<id>/event/<seq> | 单条事件（按 seq 从流水里取，`assistant_chunk` 不返回；流式参数后到的 `tool.args` 按补丁行还原） |
 | GET | /api/tasks/<id>/log | 全量流水 jsonl（`application/x-ndjson`；`?download=1` 作为附件下载；无日志 404）。流式参数后到（真实 Kimi 形状）时会混入**不带 `seq`** 的 `tool_args_patch` 补丁行：`{"type":"tool_args_patch","targetSeq":<被补事件的 seq>,"args":...,"truncated":...,"at":...}`——它不是事件、不占序号，按 `targetSeq` 应用到对应 `tool` 事件（同目标多次补丁以最后一次为准）；`/events` 与 `/event/<seq>` 返回的已是应用后的形状，`/log` 原样透出，自建解析方按 `type` 跳过即可 |
 | GET | /api/tasks/<id>/download?path= | 取工作区里的结果文件（相对 `workspace` 解析；越界 403、不存在 404） |
-| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, implSessionFrom?, verifySessionFrom?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验） → 201 `{workItem}`。`implSessionFrom`/`verifySessionFrom` 显式指定前序工作项，默认 fork 复用；来源不可用或不兼容时回落新会话并写 history。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。返工后交付提交必须较上次前进；验收目标与上次集成失败提交相同时，平台不自动重复集成，转主管判断。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
+| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, implSessionFrom?, verifySessionFrom?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验；`implModel`/`verifyModel` 须命中执行点模型声明，并在创建 worktree 前做同步可用性预检：缓存已知不可用直接 400，未探测只探测当前模型并在 35 秒内等待结果，超时 400；旧节点探测端点 404/405，以及 local 且 `localAgentNodePort=0`、错误为“本机执行点未启用”的 503，按无探测通道兼容分支放行） → 201 `{workItem}`。`implSessionFrom`/`verifySessionFrom` 显式指定前序工作项，默认 fork 复用；来源不可用或不兼容时回落新会话并写 history。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。返工后交付提交必须较上次前进；验收目标与上次集成失败提交相同时，平台不自动重复集成，转主管判断。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
 | GET | /api/workitems/session-suggestions | 会话复用建议 `{suggestions[]}`；查询 `projectId` 必填，`kind=impl|verify`，可选 `model/effort/limit`。只推荐同项目、同执行点、已集成且会话可用的来源，不自动复用。 |
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
 | GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`/会话来源）+ 名下任务（含 `effort`）+ 集成日志尾部。`integration` 含 `gates/tests`（pass/fail/timeout/not-run）与 `failureStep/failureSummary`。 |
@@ -495,7 +495,12 @@ DELETE /api/agent/ssh/sessions/<sid>
   `GET /api/tasks/nodes` 默认不带探测字段；`?modelStatus=1` 才带
   `modelStatus`（只列已探测的，`{<model>: {usable, checkedAt, error}}`）
   与 `usableModels`。建任务时**指定的** model 已知 usable=false →
-  400 附 `usableModels`；没探测过的照常放行；
+  400 附 `usableModels`；没探测过的照常放行。建工作项时另有同步预检：
+  `implModel`/`verifyModel` 任一未探测会只探测该模型，35 秒内仍无结果即
+  400 并明确“探测超时”；失败响应带 `error/model/usableModels/probedModelStatus`。
+  local 且 `localAgentNodePort=0`、探测返回“本机执行点未启用”503 时按
+  “无探测通道”兼容分支放行，与 404/405 同类；这不是把未知状态当可用，
+  其它 503、连接失败和超时仍返回 400。
 - **敏感值不进事件流（R5-2）**：`tool` / `tool_result` / `assistant` /
   `permission_request` 事件（含 /log 的 jsonl 流水与 full 全文）写入前，
   中枢已知的明文令牌（remotes[].token、agentNodes[].token、federationToken、
