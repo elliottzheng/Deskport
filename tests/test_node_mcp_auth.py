@@ -109,12 +109,23 @@ def test_legacy_resume_stays_tokenless(tmp_path, monkeypatch):
 
 
 def test_resume_spec_loads_current_session_without_refork(tmp_path, monkeypatch):
-    """续接当前会话：spec 必须加载 resume_session_id 且 fork=False——否则
+    """续接当前会话：spec 必须加载 resume_session_id 而非原始 kimiSessionId，
+    fork 跟随入参（反馈 a9374d9b 后按 `fork: bool(fork)` 原样透传）——否则
     普通任务会新开会话，fork 任务会重新 fork 原始会话，丢掉当前工作。"""
     mgr = _registry(tmp_path)
     specs = _stubPool(mgr, monkeypatch, kid='current')
     mgr.create('/x', 'auto', '', 'current', '', kimi_session_id='original',
                fork=True, mcp_servers=_mcp())
+    assert specs[0]['kimiSessionId'] == 'current'
+    assert specs[0]['fork'] is True
+
+
+def test_resume_spec_without_fork_keeps_fork_false(tmp_path, monkeypatch):
+    """fork=False 场景回归：续接当前会话且调用方不求 fork 时 spec 同样不 fork。"""
+    mgr = _registry(tmp_path)
+    specs = _stubPool(mgr, monkeypatch, kid='current')
+    mgr.create('/x', 'auto', '', 'current', '', kimi_session_id='original',
+               fork=False, mcp_servers=_mcp())
     assert specs[0]['kimiSessionId'] == 'current'
     assert specs[0]['fork'] is False
 

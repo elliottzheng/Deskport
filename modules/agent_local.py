@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Deskport 本机作为内置主机（node/host='local'）——与 SSH 主机全等价（反馈 §7b）：
-接口、参数、响应格式、鉴权、审计与远端一致，只换 node/host 名与默认 shell。
-shell：bash（Git Bash 默认）/ powershell（5.1，服务端统一转 UTF-8 与退出码）/
-pwsh（7）；常驻会话只支持 bash，其余单发 exec。路径 `E:\事项` 与 `/e/事项`
-双向接受，响应统一 Windows 原生写法；agentLocalEnabled=false 时 local 消失且 404。
+"""Deskport 本机作为内置主机（host='local'）：接口/鉴权/审计与远端一致。
+shell：bash（Git Bash）/ powershell 5.1 / pwsh 7；常驻会话只支持 bash；agentLocalEnabled=false 时 local 404。
 """
 import base64
 import hashlib
@@ -72,20 +69,29 @@ def normalizeLocalPath(path):
 
 
 def _bashFallbackPaths():
-    """Windows 惯例路径：Git for Windows 默认只把 Git\cmd（git.exe）加进 PATH，
-    bash.exe 在 Git\bin——服务进程 which('bash') 因此永远失败（反馈 ced9ad57）。"""
-    return [r'C:\Program Files\Git\bin\bash.exe',
-            r'C:\Program Files (x86)\Git\bin\bash.exe',
+    """Git for Windows 默认只把 Git\\cmd 加进 PATH，bash.exe 在 Git\\bin。"""
+    return [r'C:\Program Files\Git\bin\bash.exe', r'C:\Program Files (x86)\Git\bin\bash.exe',
             os.path.expandvars(r'%LOCALAPPDATA%\Programs\Git\bin\bash.exe'),
             os.path.expandvars(r'%PROGRAMFILES%\Git\bin\bash.exe')]
 
 
+def _isGnuBash(path):
+    try:
+        v = subprocess.run([path, '--version'], capture_output=True, text=True,
+                           timeout=10, creationflags=CREATE_NO_WINDOW)
+        return v.returncode == 0 and 'GNU bash' in (v.stdout or '') + (v.stderr or '')
+    except Exception:
+        return False
+
+
 def _findBash():
+    """Git Bash 固定路径优先；PATH 候选（可能是 ps-bash）须验明 GNU bash。"""
     import shutil
+    if os.name != 'nt':
+        return shutil.which('bash')
     found = shutil.which('bash')
-    if found or os.name != 'nt':
-        return found
-    return next((c for c in _bashFallbackPaths() if os.path.isfile(c)), None)
+    cands = [c for c in _bashFallbackPaths() if os.path.isfile(c)]
+    return next((c for c in cands + ([found] if found else []) if _isGnuBash(c)), None)
 
 
 # ---------------------------------------------------------------- exec
@@ -101,10 +107,7 @@ _PS_SUFFIX = '\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } else { exit 
 
 
 def _buildLocalCmd(command, shell):
-    """本地子进程参数。bash 直接传；PS 走 -EncodedCommand 免引号地狱。
-    PS 5.1 重定向时进度流序列化成 CLIXML 噪音进 stderr，且 exit 早于对象
-    格式化器（Get-Location 等对象输出被吞）；故命令包进 `& { ... } | Out-Default`
-    让格式化先落盘，$LASTEXITCODE 仍穿透为退出码。"""
+    """本地子进程参数。bash 直接传；PS 走 -EncodedCommand（PS 5.1 需 Out-Default 收口）。"""
     if shell == 'bash':
         bash = _findBash()
         if not bash:
@@ -166,9 +169,7 @@ def execLocal(command, timeoutSec, cwd='', shell='bash'):
 # ---------------------------------------------------------------- 会话通道
 
 class LocalBashSession:
-    """本机常驻 bash（与 SSH 会话同一套哨兵协议，duck-typing 通道）；接口约定
-    与 tests/test_agent_sessions.LocalBashChannel 相同，复用其投递/游标/哨兵逻辑。
-    """
+    """本机常驻 bash；接口与 tests/test_agent_sessions.LocalBashChannel 相同。"""
 
     def __init__(self, bootCwd=''):
         bash = _findBash()

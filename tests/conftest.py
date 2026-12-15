@@ -114,6 +114,24 @@ def freshConfigCache():
     _resetConfigCache()
 
 
+@pytest.fixture(autouse=True)
+def stableTaskAdmissionMemory(monkeypatch):
+    """M5 建卡准入的内存水位与宿主真实内存隔离。
+
+    task_admission.admission/gateStart 读 _readAvailableMB 判断宿主机可用内存
+    （水位 MEMORY_FLOOR_MB=2048）；并行分片全量时 16GB 机器的宿主内存波动会让
+    auto/yolo 建卡随机 429「等待内存」，造成与用例无关的集群性假红。这里固定
+    返回充足值并重置 2 秒缓存，让所有用例默认不受宿主内存影响。
+
+    需要真实水位语义的用例（test_task_admission / test_task_wait_activity）
+    在用例内 monkeypatch availableMB/_readAvailableMB/_memCache，函数级补丁
+    晚于本 fixture 生效、撤消早于本 fixture，仍优先。生产语义不改。
+    """
+    import modules.task_admission as taskAdmission
+    monkeypatch.setattr(taskAdmission, '_memCache', {'at': 0.0, 'mb': None})
+    monkeypatch.setattr(taskAdmission, '_readAvailableMB', lambda: 8192)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def idleTaskHealthLoop():
     """批次 L：task_health 的巡检线程在测试进程里空转。
@@ -128,6 +146,25 @@ def idleTaskHealthLoop():
     taskHealth._loop = lambda: None
     yield
     taskHealth._loop = original
+
+
+@pytest.fixture(scope='session', autouse=True)
+def idleUpdateResumeThread():
+    """update_notes 的「10s 后自动接回」定时线程在测试进程里空转。
+
+    update_notes.register 每次 create_app 都起一个延时 10s 的接回线程；全量里
+    每个用例建 app 都留一个，它们到期时若恰逢用例把状态写成 waiting-idle，就会
+    再起 watchIdle 线程去读 inflightCount——而 test_update_notes 的等空闲用例把
+    inflightCount 换成有限迭代器，多一个线程来抢就会 StopIteration，被
+    watchIdle 的 `except Exception: continue` 吞掉后等满 6 小时，整组挂死
+    （全量 shard 2 实测 600s 超时）。接回路径由用例显式调 resumeIfWaiting 覆盖，
+    这里把定时线程换成空操作。
+    """
+    import modules.update_notes as updateNotes
+    original = updateNotes._resumeSoon
+    updateNotes._resumeSoon = lambda: None
+    yield
+    updateNotes._resumeSoon = original
 
 
 @pytest.fixture(scope='session', autouse=True)
