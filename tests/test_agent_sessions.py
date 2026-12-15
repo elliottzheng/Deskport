@@ -5,6 +5,7 @@
 EXIT trap、stdin 隔离、cd 持久化）只有跑真 bash 才测得出来。
 """
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,48 @@ from modules import events
 
 TOKEN = 'tok-' + 'b' * 24
 TOKEN_HASH = __import__('hashlib').sha256(TOKEN.encode()).hexdigest()
+
+
+_BASH_FALLBACK_PATHS = (
+    'C:/Program Files/Git/bin/bash.exe',
+    'C:/Program Files/Git/usr/bin/bash.exe',
+)
+
+_BASH_CACHE = []
+
+
+def _isGnuBash(path):
+    """--version 含 GNU bash 才算：.local/bin 的 ps-bash 0.12.0 不是 GNU bash，
+    跑不了 POSIX 语义（语法预检、哨兵、EXIT trap 都会失效）。"""
+    try:
+        out = subprocess.run([path, '--version'], capture_output=True,
+                             text=True, encoding='utf-8', errors='replace',
+                             timeout=10)
+    except Exception:
+        return False
+    text = (out.stdout or '') + (out.stderr or '')
+    return out.returncode == 0 and 'GNU bash' in text
+
+
+def findBash():
+    """定位 GNU bash：PATH 候选先验明版本，Windows 常见 Git Bash 路径回退。
+
+    集成测试由 prod web 进程执行，其 PATH 里没有 Git Bash 的 bin，却可能命中
+    .local/bin 的 ps-bash；只看 which 结果或文件存在会把通道换成非 GNU bash，
+    会话用例整组 400。这里取第一个 --version 含 GNU bash 的候选。
+    """
+    if _BASH_CACHE:
+        return _BASH_CACHE[0]
+    candidates = []
+    found = shutil.which('bash')
+    if found:
+        candidates.append(found)
+    candidates.extend(_BASH_FALLBACK_PATHS)
+    for path in candidates:
+        if os.path.exists(path) and _isGnuBash(path):
+            _BASH_CACHE.append(path)
+            return path
+    return None
 
 
 class LocalBashChannel:
@@ -56,7 +99,9 @@ class LocalBashChannel:
 
     def exec_command(self, cmd):
         self.bootCmd = cmd
-        bash = shutil.which('bash')
+        bash = findBash()
+        if bash is None:
+            pytest.skip('找不到 GNU bash：PATH 与 Git Bash 常见安装路径均不可用')
         self.proc = subprocess.Popen(
             [bash, '-c', cmd], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
