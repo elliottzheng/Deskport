@@ -60,7 +60,11 @@ class BusyPromptMixin:
             if self.exit_code is not None and not self._stopReason:
                 raise RuntimeError('远端 ACP 进程已退出 (code=%s)' % self.exit_code)
             if self._turnEndedOnNode():
-                return {'stopReason': self._stopReason}
+                result = {'stopReason': self._stopReason}
+                pending = list(getattr(self, '_pendingTools', None) or [])
+                if pending:
+                    result['pendingTools'] = pending
+                return result
             # 节点说回合还在跑：刚收到的结束事件是旧回合残留（幽灵回合
             # race，反馈 2122234d）——清掉继续等真正的结束
             self._turnEvent.clear()
@@ -107,6 +111,7 @@ class BusyPromptMixin:
             # 必须清掉，否则新回合会被旧回合的结束事件瞬间放行、半路返回
             self._turnEvent.clear()
             self._stopReason = ''
+            self._pendingTools = []
             status, data = self.postPrompt(text)
             lastData = data or {}
             if status == 202:

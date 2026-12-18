@@ -236,6 +236,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         self.exit_code = None
         self._turnEvent = threading.Event()
         self._stopReason = ''
+        self._pendingTools = []
         self._closed = False
         self._cancelAsked = False
         self._lock = threading.Lock()
@@ -392,6 +393,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                     pass
         elif kind == 'turn_end':
             self._stopReason = event.get('stopReason') or ''
+            self._pendingTools = list(event.get('pendingTools') or [])
             self._turnEvent.set()
         elif kind == 'exit':
             err = event.get('stderr') or ''
@@ -404,6 +406,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
     def prompt(self, text, timeout=None, _reattached=False):
         self._turnEvent.clear()
         self._stopReason = ''
+        self._pendingTools = []
         self._cancelAsked = False
         status, data = self.postPrompt(text)
         if status == 409:

@@ -215,6 +215,25 @@ def _stallPending(task):
                          waited)}
 
 
+def _unsettledPending(task):
+    """轮末未收尾工具（3e620007③）：等待态进「等你处理」，迟到结果清标记即消失。"""
+    marker = task.get('_pendingTools')
+    if not isinstance(marker, dict):
+        return None
+    if (task.get('status') or '') in ('running', 'closed', 'cancelled',
+                                      'failed', 'interrupted'):
+        return None
+    tools = [t for t in (marker.get('tools') or []) if isinstance(t, dict)]
+    if not tools:
+        return None
+    names = '、'.join(sorted({str(t.get('name') or 'tool')
+                              for t in tools})[:3])
+    return {'kind': 'stall', 'at': _int(marker.get('at')) or _int(task.get('lastActiveAt')),
+            'taskId': task.get('id') or '', 'leadId': task.get('lead') or '',
+            'title': _firstLine(task_title.titleFor(task), TITLE_MAX) or '任务',
+            'detail': '本轮结束时仍有 %d 个工具未收尾：%s' % (len(tools), names)}
+
+
 def _problemPending(tasks, now):
     """出问题的下属：failed/interrupted 或空转/静默轮，且最近 24h 内结束。"""
     rows = []
@@ -328,6 +347,9 @@ def overview():
         if row:
             pending.append(row)
         row = _stallPending(task)         # L4：卡住的工具调用（无主任务）
+        if row:
+            pending.append(row)
+        row = _unsettledPending(task)     # 轮末未收尾工具（等待态标记）
         if row:
             pending.append(row)
     pending += _problemPending(tasks, now)

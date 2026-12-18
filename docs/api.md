@@ -179,7 +179,7 @@ MJPEG 长响应，`Content-Type: multipart/x-mixed-replace; boundary=frame`。�
 
 | 字段 | 说明 |
 |---|---|
-| `pending` | 等你处理：三类行按时间倒序——`permission`（挂起审批，带 `options` 可直接批准/拒绝）、`report`（主管未读汇报）、`problem`（出问题的下属：failed/interrupted/空转/静默轮，限最近 24h）。**系统公告（`announce`）永远不进这里**（批次 BD：公告不是待办，up 侧聚合面也显式排除它） |
+| `pending` | 等你处理：按时间倒序——`permission`（挂起审批，带 `options` 可直接批准/拒绝）、`report`（主管未读汇报）、`problem`（出问题的下属：failed/interrupted/空转/静默轮，限最近 24h）、`stall`（L4 工具无输出卡住，或轮末未收尾工具标记）。**系统公告（`announce`）永远不进这里**（批次 BD：公告不是待办，up 侧聚合面也显式排除它） |
 | `tree` | 指挥树（见下） |
 | `leads` | 旧字段：主管卡片（含全量任务 briefs） |
 | `unassigned` | 旧字段：无主任务（含全量任务 briefs） |

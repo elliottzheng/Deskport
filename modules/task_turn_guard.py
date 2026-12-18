@@ -34,9 +34,9 @@ def emptyStreak(task):
 def markTurn(task, seq0, stopReason=''):
     """本轮形态（2026-11-13 早夭事件 + 2026-11-14 事件二/P1-4 反馈）：empty =
     0 工具 0 文本就结束（反复空转）；silent = 调了工具却一句终稿都没落（"干完
-    活没交报告"）。text 看本轮窗口内的 assistant 事件——chunk 在流但没 flush
-    出来对调用方就是没有终稿（lastText 跨轮残留，不能用）。finalLen 给主管
-    收件箱的轮末汇报用（批次 P3：有终稿才报字数）。
+    活没交报告"）。empty/silent 只看本轮窗口（seq0 之后）的事件——不再看
+    跨轮残留 lastText（反馈 3e620007③：任务说过话后 0 工具 0 文本的轮次曾
+    被误判非空，既不唤醒也不报楔死）。finalLen 给主管收件箱的轮末汇报用。
 
     同时维护空轮计数（M1）：自然结束的空轮 +1，非空轮连同唤醒次数一起清零；
     被打断/出错的轮（stopReason=cancelled/error）不说明模型不响应，计数原样
@@ -48,18 +48,19 @@ def markTurn(task, seq0, stopReason=''):
         said = any(e.get('type') == 'assistant' and (e.get('text') or '').strip() for e in evs)
         final = next((e.get('text') or '' for e in reversed(evs)
                       if e.get('type') == 'assistant'), '')
+        empty = tools == 0 and not said
         task['lastTurn'] = {'tools': tools, 'finalLen': len(final),
-                            'empty': tools == 0 and not said
-                            and not (task.get('lastText') or '').strip(),
+                            'empty': empty,
                             'silent': tools > 0 and not said,
                             'stopReason': stopReason, 'at': store._now()}
         interrupted = stopReason in ('cancelled', 'error')
-        if task['lastTurn']['empty'] and not interrupted:
-            task['_emptyStreak'] = emptyStreak(task) + 1
-        elif not task['lastTurn']['empty']:
-            task['_emptyStreak'] = 0
-            task['_emptyWakes'] = 0
-            task['_emptyWedged'] = False
+        if not interrupted:
+            if empty:
+                task['_emptyStreak'] = emptyStreak(task) + 1
+            else:
+                task['_emptyStreak'] = 0
+                task['_emptyWakes'] = 0
+                task['_emptyWedged'] = False
         store.repo.touch()   # 批 PS2：非关键字段等 1 秒 flush（轮末的
         # WAITING 变迁 save 会把它一起带走，见 _promptOnce）
     # 批次 P3 触发点（2026-11-14）：空转/静默轮 → 主管收件箱 failure
@@ -69,6 +70,135 @@ def markTurn(task, seq0, stopReason=''):
                          % (task['id'][:8],
                             '空转（0 工具 0 文本）' if task['lastTurn']['empty']
                             else '静默（有工具无终稿）'))
+
+
+def pendingTools(task, seq0):
+    """本轮窗口（seq>seq0）里未匹配 tool_result 的 tool 调用（反馈 3e620007③）。
+
+    按 callId 配对：tool 事件 status 已是 completed/failed 视为已收尾；
+    tool_result 到达（含先到/乱序）即关闭对应 callId，后续迟到/重复的
+    pending 不再反算。没有 callId 的旧形态事件不参与（无法配对，宁可不误报）。
+    返回 [{'callId','name'}]，保持首次出现顺序。
+    """
+    with store.repo.lock:
+        evs = [e for e in task.get('events') or [] if int(e.get('seq') or 0) > seq0]
+    openCalls = {}
+    closed = set()
+    for event in evs:
+        cid = str(event.get('callId') or '')
+        if not cid:
+            continue
+        etype = event.get('type')
+        if etype == 'tool':
+            status = str(event.get('status') or '')
+            # 只认明确的 pending/in_progress：缺 status 的旧形态/测试桩
+            # 不参与（无法区分正常收尾与未收尾，宁可不误报）
+            if status not in ('pending', 'in_progress') or cid in closed:
+                continue
+            openCalls.setdefault(cid, {'callId': cid,
+                                       'name': event.get('name') or 'tool'})
+        elif etype == 'tool_result':
+            closed.add(cid)
+            openCalls.pop(cid, None)
+    return list(openCalls.values())
+
+
+def recordPendingTools(task, seq0, reported=None):
+    """轮末未收尾工具落标记/告警（反馈 3e620007③）。
+
+    合并两路来源：节点 turn_end 上报的 pendingTools + hub 本轮事件窗口扫描
+    （pendingTools）。新发现（此前未标记）的工具并入 task['_pendingTools']
+    {'tools':[{callId,name}], 'at', 'lastAt', 'turnSeq0', 'notified',
+    'healthAlerted'}，并落一条 status 告警事件；有 lead 时向主管收件箱写
+    failure，无 lead 时由指挥台读这个标记（command_view kind=stall）。
+    迟到 tool_result 经 settlePendingTool 清除对应项，清空即删标记。
+    返回当前全部仍未收尾的列表。"""
+    reported = reported if isinstance(reported, list) else []
+    found = []
+    seenFind = set()
+    for item in list(reported) + pendingTools(task, seq0):
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get('callId') or '')
+        name = str(item.get('name') or 'tool')
+        key = cid or name
+        if key in seenFind:
+            continue
+        seenFind.add(key)
+        found.append({'callId': cid, 'name': name})
+    if not found:
+        return []
+    with store.repo.lock:
+        prev = task.get('_pendingTools')
+        prev = prev if isinstance(prev, dict) else {}
+        tools = [t for t in (prev.get('tools') or []) if isinstance(t, dict)]
+        seen = {str(t.get('callId') or '') or str(t.get('name') or '')
+                for t in tools}
+        added = []
+        for item in found:
+            key = item['callId'] or item['name']
+            if key in seen:
+                continue
+            seen.add(key)
+            entry = {'callId': item['callId'], 'name': item['name']}
+            tools.append(entry)
+            added.append(entry)
+        if not added:
+            return tools
+        now = store._now()
+        marker = {'tools': tools, 'at': prev.get('at') or now,
+                  'lastAt': now, 'turnSeq0': seq0,
+                  'notified': bool(prev.get('notified')),
+                  'healthAlerted': bool(prev.get('healthAlerted'))}
+        task['_pendingTools'] = marker
+        store.repo.touch()
+    names = '、'.join(sorted({t['name'] for t in added})[:3])
+    store.repo.append_event(
+        task, 'status',
+        text='本轮结束时仍有 %d 个工具调用未收尾（%s）：会话已返回但工具结果'
+             '未到；后续消息可能空转重复，迟到结果到达会自动清除标记'
+             % (len(added), names))
+    with store.repo.lock:
+        marker = task.get('_pendingTools')
+        if isinstance(marker, dict):
+            marker['notified'] = True
+            store.repo.touch()
+    if not task.get('closedByUser'):
+        if str(task.get('lead') or ''):
+            leads_inbox.emit(
+                task, 'failure',
+                '任务 %s 本轮结束时工具 %s 仍未收尾（结果未到），后续消息可能'
+                '空转重复；请检查或关闭重派' % (task['id'][:8], names))
+    return tools
+
+
+def settlePendingTool(task, callId=''):
+    """迟到 tool_result 收尾：从 task['_pendingTools'] 移除对应调用，清空即
+    删标记并落一条 status（反馈 3e620007③）。callId 缺失时移除最早一项。
+    返回是否真的清掉了标记项。"""
+    cid = str(callId or '')
+    with store.repo.lock:
+        marker = task.get('_pendingTools')
+        if not isinstance(marker, dict):
+            return False
+        tools = [t for t in (marker.get('tools') or []) if isinstance(t, dict)]
+        before = len(tools)
+        if cid:
+            tools = [t for t in tools
+                     if str(t.get('callId') or '') != cid]
+        elif tools:
+            tools = tools[1:]
+        if len(tools) == before:
+            return False
+        if tools:
+            marker['tools'] = tools
+        else:
+            task['_pendingTools'] = None
+        store.repo.touch()
+    store.repo.append_event(
+        task, 'status',
+        text='未收尾工具的迟到结果到达，已收尾并清除未收尾标记')
+    return True
 
 
 def followUp(task, client, reprompt):

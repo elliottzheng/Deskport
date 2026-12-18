@@ -37,7 +37,11 @@ def cardExtras(task):
     """任务卡可观测字段：当前工具、排队消息数、后台进程计数（M4）、可用
     内存（M5）。tasks_store 的 summary/summaryBrief 是只减不增的存量，新
     字段一律在这里挂到 API 响应上。"""
+    marker = task.get('_pendingTools')
+    pendingTools = list(marker.get('tools') or []) \
+        if isinstance(marker, dict) else None
     return {'currentTool': task.get('_currentTool') or None,
             'queuedMessages': len(task.get('messageQueue') or []),
             'backgroundProcs': task_bg_procs.backgroundProcs(task),
+            'pendingTools': pendingTools,
             'memoryMB': task_admission.availableMB()}
