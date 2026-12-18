@@ -47,22 +47,51 @@ class _State:
     def __init__(self):
         self.ready = False
         self.failed = False
-        self.kind = ''          # fork / acp：失败归类，front 映射 400/502
+        self.kind = ''          # fork / load-timeout / in-use / acp：失败归类
+        self.phase = ''         # workdir / fork / load / ready
+        self.forkedSessionId = ''
         self.error = ''
         self.stderrTail = ''
         self.stopAsked = False
 
 
-def _adopt(session, spec, kimi_bin, state):
+def _forkRecordPath(data_dir, sid):
+    return os.path.join(data_dir, 'workers', sid + '.fork.json')
+
+
+def _writeForkRecord(data_dir, sid, source, forked):
+    if not data_dir or not sid or not forked:
+        return
+    try:
+        os.makedirs(os.path.join(data_dir, 'workers'), exist_ok=True)
+        with open(_forkRecordPath(data_dir, sid), 'w', encoding='utf-8') as f:
+            json.dump({'source': source, 'forkedSessionId': forked}, f)
+    except OSError:
+        pass
+
+
+def _startFailureKind(msg):
+    low = msg.lower()
+    if 'session/load' in msg and ('超时' in msg or 'timeout' in low):
+        return 'load-timeout'
+    if 'in use' in low or '占用' in msg:
+        return 'in-use'
+    return 'acp'
+
+
+def _adopt(session, spec, kimi_bin, state, data_dir='', sid=''):
     """接管/新建会话（旧 SessionManager.create 的同款序列，搬到 worker）。
 
     顺序与旧实现一致：workDir 查询 →（fork 或直接接管）→ session/load；
-    fork 失败归类 kind=fork（front 映射 400 原文透传），其余 acp（502）。
+    fork 失败归类 kind=fork（front 映射 400 原文透传），session/load 超时
+    归类 kind=load-timeout、占用归类 kind=in-use，其余 acp（502）。
+    fork 成功后写 <sid>.fork.json，供 front 在失败/超时时登记残留副本。
     """
     try:
         resume_id = None
         kid = str(spec.get('kimiSessionId') or '').strip()
         if kid:
+            state.phase = 'workdir'
             try:
                 work_dir = kimiSessionWorkDir(kimi_bin, kid)
             except Exception:
@@ -70,22 +99,28 @@ def _adopt(session, spec, kimi_bin, state):
             if work_dir:
                 session.cwd = work_dir
             if spec.get('fork'):
+                state.phase = 'fork'
                 try:
                     resume_id = forkKimiSession(kimi_bin, kid, session.cwd)
-                except RuntimeError as e:
+                except (RuntimeError, subprocess.TimeoutExpired) as e:
                     state.failed = True
                     state.kind = 'fork'
                     state.error = str(e)
                     state.stderrTail = '\n'.join(session.stderr_lines[-8:])
                     return
+                state.forkedSessionId = resume_id
+                _writeForkRecord(data_dir, sid, kid, resume_id)
             else:
                 resume_id = kid
+        state.phase = 'load'
         session.start(resume_id, spec.get('mcpServers') or [])
+        state.phase = 'ready'
         state.ready = True
     except Exception as e:
+        msg = str(e)
         state.failed = True
-        state.kind = 'acp'
-        state.error = str(e)[:300]
+        state.kind = _startFailureKind(msg)
+        state.error = msg[:300]
         state.stderrTail = '\n'.join(session.stderr_lines[-8:])
 
 
@@ -142,18 +177,21 @@ def _makeHandler(session, state, data_dir, sid, expects='', http_token=''):
                 return self._json(200, {'ok': True, 'sid': sid,
                                         'dead': session.dead})
             if path == '/ready':
+                extra = {'phase': state.phase,
+                         'forkedSessionId': state.forkedSessionId}
                 if state.failed:
                     return self._json(200, {'ready': False, 'failed': True,
                                             'kind': state.kind,
                                             'error': state.error,
-                                            'stderrTail': state.stderrTail})
+                                            'stderrTail': state.stderrTail,
+                                            **extra})
                 if state.ready:
                     return self._json(200, {
                         'ready': True,
                         'kimiSessionId': session.kimi_session_id,
                         'attachSeq': session.ring.seq(),
-                        'replayCount': session.replayCount})
-                return self._json(200, {'ready': False})
+                        'replayCount': session.replayCount, **extra})
+                return self._json(200, {'ready': False, **extra})
             if path == '/meta':
                 meta = session.meta()
                 meta['attachSeq'] = session.ring.seq()
@@ -283,7 +321,8 @@ def run(sid, spec_path, kimi_bin, data_dir):
                    'codeStamp': _codeStamp(), 'startedAt': nowMs(),
                    'httpToken': spec.get('httpToken') or ''}, f)
 
-    threading.Thread(target=_adopt, args=(session, spec, kimi_bin, state),
+    threading.Thread(target=_adopt,
+                     args=(session, spec, kimi_bin, state, data_dir, sid),
                      daemon=True).start()
 
     def _onTerm(signum, frame):

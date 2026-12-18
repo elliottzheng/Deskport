@@ -183,14 +183,17 @@ def test_front_create_fork_failure_raises_original(tmp_path, monkeypatch):
 
 
 def test_front_create_timeout_message(tmp_path, monkeypatch):
+    """外层就绪超时报 worker 就绪超时，不再误报 60s 加载超时/建议 fork。"""
     mgr = _registry(tmp_path)
     monkeypatch.setattr(mgr.pool, 'spawnWorker', lambda sid, spec: SimpleNamespace(pid=1))
     monkeypatch.setattr(mgr.pool, 'waitWorkerReady',
-                        lambda sid, budget=None: (False, {'error': 'worker 就绪超时'}))
+                        lambda sid, budget=None: (False, {'kind': 'wait-timeout',
+                                                          'error': 'worker 就绪超时'}))
     monkeypatch.setattr(mgr.pool, 'killWorker', lambda sid: None)
     with pytest.raises(RuntimeError) as e:
         mgr.create('/x', 'auto', '', None, '')
-    assert '会话加载超时' in str(e.value) and 'fork 接手' in str(e.value)
+    assert 'worker 就绪超时（240s）' in str(e.value)
+    assert 'fork 接手' not in str(e.value)
 
 
 def test_front_create_reuses_live_worker(tmp_path, monkeypatch):
