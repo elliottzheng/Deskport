@@ -145,6 +145,25 @@ def test_empty_verify_turn_does_not_consume_result_nudge(env):
     assert any('继续推进' in t for t in client.texts), client.texts
 
 
+def test_prior_lasttext_does_not_mask_empty_turns(env):
+    """反馈 3e620007③：先有正常文本输出（lastText 跨轮保留），下一轮
+    0 工具 0 文本仍须判空轮 → 自动唤醒 → 楔死上报。"""
+    task = _newRunning(env)
+    speaking = ScriptedClient(task, speak=True)
+    empty = ScriptedClient(task)
+    runner._promptOnce(task, speaking, '正常一轮', False)
+    assert task['lastTurn']['empty'] is False
+    assert (task.get('lastText') or '').strip()
+    for i in range(4):
+        runner._promptOnce(task, empty, '空轮 %d' % i, False)
+    assert task['lastTurn']['empty'] is True
+    assert any('自动唤醒（第 1/2 次）' in s for s in _statusTexts(task)), \
+        _statusTexts(task)
+    assert any('楔死' in s for s in _statusTexts(task)), _statusTexts(task)
+    assert any(kind == 'failure' and '楔死' in text
+               for kind, text in env.emitted), env.emitted
+
+
 def test_nonempty_verify_turn_still_nudges_result(env):
     task = _newRunning(env, expects='verify')
     client = ScriptedClient(task, speak=True)

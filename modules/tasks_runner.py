@@ -217,9 +217,12 @@ def _handleAcpUpdate(task, update):
         if raw is None:
             raw = extractText(update.get('content'))
         rawText = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        callId = update.get('toolCallId') or ''
         with store.repo.lock:
             task['_currentTool'] = None   # 工具收尾（R4-8 currentTool 清空）
             task['_toolStall'] = None     # L4：卡住标记随之清除（指挥台不再待办）
+        # 反馈 3e620007③：迟到 tool_result 收尾（清除轮末未收尾标记）
+        task_turn_guard.settlePendingTool(task, callId)
         text, truncated = task_events.truncateEvent('tool_result', rawText)
         store.repo.append_event(task, 'tool_result',
                      text=text, full=rawText, truncated=truncated,
@@ -365,6 +368,9 @@ def _promptOnce(task, client, text, first=False):
                              (result or {}).get('stopReason') or '')
     task_bg_procs.warnSurvivors(task, client, seq0)   # M4：轮末后台子进程可见
     _afterWorklineTurn(task)
+    # 反馈 3e620007③：转 waiting 前检查未收尾工具（节点上报 + 本轮事件扫描）
+    task_turn_guard.recordPendingTools(
+        task, seq0, (result or {}).get('pendingTools') or [])
     results = store._scanResults(task['workspace'])
     with store.repo.lock:
         task['stopReason'] = (result or {}).get('stopReason') or ''

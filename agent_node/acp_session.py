@@ -209,6 +209,51 @@ class AcpSession:
         self._decisions = {}      # acpRequestId -> {'value': optionId|None, 'event': Event}
         self._turnQueue = []
         self._loading = False
+        # 本轮未收尾工具（反馈 3e620007③）：callId -> {callId,name,status}
+        self._inflightTools = {}
+        self._doneTools = set()
+
+    def _trackToolUpdate(self, update):
+        """跟踪本轮 in-flight tool call：tool_call 新建（非终态），
+        tool_call_update pending/in_progress 补全，completed/failed 清除。
+        乱序/流式：终态先到记入 _doneTools，后到的 pending/in_progress
+        或重复 tool_call 不再反算；同一 callId 只保留一条。"""
+        kind = update.get('sessionUpdate')
+        if kind not in ('tool_call', 'tool_call_update'):
+            return
+        callId = str(update.get('toolCallId') or '')
+        if not callId:
+            return
+        status = str(update.get('status') or '')
+        name = update.get('title') or update.get('kind') or ''
+        with self._lock:
+            if kind == 'tool_call':
+                if status in ('completed', 'failed'):
+                    self._inflightTools.pop(callId, None)
+                    self._doneTools.add(callId)
+                elif callId in self._doneTools:
+                    return
+                else:
+                    prev = self._inflightTools.get(callId) or {}
+                    self._inflightTools[callId] = {
+                        'callId': callId,
+                        'name': name or prev.get('name') or 'tool',
+                        'status': status or 'pending'}
+                return
+            if status in ('completed', 'failed'):
+                self._inflightTools.pop(callId, None)
+                self._doneTools.add(callId)
+                if len(self._doneTools) > 500:
+                    self._doneTools = {callId}
+            elif status in ('pending', 'in_progress'):
+                if callId not in self._doneTools:
+                    prev = self._inflightTools.get(callId) or {}
+                    self._inflightTools[callId] = {
+                        'callId': callId,
+                        'name': name or prev.get('name') or 'tool',
+                        'status': status}
+            elif name and callId in self._inflightTools:
+                self._inflightTools[callId]['name'] = name
 
     # ---- JSON-RPC transport ----
     def _send(self, obj):
@@ -263,8 +308,10 @@ class AcpSession:
         method = obj.get('method')
         params = obj.get('params') or {}
         if method == 'session/update':
+            update = params.get('update') or {}
+            self._trackToolUpdate(update)
             self.ring.append({'type': 'update', 'replay': self._loading,
-                              'update': params.get('update') or {}})
+                              'update': update})
         elif method == 'session/request_permission':
             self._handlePermission(params, obj.get('id'))
         elif method:
@@ -397,6 +444,9 @@ class AcpSession:
                 time.sleep(0.2)
                 continue
             text, doneEvent, resultBox = item
+            with self._lock:
+                self._inflightTools = {}
+                self._doneTools = set()
             self.running = True
             self.last_active = nowMs()
             try:
@@ -407,9 +457,14 @@ class AcpSession:
                 result = {'stopReason': 'error', 'error': str(e)[:500]}
             self.running = False
             self.last_active = nowMs()
-            self.ring.append({'type': 'turn_end',
-                              'stopReason': (result or {}).get('stopReason') or '',
-                              'error': (result or {}).get('error') or ''})
+            with self._lock:
+                pending = list(self._inflightTools.values())
+            endEvent = {'type': 'turn_end',
+                        'stopReason': (result or {}).get('stopReason') or '',
+                        'error': (result or {}).get('error') or ''}
+            if pending:
+                endEvent['pendingTools'] = pending
+            self.ring.append(endEvent)
             resultBox['result'] = result
             if doneEvent:
                 doneEvent.set()
