@@ -225,6 +225,13 @@ def getAgentNodes():
     return out
 
 
+def setAgentNodes(nodes):
+    """写回远端执行点列表（保留其他配置键，原子写并热读生效）。"""
+    cfg = load()
+    cfg['agentNodes'] = list(nodes)
+    _save(cfg)
+
+
 def _strList(raw):
     """配置里的模型白名单：字符串数组，去空去重。"""
     if not isinstance(raw, list):

@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-r"""并行跑全量 pytest：按历史耗时分组，子进程并行，全量压在 2 分钟内。
+r"""并行跑全量 pytest：按历史耗时分组，子进程并行，默认最多 4 组。
+
+高并发会放大线程时序用例的调度抖动；默认 4 路留出余量，需要更快时可用
+--jobs 显式调整。
 
 用法：
-    python tools/run_tests.py                 # 全量（组数缺省 min(CPU, 6)）
+    python tools/run_tests.py                 # 全量（组数缺省 min(CPU, 4)）
     python tools/run_tests.py --files tests/test_tasks_api.py    # 只跑指定文件
     python tools/run_tests.py --changed       # 只跑相对 main 有改动的模块对应的测试
     python tools/run_tests.py --jobs 4        # 指定组数
@@ -48,6 +51,7 @@ TMP = ROOT / '.pytest-tmp'
 DURATIONS = TMP / 'durations.json'
 IGNORED = ('test_protocol.py', 'test_ssh_ws.py')   # 需真服务/WS，见 .drive/verify.py
 SHARD_TIMEOUT = 600
+DEFAULT_JOBS = 4
 STALE_MAX_AGE = 7200            # 旧运行根超过 2 小时才考虑回收
 # 运行根目录名: <pid>-<YYYYMMDD-HHMMSS-ffffff>，pid 用于判断是否还有活进程
 RUN_ROOT_RE = re.compile(r'^(\d+)-\d{8}-\d{6}(?:-\d+)?$')
@@ -289,7 +293,7 @@ def resolve_files(args):
 def main():
     ap = argparse.ArgumentParser(description='并行跑全量 pytest')
     ap.add_argument('--jobs', '-j', type=int, default=0,
-                    help='并行组数，缺省 min(CPU 核数, 6)')
+                    help='并行组数，缺省 min(CPU 核数, 4)')
     ap.add_argument('--files', nargs='+', default=[],
                     help='只跑指定文件（tests/ 下相对路径或文件名）')
     ap.add_argument('--changed', action='store_true',
@@ -303,7 +307,7 @@ def main():
                          '别指回仓库内的 .pytest-tmp')
     args = ap.parse_args()
 
-    jobs = args.jobs or min(os.cpu_count() or 1, 6)
+    jobs = args.jobs or min(os.cpu_count() or 1, DEFAULT_JOBS)
     files = resolve_files(args)
     durations = load_durations()
     shards = make_shards(files, jobs, durations)

@@ -105,9 +105,12 @@ def _resolveName(name):
     wanted = str(name or '').strip()
     if task_node.isLocal(wanted):
         return wanted
-    member = agent_nodes.findFederationMember(wanted)
+    parts = task_node.federationNodeParts(wanted)
+    memberName = parts[0] if parts is not None else wanted
+    member = agent_nodes.findFederationMember(memberName)
     if member is not None:
-        return member.get('name') or wanted
+        key = member.get('name') or memberName
+        return task_node.federationNodeName(key, parts[1]) if parts is not None else key
     return wanted
 
 

@@ -85,13 +85,17 @@ class BusyPromptMixin:
 
     # ---- 409 撞忙：先跟完旧回合再投 ----
 
-    def promptWhenBusy(self, text, timeout):
+    def promptWhenBusy(self, text, timeout, _reattached=False):
         """节点会话忙（409）时的续接派活：跟完旧回合再投，不判失败。
 
         按节点会话状态分流：running 为真 → 落一条 status 事件并等旧回合
         结束，再重投；running 为假却仍 409 按 2 秒间隔重投。最多
         BUSY_RETRY_MAX 次，仍 409 才失败（持续忙带已等待秒数；假 409 带
         节点返回原文）。
+
+        重投期间节点进程被回收（410）与首发同路径：自动 session/load
+        接续后重投本轮；_reattached=True（本轮已接续过）仍 410 才抛明确
+        错误——一轮最多自动接续一次，close/cancel 置位后不再投递。
         """
         waited = 0.0
         running = None
@@ -114,6 +118,26 @@ class BusyPromptMixin:
             self._pendingTools = []
             status, data = self.postPrompt(text)
             lastData = data or {}
+            if status == 410:
+                if _reattached:
+                    raise RuntimeError(
+                        '远端派活失败(410): 自动接续后仍不可用: %s'
+                        % (lastData.get('error') or lastData))
+                if self._stopped():
+                    return {'stopReason': ''}
+                self._ensureLive()
+                _reattached = True
+                if self._stopped():
+                    return {'stopReason': ''}
+                self._turnEvent.clear()
+                self._stopReason = ''
+                self._pendingTools = []
+                status, data = self.postPrompt(text)
+                lastData = data or {}
+                if status == 410:
+                    raise RuntimeError(
+                        '远端派活失败(410): 自动接续后仍不可用: %s'
+                        % (lastData.get('error') or lastData))
             if status == 202:
                 return self.awaitTurn(timeout)
             if status != 409:
