@@ -20,7 +20,8 @@ import urllib.request
 from flask import Blueprint
 
 import config
-from modules import agent_busy, node_conn, node_path, task_engines, task_node, task_result
+from modules import (agent_busy, federation_node_health, node_conn, node_path,
+                     task_engines, task_node, task_result)
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 blueprint = Blueprint('agent_nodes', __name__)
@@ -44,6 +45,27 @@ def findNode(name):
 
 def listNodeNames():
     return [n['name'] for n in config.getAgentNodes()]
+
+
+def knownNodeNames():
+    """任务计数用：配置节点 + 已发现的联邦成员内复合节点。"""
+    names = listNodeNames()
+    with _healthModelsLock:
+        names += [name for name in (_healthModels.get('data') or {})
+                  if task_node.isFederationNode(name)]
+    return list(dict.fromkeys(names))
+
+
+def nodeCacheKey(name):
+    """缓存键：联邦成员 id/name 与复合节点统一到成员 name。"""
+    wanted = str(name or '').strip()
+    parts = task_node.federationNodeParts(wanted)
+    if parts is not None:
+        member = findFederationMember(parts[0])
+        if member is not None:
+            return task_node.federationNodeName(member.get('name') or parts[0], parts[1])
+    member = findFederationMember(wanted)
+    return (member.get('name') or wanted) if member is not None else wanted
 
 
 _healthModels = {'at': 0.0, 'data': {}}
@@ -76,21 +98,39 @@ def _refreshHealthModels(rounds=8, interval=5):
                 continue
             if status == 200 and isinstance(data, dict):
                 result[node['name']] = node_path.platformEntry(data)
+        memberOk = 0
         for member in members:
             try:
-                from modules.federation_node_health import fetchLocalHealth
+                from modules.federation_node_health import (
+                    fetchLocalHealth, fetchMemberNodes, memberAgentNodes)
                 from modules.tasks_federation import _memberCall
-                status, data = fetchLocalHealth(member, _memberCall)
+                timeout = federation_node_health.MEMBER_NODES_TIMEOUT
+                status, listing = fetchMemberNodes(member, _memberCall, timeout=timeout)
+                if status != 200:
+                    continue
+                infos = memberAgentNodes(listing)
+                if infos and any('modelStatus' not in n for n in infos):
+                    status, listing = fetchMemberNodes(
+                        member, _memberCall, timeout=timeout, withStatus=True)
+                    if status != 200:
+                        continue
+                localStatus, data = fetchLocalHealth(
+                    member, _memberCall, timeout=timeout, listing=listing)
+                if localStatus == 200 and isinstance(data, dict):
+                    result[member['name']] = node_path.platformEntry(data)
+                    memberOk += 1
+                for info in memberAgentNodes(listing):
+                    name = task_node.federationNodeName(member['name'], info['name'])
+                    result[name] = node_path.platformEntry(info)
             except Exception:
                 continue
-            if status == 200 and isinstance(data, dict):
-                result[member['name']] = node_path.platformEntry(data)
         with _healthModelsLock:
             merged = dict(_healthModels.get('data') or {})
             merged.update(result)
             _healthModels['data'] = merged
             _healthModels['at'] = time.monotonic()
-        if len(result) >= len(targets) + len(members):
+        directOk = sum(1 for node in targets if node['name'] in result)
+        if directOk + memberOk >= len(targets) + len(members):
             break
         time.sleep(interval)
     # R5-4：刷新完成后把 default+近 7 天推给各节点补测（默认探测的 web 侧半边）
@@ -109,20 +149,42 @@ def _healthModelsCached(maxAgeSec=60):
         return dict(_healthModels['data'])
 
 
+def cacheNodeInfo(name, data):
+    """成员节点列表/健康接口上报 → 平台与模型缓存（复合名同键）。
+
+    普通成员列表不带探测字段时保留已知状态；显式带上字段才覆盖。
+    """
+    wanted = nodeCacheKey(name)
+    if not wanted:
+        return
+    with _healthModelsLock:
+        merged = dict(_healthModels.get('data') or {})
+        previous = merged.get(wanted) or {}
+        fields = data if isinstance(data, dict) else {}
+        entry = node_path.platformEntry(data)
+        for key in ('modelStatus', 'usableModels'):
+            if key not in fields and key in previous:
+                entry[key] = previous[key]
+        merged[wanted] = entry
+        _healthModels['data'] = merged
+        _healthModels['at'] = time.monotonic()
+
+
 def nodeModelsFor(name, entry=None):
     """执行点的模型清单：config 声明 → node /health 上报 →（仅本机）config.toml。"""
+    wanted = nodeCacheKey(name)
     if entry is None:
-        entry = findNode(name) or findFederationMember(name) or {}
+        entry = findNode(wanted) or findFederationMember(wanted) or {}
     if entry.get('models') or entry.get('model'):
         return list(entry.get('models') or []), str(entry.get('model') or '')
-    cached = _healthModelsCached().get(name or '', {})
+    cached = _healthModelsCached().get(wanted, {})
     if cached.get('models') or cached.get('default'):
         return list(cached.get('models') or []), str(cached.get('default') or '')
     return [], ''
 
 
 def nodeModelEffortsMap(name):
-    return dict(_healthModelsCached().get(name or '', {}).get('modelEfforts') or {})
+    return dict(_healthModelsCached().get(nodeCacheKey(name), {}).get('modelEfforts') or {})
 
 
 def nodeModelEfforts(name, model):
@@ -156,6 +218,10 @@ def nodeModelDecl(name=''):
     本机 kimi config.toml 自动发现。全空 = 该节点不能选模型（§7.5）。
     """
     wanted = str(name or '').strip()
+    if task_node.isFederationNode(wanted):
+        key = nodeCacheKey(wanted)
+        models, default = nodeModelsFor(key, {})
+        return {'name': key, 'models': models, 'default': default}
     if not wanted or wanted == 'local':
         local = config.getLocalAgentNode()
         if local is None:
@@ -565,6 +631,8 @@ def executionKind(node):
     name = str(node or '').strip()
     if task_node.isLocal(name):
         return 'local'
+    if task_node.isFederationNode(name):
+        return 'federation'
     return 'federation' if findFederationMember(name) is not None else 'agent'
 
 
@@ -579,7 +647,9 @@ def clientFactoryFor(task):
     # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
     # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     if not task_node.isLocal(nodeName):
-        if findFederationMember(nodeName) is not None:
+        parts = task_node.federationNodeParts(nodeName)
+        memberName, targetNode = parts if parts is not None else (nodeName, '')
+        if parts is not None or findFederationMember(nodeName) is not None:
             from modules.tasks_federation import FederationTaskClient
             firstPrompt = task.get('prompt') or ''
 
@@ -590,7 +660,8 @@ def clientFactoryFor(task):
                     on_permission=on_permission,
                     mode=task.get('mode') or mode,
                     prompt_timeout=prompt_timeout,
-                    member=nodeName, first_prompt=firstPrompt,
+                    member=memberName, target_node=targetNode,
+                    first_prompt=firstPrompt,
                     model=taskModel, effort=taskEffort,
                     policy=task.get('policy') or {},
                     kimi_session_id=task.get('kimiSessionId') or '',

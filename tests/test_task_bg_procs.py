@@ -123,8 +123,12 @@ def test_live_detached_child_detected_by_process_scan(env):
         child.wait(timeout=10)
 
 
-def test_transient_child_exiting_before_turn_end_not_counted(env):
+def test_transient_child_exiting_before_turn_end_not_counted(env, monkeypatch):
     """轮内退出快的子进程不算后台（轮末已不在）。"""
+    # 并行套件会启停大量短进程，全机快照可能遇到 PID 复用；本用例只验证
+    # “轮末快照无新进程”的判定，固定快照避免无关进程误报。
+    snapshot = task_bg_procs._snapshot()
+    monkeypatch.setattr(task_bg_procs, '_snapshot', lambda: dict(snapshot))
     task = _task(env)
     client = FakeClient(pid=os.getpid())
     task_bg_procs.markBaseline(task, client)

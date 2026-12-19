@@ -10,6 +10,7 @@ web 侧的三件事：
 - modelPreflight(node, model): 工作项创建前的同步预检——未知模型只探当前模型
 """
 import time
+import urllib.parse
 
 import config
 
@@ -21,8 +22,8 @@ def _nullEntry():
 def nodeModelStatus(name):
     """执行点的探测状态：只列已探测的（usable≠null），未探测的不占字节
     （R5-4 瘦身）。探测能力未上线（旧 node/成员）= 空表。"""
-    from modules.agent_nodes import _healthModelsCached, nodeModelsFor
-    wanted = str(name or '').strip() or 'local'
+    from modules.agent_nodes import _healthModelsCached, nodeCacheKey, nodeModelsFor
+    wanted = nodeCacheKey(str(name or '').strip() or 'local')
     models, _default = nodeModelsFor(wanted)
     status = _healthModelsCached().get(wanted, {}).get('modelStatus') or {}
     usableModels = sorted(m for m, v in status.items() if v.get('usable') is True)
@@ -70,8 +71,16 @@ def nodeModelDecl(name=''):
 
 def _refreshNodeHealth(name):
     """只刷新当前执行点的 /health 缓存，不触发其它节点或模型探测。"""
-    from modules import agent_nodes as nodes, node_path
+    from modules import agent_nodes as nodes, node_path, task_node
     wanted = str(name or '').strip() or 'local'
+    if task_node.isFederationNode(wanted):
+        from modules.tasks_federation import resolveFederationNode
+        _member, info, error, _status = resolveFederationNode(
+            wanted, timeout=5, withStatus=True)
+        if error:
+            return False
+        nodes.cacheNodeInfo(wanted, info)
+        return True
     node = nodes.findNode(wanted)
     if node is not None:
         try:
@@ -167,7 +176,15 @@ def probeNodeModels(name, models=None):
     """手动触发探测；返回 (status_code, data)。models 空 = 该执行点声明全部。"""
     wanted = str(name or '').strip() or 'local'
     payload = {'models': [str(m) for m in (models or [])]}
+    from modules import task_node
     from modules.agent_nodes import findNode, nodeRequest
+    if task_node.isFederationNode(wanted):
+        from modules.tasks_federation import _memberCall, resolveFederationNode
+        member, info, error, status = resolveFederationNode(wanted, timeout=5)
+        if error:
+            return status, error
+        path = '/api/tasks/nodes/%s/probe' % urllib.parse.quote(info['name'], safe='')
+        return _memberCall(member, 'POST', path, payload, timeout=15)
     node = findNode(wanted)
     if node is None:
         local = config.getLocalAgentNode()
@@ -213,6 +230,7 @@ def nudgeDefaultProbes(nodesResult):
     if now - _lastNudge < 600:
         return
     _lastNudge = now
+    from modules import task_node
     from modules.agent_nodes import findNode, nodeRequest
     from modules.tasks_federation import _memberCall, findFederationMember
     for name, entry in (nodesResult or {}).items():
@@ -226,6 +244,14 @@ def nudgeDefaultProbes(nodesResult):
             if local is not None and local['name'] == name:
                 node = local
         try:
+            parts = task_node.federationNodeParts(name)
+            if parts is not None:
+                member = findFederationMember(parts[0])
+                if member is not None:
+                    path = '/api/tasks/nodes/%s/probe' % urllib.parse.quote(parts[1], safe='')
+                    _memberCall(member, 'POST', path,
+                                {'models': desired, 'timeout': 120}, timeout=8)
+                continue
             if node is not None:
                 nodeRequest(node, 'POST', '/api/probe-models',
                             {'models': desired, 'timeout': 120}, timeout=5)

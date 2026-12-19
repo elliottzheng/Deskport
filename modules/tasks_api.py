@@ -97,7 +97,7 @@ def _nodeLoads(items):
             seen.append(name)
         if t.get('status') == 'running':
             running[name] = running.get(name, 0) + 1
-    names = [n['name'] for n in config.getAgentNodes()]
+    names = agent_nodes.knownNodeNames()
     local = config.getLocalAgentNode()
     names.append(local['name'] if local is not None else task_node.LOCAL)
     names += [m['name'] for m in config.getRemotes()]
@@ -181,6 +181,13 @@ def createTaskResponse(data, start=True):
         return ({'error': 'paths 必须是数组且不超过 20 项'}), 400
     node = task_node.normalize(data.get('node'))
     local = task_node.isLocal(node)
+    if task_node.isFederationNode(node):
+        from modules.tasks_federation import resolveFederationNode
+        member, info, error, code = resolveFederationNode(node)
+        if error:
+            return error, 400 if code == 404 else code
+        node = task_node.federationNodeName(member['name'], info['name'])
+        agent_nodes.cacheNodeInfo(node, info)
     # 不传 mode 时逐项审批（安全默认）——要自动批准必须显式传 auto
     mode = (data.get('mode') or 'default').lower()
     if mode not in ('auto', 'default', 'plan', 'yolo'):
@@ -210,7 +217,8 @@ def createTaskResponse(data, start=True):
                           '放行）。要强制人工审批请用 mode=default；要全自动就'
                           '不要配 denyCommands' % mode}), 400
     if not local:
-        if agent_nodes.findNode(node) is None \
+        if not task_node.isFederationNode(node) \
+                and agent_nodes.findNode(node) is None \
                 and agent_nodes.findFederationMember(node) is None:
             return ({'error': '执行点不存在（agent node 或联邦成员）',
                             'nodes': agent_nodes.listNodeNames()}), 400
@@ -234,7 +242,8 @@ def createTaskResponse(data, start=True):
             return ({'error': rootsErr}), 400
         # R5-1a：联邦执行点的首条消息受对端 4000 上限约束，接力棒无法保证
         # 到达；先明确拒绝，别让工作线悄悄丢棒（R5-1b 再补）
-        if workline and agent_nodes.findFederationMember(node) is not None:
+        if workline and (task_node.isFederationNode(node)
+                         or agent_nodes.findFederationMember(node) is not None):
             return ({'error': '工作线暂不支持联邦执行点（R5-1b 再做），'
                               '请改用 agent node'}), 400
         # 非本机的 paths/attachments 不丢弃：下面经 task_inputs 投到执行点机器
