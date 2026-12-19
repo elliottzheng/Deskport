@@ -239,11 +239,18 @@ def test_front_http_session_routes_proxy(frontHttp):
 
 
 def test_front_http_health_self_reports_platform(frontHttp):
+    import front_http
+    class Prober:
+        def status(self, declared=()):
+            return {'m': {'usable': False, 'checkedAt': 1, 'reason': 'timeout',
+                          'timeoutSec': 30, 'error': '探测超时(30s)'}}
+    front_http.bind(frontHttp.stub, 'tok-http', Prober())
     status, body = _req(frontHttp.port, 'GET', '/health', token='')
     assert status == 200
     from node_platform import cwdRoots, defaultCwd, nodeOs, nodeShells
     assert body['os'] == nodeOs() and body['shells'] == nodeShells()
     assert body['defaultCwd'] == defaultCwd() and body['cwdRoots'] == cwdRoots()
+    assert body['modelStatus']['m']['reason'] == 'timeout'
     assert body['workers'] == {'total': 0, 'alive': 0, 'codeStamps': {}}
     assert body['protocolVersion'] == 1
 

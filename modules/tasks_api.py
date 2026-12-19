@@ -195,10 +195,13 @@ def createTaskResponse(data, start=True):
     if expErr:
         return ({'error': expErr}), 400
     taskCwd = remoteCwd = ''
+    cwdSource = 'workspace'
     try:
         policy = task_policy.validatePolicy(data.get('policy'))
         if local:
             taskCwd = task_cwd.resolve(data.get('cwd'))
+            if data.get('cwd'):
+                cwdSource = 'explicit'
     except ValueError as e:
         return ({'error': str(e)}), 400
     # P0-1（外部智能体反馈 2026-11-14，已实测复现）：mode=auto/yolo 时 hub 让
@@ -215,6 +218,10 @@ def createTaskResponse(data, start=True):
             return ({'error': '执行点不存在（agent node 或联邦成员）',
                             'nodes': agent_nodes.listNodeNames()}), 400
         remoteCwd = str(data.get('cwd') or '').strip()
+        cwdSource = 'explicit' if remoteCwd else ''
+        if not remoteCwd:
+            remoteCwd = node_path.nodeDefaultCwd(node)
+            cwdSource = 'node-default' if remoteCwd else ''
         if not remoteCwd:
             return ({'error': '执行点 %s 需要 cwd（该机器上的工作目录）' % node,
                             'hint': 'cwd 必须是执行点上已存在的目录（由执行点校验）'}), 400
@@ -369,6 +376,7 @@ def createTaskResponse(data, start=True):
         'pendingPermission': '', 'lastActiveAt': 0,
         'node': node,
         'cwd': (taskCwd or workspace) if local else remoteCwd,
+        'cwdSource': cwdSource,
         'sources': manifest,
         # 批次 G1：结构化结果要求（'' = 不要求；提交面见 task_result_api/mcp）
         'expects': expects,
@@ -385,7 +393,8 @@ def createTaskResponse(data, start=True):
     with store.repo.lock:
         store.repo.put(task)
         store.repo.save()
-    store.repo.append_event(task, 'status', text='任务已创建')
+    store.repo.append_event(task, 'status', text='任务已创建',
+                            cwd=task['cwd'], cwdSource=cwdSource)
     if workline:
         store.repo.append_event(task, 'status',
                                 text='工作线 %s（%s）接力棒已注入 rev %s（%s）'

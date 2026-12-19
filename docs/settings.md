@@ -1,4 +1,4 @@
-# 设置 — 密码、收件箱、品牌、登录设备、智能体令牌、我的权限与上传目标
+# 设置 — 密码、收件箱、品牌、登录设备、智能体令牌、我的权限、上传目标与任务探测
 
 单用户系统，设置页负责修改访问密码、收件箱扫描开关、品牌名称，以及管理登录设备和手机上传目标，不做多账号/权限。
 
@@ -9,6 +9,7 @@
   - 修改密码：当前密码、新密码（≥6 位）、确认新密码；成功后提示并跳转 `/login`，所有已登录设备立即失效。
   - 收件箱扫描：默认关闭；开启后可添加/移除观察目录。目录留空时使用软件默认目录（下载/桌面/Documents 下的微信/QQ）。
   - 品牌名称：显示在顶栏、登录页与 PWA 名称；默认 `Deskport`，保存后刷新页面生效。
+  - 任务执行目录与模型探测：任务页选择远端执行点后，cwd 留空会显示并提交该节点的 `defaultCwd`；模型探测超时可在 `config.json` 的 `modelProbeTimeoutSec` 调整，也可通过 nodes/probe API 查看或对单次探测覆盖。
   - 登录设备：列出 App 用网页密码换到的设备令牌（名称 / 签发时间 / 最后使用 / 最后 IP），可逐个吊销。令牌只在签发时回显一次，列表不含哈希；吊销后该设备需重新登录。
   - 智能体令牌：签发 / 查看 / 吊销外部智能体用的长效令牌（名称 / 权限档位 / 签发时间）。三档权限：全权（可执行命令、读写文件、建任务，选它时页面有醒目警告）、上传与派活、仅派活。明文只在新建成功时于页面内显示一次（带复制按钮与「关闭后不再显示」提示），服务端只存 SHA-256；吊销即时生效，且不允许删掉最后一条全权令牌。
   - 我的权限：只读卡片，显示当前主体（人 / 智能体 / 设备 / 联邦成员）、生效的规则表（`动作 @ 资源` + 来源）与 6 条固定示例判定（✓/✗，禁用的灰字写 `deny`）。三态与「联邦可写目录」同款：加载中 / 加载失败都只说「没加载出来」，**绝不在没拿到数据时下"你什么都没有权限"的结论**。详见下面「我的权限（只读）」一节。
@@ -16,6 +17,15 @@
   - 多机联邦：本机联邦令牌（留空 = 关闭联邦，别的机器再也进不来）+ 远端列表（id / 名称 / 地址 / 对方联邦令牌 / 接收策略：`terminal` 合并终端会话、`files` 只读浏览成员文件、`filesWrite` 允许写成员文件、`apps` 外接应用白名单）。每台远端卡片上有一个「只读 / 可写 / 未接文件」标识，`filesWrite` 的勾选框在 `files` 未勾选时禁用。
   - 联邦可写目录：成员端写根白名单（见下节），可增删；列表为空时页面明确写出「带 `X-Deskport-From` 的联邦转发写请求一律 403」，加载中/加载失败时只说「没加载出来」，绝不下"一律拒绝"的安全结论。
   - 给外部智能体：只读卡片，显示 `http://<当前地址>/api/agent/handbook` 与复制按钮。这条 URL 是**公开**的接入手册（无需令牌，令牌另行发放）；`config.handbookEnabled=false` 时该端点连同公开工具箱 `GET /api/agent/tools`（手册「工具箱」一节指向的客户端/驱动下载地址）一起 404，卡片仍显示地址但不保证可用。
+
+## 任务执行目录与模型探测超时
+
+- 远端执行点（agent node / 联邦成员）建任务时，显式 `cwd` 优先；留空采用节点 `/health` 上报的 `defaultCwd`。没有缺省值才返回 400。缺省值仍受 cwd 长度、平台语法与 `cwdRoots` 校验，任务记录、创建事件和响应都记录实际采用的目录。
+- 模型探测超时配置键为 `modelProbeTimeoutSec`，缺省 `30` 秒，合法范围 `5–600` 秒；非法值回退 30 秒。配置按 mtime 热读，无需重启。
+- `GET /api/tasks/nodes` 顶层返回 `modelProbeTimeoutSec`；`POST /api/tasks/nodes/<node>/probe` 接受 `{models?, timeout?}`，`timeout` 覆盖本次探测并在响应 `timeoutSec` 回显。节点侧 `/api/probe-models` 的 `timeout` 参数保持兼容，范围同样限制为 5–600 秒。
+- 工作项创建前的同步预检等待 `modelProbeTimeoutSec + 5` 秒（缺省 35 秒），避免预检先于节点探测结束。
+- `/api/tasks/nodes?modelStatus=1` 的 `modelStatus` 条目保留 `reason`：`timeout` 为探测超时，`unavailable` 为非零退出、后端错误或模型不存在等明确失败，`ok` 为可用。超时错误文案含「探测超时(Ns)」，明确失败文案含「不可用」及原始原因。
+- 明确失败缓存 24 小时；超时只缓存 60 秒，过期后视为未探测，可自动补测。手动 probe 强制绕过缓存；同模型仍在排队或运行时不去重。
 
 ## 联邦写（一）：成员端可写目录
 
@@ -55,6 +65,8 @@
 | POST | `/api/settings/inbox` | `{enabled, dirs[]}` | `{ok: true, enabled, dirs}` |
 | GET | `/api/settings/brand` | — | `{name}` |
 | POST | `/api/settings/brand` | `{name}` | `{ok: true, name}` |
+| GET | `/api/tasks/nodes` | — | `{nodes[], modelProbeTimeoutSec}`；`?modelStatus=1` 时节点带 `modelStatus/usableModels` |
+| POST | `/api/tasks/nodes/<node>/probe` | `{models?: [...], timeout?: 5–600}` | `{node, queued, models, timeoutSec}`；非法 timeout 400 |
 | GET | `/api/settings/federation` | — | `{token, remotes[], machines[], fileMachines[], discoveredApps[], roots[], maxRoots, allowAllWrite}` |
 | POST | `/api/settings/federation/token` | `{token}` | `{ok, token}`；空串即关闭联邦 |
 | POST | `/api/settings/federation/remotes` | `{remotes: [{id, name, base, token?, terminal?, files?, filesWrite?, apps?, maxRunning?}]}` | `{ok, remotes[], machines[]}`；`maxRunning`（批次 P）= 该执行点的并发 running 上限，整数 ≥0，`0`=不限，缺省继承 `taskMaxRunning` |
@@ -82,6 +94,7 @@
 - 密码存放在目标机 `config.json` 的 `password` 字段；`config.setPassword()` 原子写回。
 - 收件箱开关为 `inboxEnabled`（缺省 `false`），目录为 `inboxDirs`；`config.setInboxSettings()` 原子写回并失效配置缓存。
 - 品牌名为 `brandName`（缺省 `Deskport`）；`config.setBrandName()` 原子写回，页面渲染时注入 `<meta name="wp-brand">`，manifest 动态生成。
+- 模型探测超时为 `modelProbeTimeoutSec`（缺省 30，5–600 秒）；`config.getModelProbeTimeoutSec()` 统一读取，`modules/model_availability.py` 按“探测超时 + 5 秒”计算工作项预检时限。超时状态在节点侧只缓存 60 秒，明确失败仍缓存 24 小时；`reason` 与 `retryAfterSec` 随 `/health`、`/api/tasks/nodes?modelStatus=1` 和错误响应透出。
 - 任务并发上限（批次 P，按执行点各自计数）：`config.taskMaxRunning`（缺省 `8`，`0`=不限）是**未声明执行点的缺省值**；每个执行点可用自己的 `maxRunning` 覆盖——`agentNodes[].maxRunning`（远端 node，手改 `config.json`）、`remotes[].maxRunning`（联邦成员，随远端列表保存时校验：整数 ≥0，非法 400 且不落盘）、本机执行点 `localAgentNodeMaxRunning`（`localAgentNodePort` 启用时生效）。建任务只数目标执行点自己的 running 数：满了返回 429，payload 带 `node`/`limit`/`running`/`holders`（`holders` 只列该执行点）；`GET /api/tasks` 回 `nodes[]`（各执行点 `{name, running, limit}`）与 `countScope`（`per-node` 起头）。手改配置写成非法值时按「未声明」处理（继承缺省），不会把执行点整个禁用；解析入口是 `modules/tasks_runner.py` 的 `limitFor(node)`（名字经 `task_node.normalize()` 归一，`host`/旧别名换写法绕不过上限）。
 - 公开接入手册：`GET /api/agent/handbook`（`modules/agent_handbook.py`）**不在鉴权守卫内**，正文来自 `docs/agent-handbook.md`，运行时替换 `{{BASE}}`（`baseUrl()`：`scheme://host`，`trustProxyProto` 打开时按受信的 `X-Forwarded-Proto` 修正 scheme，Host 头一律不采信）、`{{VERSION}}`（构建号）与 `{{LAN_LINE}}`（配了 `lanAddress` 才有的「局域网直连」行）；`?format=json` 返回 `{version, base, markdown}`。开关 `handbookEnabled` 缺省 `true`（`config.isHandbookEnabled()`），显式 `false` 时 404。公开正文里不放令牌、指纹字段、主机名或本机路径。
 - 公开工具箱：`GET /api/agent/tools`、`GET /api/agent/tools/<name>` 与整包 `GET /api/agent/skill.zip`（`modules/agent_tools.py`）同样**不在鉴权守卫内**，单文件白名单四个文件（`deskport.py` / `driver.py` / `driver.example.json` / `COLLABORATION.md`，源在 `.agents/skills/deskport/`，不复制）；整包六个条目实时组装（四个工具 + 按请求替换占位符的 `SKILL.md` + 生成的 `.deskport.json`，不含令牌），技能名写死 `deskport`。与手册**共用** `handbookEnabled` 开关——工具箱入口写在手册里，独立开关只会造出「手册关了、工具还公开」的半开状态。凭据安全由 `tests/test_agent_tools.py` 与 `tests/test_agent_skill_zip.py` 正则扫描公开内容把关。

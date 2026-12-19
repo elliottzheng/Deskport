@@ -8,9 +8,9 @@
 session 删除接口），量级 = 探测次数，靠"默认只测 defaultModel + 近 7 天
 用过的"控制（全量留给手动触发）。
 
-并发 ≤2 的后台 worker；缓存落盘 model_status.json，node 重启不丢（24h
-内不重复花钱）。/health 只读内存缓存，绝不为探测阻塞。
-纯标准库，与 agent_node 其余部分同约束。
+并发 ≤2 的后台 worker；缓存落盘 model_status.json，node 重启不丢。可用与
+明确失败缓存 24h；超时只缓存 60s，避免一次慢调用把模型钉死一天。/health
+只读内存缓存，绝不为探测阻塞。纯标准库，与 agent_node 其余部分同约束。
 """
 import json
 import os
@@ -21,7 +21,10 @@ from collections import deque
 
 PROBE_PROMPT = 'ok'
 PROBE_TIMEOUT_SEC = 30
+PROBE_TIMEOUT_MIN_SEC = 5
+PROBE_TIMEOUT_MAX_SEC = 600
 CACHE_TTL_SEC = 24 * 3600
+TIMEOUT_CACHE_TTL_SEC = 60
 MAX_WORKERS = 2
 MAX_QUEUE_MODELS = 200
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -29,6 +32,11 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
 def nowMs():
     return int(time.time() * 1000)
+
+
+def probeReason(error):
+    """探测错误原因：timeout 与明确不可用分开，旧缓存也按文案兼容。"""
+    return 'timeout' if str(error or '').startswith('探测超时') else 'unavailable'
 
 
 def probeOnce(kimi_bin, model, cwd, timeout=PROBE_TIMEOUT_SEC):
@@ -54,8 +62,8 @@ def probeOnce(kimi_bin, model, cwd, timeout=PROBE_TIMEOUT_SEC):
 class ModelProber:
     """模型可用性缓存 + ≤2 并发后台探测。
 
-    缓存条目 {usable: bool, checkedAt: epoch_ms, error: str}；对外查询按
-    24h TTL 判定，过期条目 usable 报 None（等同没探测过，可放行可复测）。
+    缓存条目 {usable, checkedAt, error, reason, timeoutSec?}；可用与明确
+    失败按 24h TTL，超时按 60s TTL，过期条目 usable 报 None（可放行可复测）。
     """
 
     def __init__(self, kimi_bin, data_dir, probe_fn=None):
@@ -82,10 +90,19 @@ class ModelProber:
             return
         for model, item in (data or {}).items():
             if isinstance(item, dict) and isinstance(item.get('usable'), bool):
-                self._status[str(model)] = {
-                    'usable': item['usable'],
-                    'checkedAt': int(item.get('checkedAt') or 0),
-                    'error': str(item.get('error') or '')[:300]}
+                error = str(item.get('error') or '')[:300]
+                reason = item.get('reason') or ('ok' if item['usable'] else probeReason(error))
+                if reason not in ('timeout', 'unavailable', 'ok'):
+                    reason = probeReason(error)
+                entry = {'usable': item['usable'],
+                         'checkedAt': int(item.get('checkedAt') or 0),
+                         'error': error, 'reason': reason}
+                if reason == 'timeout':
+                    try:
+                        entry['timeoutSec'] = int(item.get('timeoutSec') or 0)
+                    except (TypeError, ValueError):
+                        pass
+                self._status[str(model)] = entry
 
     def _save(self):
         with self._cond:
@@ -103,12 +120,17 @@ class ModelProber:
         item = self._status.get(model)
         if item is None:
             return {'usable': None, 'checkedAt': 0, 'error': ''}
-        if nowMs() - item['checkedAt'] > CACHE_TTL_SEC * 1000:
+        ttl = TIMEOUT_CACHE_TTL_SEC if item.get('reason') == 'timeout' else CACHE_TTL_SEC
+        age = nowMs() - item['checkedAt']
+        if age > ttl * 1000:
             return {'usable': None, 'checkedAt': item['checkedAt'], 'error': ''}
-        return dict(item)
+        out = dict(item)
+        if item.get('reason') == 'timeout':
+            out['retryAfterSec'] = max(0, int(ttl - age / 1000))
+        return out
 
     def status(self, declared=()):
-        """{model: {usable: true|false|null, checkedAt, error}}。
+        """{model: {usable: true|false|null, checkedAt, error, reason, ...}}。
 
         declared 里的未探测模型也带 usable=null 条目——调用方据此区分
         「还没探测」与「探测过可用」。
@@ -129,11 +151,15 @@ class ModelProber:
     def probe(self, models, force=True, timeout=PROBE_TIMEOUT_SEC):
         """把模型排进后台队列，返回本次排队的模型名列表。
 
-        force=False 用于默认扫描：24h 内测过的直接跳过。已在队列/在测的
-        模型不去重判断 force，一律跳过（避免同一模型并发双份调用）。
-        timeout 透传给每次最小调用（默认 30s；默认扫描可放宽——冷启动时
-        kimi 首跑可能远超 30s，误记 false 比晚几分钟完成更糟）。
+        force=False 用于默认扫描：24h 内测过的直接跳过，超时只跳过 60s。
+        已在队列/在测的模型不去重判断 force，一律跳过（避免并发双份调用）。
+        timeout 透传给每次最小调用，限制在 5–600 秒，缺省 30 秒。
         """
+        try:
+            timeout = max(PROBE_TIMEOUT_MIN_SEC,
+                          min(int(timeout or PROBE_TIMEOUT_SEC), PROBE_TIMEOUT_MAX_SEC))
+        except (TypeError, ValueError):
+            timeout = PROBE_TIMEOUT_SEC
         now = nowMs()
         queued = []
         with self._cond:
@@ -143,10 +169,12 @@ class ModelProber:
                     continue
                 if not force:
                     item = self._status.get(model)
-                    if item and now - item['checkedAt'] <= CACHE_TTL_SEC * 1000:
+                    ttl = (TIMEOUT_CACHE_TTL_SEC if item
+                           and item.get('reason') == 'timeout' else CACHE_TTL_SEC)
+                    if item and now - item['checkedAt'] <= ttl * 1000:
                         continue
                 self._queued.add(model)
-                self._queue.append((model, max(1, int(timeout or 1))))
+                self._queue.append((model, timeout))
                 queued.append(model)
             if queued:
                 self._cond.notify_all()
@@ -170,10 +198,13 @@ class ModelProber:
             except Exception as e:   # 探测函数本身不许弄死 worker
                 usable, error = False, '探测异常: %s' % e
             took = time.monotonic() - started
+            reason = 'ok' if usable else probeReason(error)
+            entry = {'usable': bool(usable), 'checkedAt': nowMs(),
+                     'error': str(error or '')[:300], 'reason': reason}
+            if reason == 'timeout':
+                entry['timeoutSec'] = timeout
             with self._cond:
-                self._status[model] = {'usable': bool(usable),
-                                       'checkedAt': nowMs(),
-                                       'error': str(error or '')[:300]}
+                self._status[model] = entry
                 self._queued.discard(model)
                 self._save()
             print('[model-probe] %s -> %s (%.1fs)%s'

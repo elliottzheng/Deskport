@@ -17,7 +17,7 @@ test('本机留空不发 cwd 键，接到任务留空不发 taskId 键', () => {
 test('远端执行点必须带 cwd 键', () => {
     const body = buildBody({ticket: 'tk', way: 'new', node: 'srv-1', cwd: ' /srv/work '});
     assert.equal(body.cwd, '/srv/work');
-    // 远端留空也发键（空串）：服务端据此 400「执行点需要 cwd」，不静默按本机跑
+    // 远端留空也发键（空串）：服务端采用节点 defaultCwd，没有缺省值才 400
     const empty = buildBody({ticket: 'tk', way: 'new', node: 'srv-1', cwd: ''});
     assert.equal('cwd' in empty, true);
     assert.equal(empty.cwd, '');

@@ -117,8 +117,8 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`/`workers` |
-| POST | /api/probe-models | 手动触发模型探测 `{models?: [...]}`（缺省=全部声明模型），后台 ≤2 并发，结果缓存 24h |
+| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`/`workers`；`modelStatus` 条目带 `reason=timeout|unavailable|ok` |
+| POST | /api/probe-models | 手动触发模型探测 `{models?: [...], timeout?: 5–600}`（缺省=全部声明模型、30s），后台 ≤2 并发；明确失败缓存 24h，超时缓存 60s，响应回显 `timeoutSec` |
 | GET | /api/sessions | 会话列表（含归档） |
 | POST | /api/sessions | 建会话 `{cwd, mode, sessionId?, kimiSessionId?, fork?, mcpServers?}` |
 | GET | /api/sessions/<sid> | 会话元信息 |
