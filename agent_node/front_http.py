@@ -283,8 +283,13 @@ class Handler(BaseHTTPRequestHandler):
             effort = str(data.get('effort') or '').strip()
             resume = str(data.get('sessionId') or '').strip() or None
             kimiSessionId = str(data.get('kimiSessionId') or '').strip()
-            fork = data.get('fork', True)
-            fork = fork is not False and str(fork).lower() != 'false'
+            # 默认 fork 只用于首次接手 kimiSessionId；只带 sessionId 的
+            # resume/自动接续默认 load 当前会话，不复制（除非显式传 fork）
+            forkRaw = data.get('fork')
+            if forkRaw is None:
+                fork = bool(kimiSessionId) and not resume
+            else:
+                fork = forkRaw is not False and str(forkRaw).lower() != 'false'
             try:
                 handle = _MANAGER.create(cwd, mode, title, resume, model,
                                          kimi_session_id=kimiSessionId,

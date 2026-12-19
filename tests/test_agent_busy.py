@@ -88,3 +88,97 @@ def test_wait_old_turn_end_treats_query_failure_as_unknown():
     t.join(30)
     assert not t.is_alive(), '查询失败不能当成旧回合结束'
     assert c.queries == 3
+
+
+# ---------------------------------------------------------------- 410 自动接续
+
+class _BusyHost(agent_busy.BusyPromptMixin):
+    """promptWhenBusy 遇 410 自动接续的最小宿主（反馈 3e620007②）。"""
+
+    def __init__(self, post_plan):
+        self.node_sid = 'n1'
+        self.session_id = 'k1'
+        self.post_plan = list(post_plan)
+        self.posts = []
+        self.reattaches = 0
+        self._turnEvent = threading.Event()
+        self._stopReason = 'end_turn'
+        self._closed = False
+        self._cancelAsked = False
+        self.exit_code = None
+        self.prompt_timeout = 5
+        self.on_status = lambda text: None
+
+    def _nodeRequest(self, method, path, payload=None, timeout=30):
+        return 200, {'session': {'running': True}}
+
+    def postPrompt(self, text):
+        self.posts.append((self.node_sid, text))
+        status, data = self.post_plan.pop(0)
+        if status == 202:
+            self._turnEvent.set()
+        return status, data
+
+    def _ensureLive(self):
+        self.reattaches += 1
+        self.node_sid = 'n%d' % (self.reattaches + 1)
+
+    def awaitTurn(self, timeout):
+        return {'stopReason': 'end_turn'}
+
+
+def test_prompt_when_busy_reattaches_on_410():
+    """promptWhenBusy 重投遇 410：自动 session/load 接续一次并重投本轮。"""
+    c = _BusyHost([(410, {'error': '进程已回收'}),
+                   (202, {'accepted': True})])
+    c._turnEvent.set()
+    assert c.promptWhenBusy('续聊', 5) == {'stopReason': 'end_turn'}
+    assert c.reattaches == 1
+    assert c.posts == [('n1', '续聊'), ('n2', '续聊')]
+
+
+def test_prompt_when_busy_second_410_raises_after_one_reattach():
+    """二次 410（自动接续后仍回收）才抛明确错误，且只自动接续一次。"""
+    c = _BusyHost([(410, {'error': '进程已回收'}),
+                   (410, {'error': '仍回收'})])
+    c._turnEvent.set()
+    with pytest.raises(RuntimeError) as ei:
+        c.promptWhenBusy('续聊', 5)
+    msg = str(ei.value)
+    assert c.reattaches == 1
+    assert '410' in msg and '自动接续后仍不可用' in msg
+    assert len(c.posts) == 2
+
+
+def test_prompt_when_busy_stops_when_cancelled_during_reattach():
+    """cancel/close 在接续期间置位：不再重投，立刻返回。"""
+    c = _BusyHost([(410, {'error': '进程已回收'})])
+    c._turnEvent.set()
+
+    def stopLive():
+        c.reattaches += 1
+        c.node_sid = 'n2'
+        c._cancelAsked = True
+    c._ensureLive = stopLive
+    assert c.promptWhenBusy('续聊', 5) == {'stopReason': ''}
+    assert len(c.posts) == 1
+
+
+def test_prompt_when_busy_410_reattach_clears_pending_tools():
+    """410 接续重投前清空残留的 pendingTools（合并 main 后保真）。"""
+    c = _BusyHost([(410, {'error': '进程已回收'}),
+                   (202, {'accepted': True})])
+    c._turnEvent.set()
+    seen = []
+    orig = c.postPrompt
+
+    def post(text):
+        seen.append(list(getattr(c, '_pendingTools', []) or []))
+        out = orig(text)
+        if out[0] == 410:
+            c._pendingTools = ['late-tool']
+        return out
+
+    c.postPrompt = post
+    assert c.promptWhenBusy('续聊', 5) == {'stopReason': 'end_turn'}
+    assert seen == [[], []]

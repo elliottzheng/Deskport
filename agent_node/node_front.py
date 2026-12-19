@@ -17,8 +17,7 @@ import uuid
 from acp_session import nowMs
 import front_http
 from mcp_submit import localMcpServers as _localMcpServers
-from worker_pool import WorkerPool
-
+from worker_pool import WorkerPool, createFailureMessage, resolveAdoption, handleCreateFailure
 _CreateHandle = front_http.CreateHandle   # create() 返回形状（HTTP 契约）
 
 class WorkerRegistry:
@@ -215,10 +214,12 @@ class WorkerRegistry:
                 if s.get('kimiSessionId') == (kimi_session_id or resume_session_id):
                     mcp_key, mcp_token = s['sid'], s.get('mcpToken') or ''
                     break
+        adopt_kid, adopt_fork, fork_source, reused_fork = resolveAdoption(
+            self.pool, resume_session_id, kimi_session_id, fork)
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                 'model': model, 'effort': str(effort or '').strip(),
-                'kimiSessionId': resume_session_id or kimi_session_id,
-                'fork': bool(fork),
+                'kimiSessionId': adopt_kid,
+                'fork': adopt_fork,
                 'httpToken': uuid.uuid4().hex, 'expects': str(expects or '').strip(),
                 'mcpServers': _localMcpServers(mcp_servers, mcp_key, self.port,
                                                self.token, mcp_token)}
@@ -236,16 +237,12 @@ class WorkerRegistry:
         proc = self.pool.spawnWorker(sid, spec)
         ok, payload = self.pool.waitWorkerReady(sid)
         if not ok:
-            # 失败归类来自 worker 就绪载荷：fork（400 原文）/ 超时 / 其它（502）
-            self.pool.killWorker(sid)
-            err = str(payload.get('error') or '')
-            if payload.get('kind') == 'fork':
-                raise RuntimeError(err or 'fork 失败')
-            if '超时' in err:
-                raise RuntimeError('会话加载超时（%ds）：可能正被其他 Kimi '
-                                   '进程占用，请改用 fork 接手'
-                                   % 60)
-            raise RuntimeError('ACP 启动失败: %s' % (err or '未知错误'))
+            remnant = handleCreateFailure(self.pool, sid, payload, fork_source, reused_fork)
+            raise RuntimeError(createFailureMessage(
+                payload, fork_path=bool(fork_source), remnant=remnant))
+        if fork_source and reused_fork:
+            self.pool.clearResidualFork(fork_source, reused_fork)
+        self.pool.removeForkArtifact(sid)
         port = self.pool.readPort(sid) or {}
         entry = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                  'model': model, 'kimiSessionId': payload.get('kimiSessionId'),
@@ -341,11 +338,14 @@ class WorkerRegistry:
                     sid = name[:-5]
                     with self._lock:
                         known = sid in self._sessions
-                    if not known:
-                        # front 崩在 create 中途等留下的孤儿：按 pid 杀再清文件
+                    if not known:      # front 崩在 create 中途留下的孤儿：杀并清文件
                         info = self.pool.readPort(sid) or {}
+                        art = self.pool.readForkArtifact(sid) or {}
+                        if art.get('source') and art.get('forkedSessionId'):
+                            self.pool.recordFailedFork(
+                                art['source'], art['forkedSessionId'])
                         self.pool.killByPid(info.get('pid'))
-                        for suffix in ('.port', '.spec.json', '.result.json'):
+                        for suffix in ('.port', '.spec.json', '.result.json', '.fork.json'):
                             try:
                                 os.remove(os.path.join(wdir, sid + suffix))
                             except OSError:

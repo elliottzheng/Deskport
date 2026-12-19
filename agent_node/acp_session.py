@@ -22,6 +22,8 @@ MAX_EVENTS = 5000
 # 提交/放弃决策；node 只在会话被删除/停止时把未决决策置为 closed，
 # 避免 _handlePermission 线程随死会话泄漏
 IDLE_KILL_SECONDS = 45 * 60       # 空闲进程回收；会话可 resume，不丢上下文
+LOAD_TIMEOUT_SEC = 90             # session/load 合法上限（外层 worker 就绪预算须大于它）
+FORK_TIMEOUT_SEC = 120            # kimi fork 上限（532M 实测秒级；与外层预算配套）
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 KIMI_CONFIG_PATH = os.path.join(os.path.expanduser('~'), '.kimi-code',
                                 'config.toml')
@@ -54,7 +56,7 @@ def nowMs():
     return int(time.time() * 1000)
 
 
-def forkKimiSession(kimi_bin, sessionId, cwd=None, timeout=600):
+def forkKimiSession(kimi_bin, sessionId, cwd=None, timeout=FORK_TIMEOUT_SEC):
     """kimi fork：复制已有会话并返回新 id（R4-7；532M 会话实测秒级）。
 
     kimi 按工作目录归属会话：cwd 缺省继承 node 进程目录，目录不属于
@@ -407,7 +409,7 @@ class AcpSession:
                 self._request('session/load', {
                     'sessionId': resume_session_id, 'cwd': self.cwd, 'mcpServers': mcp_servers or [],
                     'additionalDirectories': [],
-                }, timeout=90)
+                }, timeout=LOAD_TIMEOUT_SEC)
             finally:
                 self._loading = False
             self.kimi_session_id = resume_session_id
