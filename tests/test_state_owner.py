@@ -55,7 +55,6 @@ def _spawnHolder(env):
     deadline = time.time() + 10
     while time.time() < deadline:
         if state_owner._tryLock(path) is None:
-            state_owner._mode = ''
             return proc, pid       # 探测失败 = 锁已被它戴上
         time.sleep(0.05)
     proc.terminate()
