@@ -432,7 +432,7 @@ class TaskRepository:
             'node': task_node.of(task),
             'model': task.get('model') or '', 'effort': task.get('effort') or '',
             'modelEffective': task.get('modelEffective') or '',
-            'kimiSessionId': task.get('kimiSessionId') or '',
+            'kimiSessionId': task.get('kimiSessionId') or task.get('sessionId') or '',
             'kimiSessionFork': bool(task.get('kimiSessionFork')),
             'workline': (task.get('workline') or {}).get('id') or '',
             'workItemId': task.get('workItemId') or '',   # 批次 G2：所属工作项
@@ -468,7 +468,7 @@ class TaskRepository:
             'mode': task.get('mode') or 'auto',
             'model': task.get('model') or '', 'effort': task.get('effort') or '',
             'modelEffective': task.get('modelEffective') or '',
-            'kimiSessionId': task.get('kimiSessionId') or '',
+            'kimiSessionId': task.get('kimiSessionId') or task.get('sessionId') or '',
             'kimiSessionFork': bool(task.get('kimiSessionFork')),
             'node': node,
             'workline': task.get('workline') or {},

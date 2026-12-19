@@ -214,7 +214,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, node='', model='',
                  kimi_session_id='', fork=True, on_status=None, effort='',
-                 expects='', on_result=None):
+                 expects='', on_result=None, title=''):
         self.cwd = cwd
         self.on_update = on_update or (lambda update: None)
         self.on_permission = on_permission or self._defaultPermission
@@ -224,6 +224,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         self.model = str(model or '').strip()
         self.effort = str(effort or '').strip()
         self.expects = str(expects or '').strip()
+        self.title = str(title or '').strip()
         self.kimi_session_id = str(kimi_session_id or '').strip()
         self.fork = bool(fork)
         self.prompt_timeout = prompt_timeout
@@ -264,11 +265,10 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         payload = {'cwd': self.cwd, 'mode': self.mode, 'sessionId': session_id or '',
                    'model': self.model, 'expects': self.expects,
                    'mcpServers': getattr(self, 'mcp_servers', None) or []}
-        if not session_id and self.kimi_session_id:
-            # 首次接手才在节点侧 fork/接管；已有 sessionId（续接/重启）只传
-            # sessionId 让节点 session/load，避免每次续接再复制一份会话
+        if self.kimi_session_id:
+            # 续接（有 sessionId）只 load：fork 显式 False；首次接手才按 self.fork
             payload['kimiSessionId'] = self.kimi_session_id
-            payload['fork'] = self.fork
+            payload['fork'] = bool(self.fork) and not session_id
         status, data = nodeRequest(node, 'POST', '/api/sessions',
                                    payload, timeout=300)
         if status != 200:
@@ -413,11 +413,17 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         if status == 409:
             # 节点上旧回合还在跑（重启续接典型形态，调查 §3 形态 A）：
             # 先跟完旧回合再投，不判失败
-            return self.promptWhenBusy(text, timeout)
-        if status == 410 and not _reattached:
+            return self.promptWhenBusy(text, timeout, _reattached=_reattached)
+        if status == 410:
+            if _reattached:
+                raise RuntimeError(
+                    '远端派活失败(410): 自动接续后仍不可用: %s'
+                    % (data.get('error') or data))
             # node 空闲回收了进程（R4-5 余项 B）：自动 session/load 接续后
             # 重试本轮，任务不 failed、不向调用方暴露 410
             self._ensureLive()
+            if self._stopped():
+                return {'stopReason': ''}
             return self.prompt(text, timeout=timeout, _reattached=True)
         if status != 202:
             raise RuntimeError('远端派活失败(%s): %s'
@@ -426,12 +432,20 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
 
     def _ensureLive(self):
         """进程被回收后自动 session/load 接续：新建 node 会话（回放走
-        R4-5a 门禁），换用新 sid；旧事件流线程用新 node_sid 自然重连。"""
+        R4-5a 门禁），换用新 sid；旧事件流线程用新 node_sid 自然重连。
+
+        payload 保真：expects/title/model/effort/mcpServers 随重建会话带给
+        worker（submit_result 工具/校验链路不断）；fork=False 显式说明这是
+        load 当前会话，不产生新的无关 fork 副本（与工作项 A 的 fork 契约
+        对齐：接续当前会话只加载，不复制）。"""
         status, data = nodeRequest(
             self._node(), 'POST', '/api/sessions',
             {'cwd': self.cwd, 'mode': self.mode, 'sessionId': self.session_id,
              'model': self.model, 'effort': self.effort,
-             'mcpServers': getattr(self, 'mcp_servers', None) or []},
+             'title': getattr(self, 'title', ''),
+             'expects': getattr(self, 'expects', ''),
+             'mcpServers': getattr(self, 'mcp_servers', None) or [],
+             'fork': False},
             timeout=300)
         if status != 200:
             raise RuntimeError('自动接续失败(%s): %s'
@@ -515,6 +529,7 @@ def remoteClientFactory(task):
                                node=node, model=taskModel, effort=taskEffort,
                                kimi_session_id=kimiSessionId,
                                fork=kimiSessionFork,
+                               title=task.get('title') or '',
                                on_status=agent_busy.taskStatusEmitter(task))
     return factory
 
@@ -576,6 +591,9 @@ def clientFactoryFor(task):
                                    mode=mode, prompt_timeout=prompt_timeout,
                                    node=nodeName, model=taskModel,
                                    effort=taskEffort,
+                                   kimi_session_id=task.get('kimiSessionId') or '',
+                                   fork=bool(task.get('kimiSessionFork', False)),
+                                   title=task.get('title') or '',
                                    on_status=agent_busy.taskStatusEmitter(task))
         return factory
 
