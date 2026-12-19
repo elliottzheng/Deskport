@@ -23,6 +23,10 @@ function taskOptions(fetchImpl) {
                 if (node && node.defaultCwd) { return node.defaultCwd; }
                 return node && node.os === 'windows' ? 'C:\\work' : '/home/me/project';
             },
+            taskCwd(node, value) {
+                return String(value || '').trim() || (node && node.defaultCwd) || '';
+            },
+            taskCwdHint() { return ''; },
         },
         fetch: fetchImpl,
     };

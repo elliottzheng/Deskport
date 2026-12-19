@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """R5-4（方向反转）：/api/tasks/nodes 默认不带探测字段（?modelStatus=1 才带、
-只列已探测）、probe 响应瘦身 {node, queued, models}、自动探测默认关闭
+只列已探测）、probe 响应瘦身 {node, queued, models, timeoutSec}、自动探测默认关闭
 （modelProbe=false → node 启动零 kimi -p；web nudge 不发起）。"""
 import json
 import os
@@ -23,11 +23,9 @@ NODE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 class _NullProber:
     """web 测试替身：stdio 探测托管（绝不碰真 kimi 与真实数据目录）。"""
-
     def status(self, declared=()):
         return {m: {'usable': None, 'checkedAt': 0, 'error': ''}
                 for m in (declared or [])}
-
     def usableModels(self, declared=()):
         return []
 
@@ -41,7 +39,6 @@ def webEnv(tmp_path, monkeypatch):
     from modules import tasks_api
     from modules import tasks_store as store
     from modules.tasks_store import TaskRepository
-
     monkeypatch.setattr(eventsMod, 'log', lambda *a, **k: None)
     monkeypatch.setattr(configMod, 'getAgentTokens',
                         lambda: [{'id': 't1', 'name': '测试智能体',
@@ -62,8 +59,10 @@ def webEnv(tmp_path, monkeypatch):
     # 刷新线程能活两分钟、每轮往模块全局写真实探测结果，只桩字典的话桩会
     # 被它打脏（并行负载下实测 /api/tasks/nodes?modelStatus=1 的
     # modelStatus 被写空 → KeyError）。
-    MS = {'bad/m1': {'usable': False, 'checkedAt': 1, 'error': '挂'},
-          'good/m2': {'usable': True, 'checkedAt': 1, 'error': ''}}
+    MS = {'bad/m1': {'usable': False, 'checkedAt': int(time.time() * 1000),
+                     'reason': 'timeout', 'timeoutSec': 30, 'retryAfterSec': 60,
+                     'error': '探测超时(30s)'},
+          'good/m2': {'usable': True, 'checkedAt': 1, 'reason': 'ok', 'error': ''}}
     _CACHE = {'ai-xmyz': {'models': ['bad/m1', 'good/m2', 'idle/m3'],
                           'default': 'good/m2', 'modelStatus': MS,
                           'usableModels': ['good/m2']}}
@@ -85,13 +84,14 @@ def test_nodes_list_has_no_model_status_by_default(webEnv):
     assert 'modelStatus' not in node and 'usableModels' not in node
     assert node['models'] == ['bad/m1', 'good/m2', 'idle/m3']
     assert node['modelSelectable'] is True
+    assert resp.get_json()['modelProbeTimeoutSec'] == 30
 
 
 def test_nodes_list_model_status_flag_returns_probed_only(webEnv):
     """/?modelStatus=1 才带，且只列已探测的（usable≠null）。"""
     resp = webEnv.client.get('/api/tasks/nodes?modelStatus=1', headers=H)
     node = next(n for n in resp.get_json()['nodes'] if n['name'] == 'ai-xmyz')
-    assert node['modelStatus']['bad/m1']['usable'] is False
+    assert node['modelStatus']['bad/m1']['usable'] is False; assert node['modelStatus']['bad/m1']['reason'] == 'timeout'
     assert node['modelStatus']['good/m2']['usable'] is True
     assert 'idle/m3' not in node['modelStatus']   # 没探测的不占字节
     assert node['usableModels'] == ['good/m2']
@@ -104,7 +104,7 @@ def test_create_task_rejects_known_unusable_model(webEnv):
     assert resp.status_code == 400
     body = resp.get_json()
     assert body['usableModels'] == ['good/m2']
-    assert body['probedModelStatus']['usable'] is False
+    assert body['probedModelStatus']['usable'] is False; assert '探测超时' in body['error'] and '不可用' not in body['error']
 
 
 def test_create_task_allows_unprobed_model(webEnv):
@@ -144,7 +144,6 @@ def test_model_preflight_refreshes_fresh_cache_after_async_probe(monkeypatch):
     monkeypatch.setattr(nodes, '_healthModelsLock', threading.Lock())
     state = {'probed': False, 'healthReads': 0}
     calls = []
-
     def request(target, method, path, payload=None, timeout=30):
         calls.append((target['name'], method, path, payload))
         if method == 'POST' and path == '/api/probe-models':
@@ -157,13 +156,13 @@ def test_model_preflight_refreshes_fresh_cache_after_async_probe(monkeypatch):
             return 200, {'models': [model], 'defaultModel': model,
                          'modelStatus': status, 'usableModels': [model] if ready else []}
         return 404, {}
-
     monkeypatch.setattr(nodes, 'nodeRequest', request)
     err, got = avail.modelPreflight('fake', model, timeoutSec=0.6)
     assert err is None
     assert (state['healthReads'] >= 2 and got['modelStatus'][model]['usable'] is True
             and nodes._healthModels['data']['fake']['modelStatus'][model]['usable'] is True)
-    assert calls[0][1:] == ('POST', '/api/probe-models', {'models': [model]}) and all(
+    assert calls[0][1:] == ('POST', '/api/probe-models',
+                            {'models': [model], 'timeout': 30}) and all(
         call[0] == 'fake' for call in calls)
 
 @pytest.mark.parametrize('status', [404, 405])
@@ -204,10 +203,8 @@ def test_model_preflight_other_503_does_not_pass(webEnv, monkeypatch, node, port
 def test_model_preflight_connection_error_does_not_pass(webEnv, monkeypatch):
     monkeypatch.setattr(webEnv.availMod, 'nodeModelStatus',
                         lambda name: {'modelStatus': {}, 'usableModels': []})
-
     def probe(node, models=None):
         raise OSError('connection refused')
-
     monkeypatch.setattr(webEnv.availMod, 'probeNodeModels', probe)
     err, _avail = webEnv.availMod.modelPreflight('local', 'idle/m3')
     assert '探测请求失败' in err and 'connection refused' in err
@@ -221,19 +218,16 @@ def test_workitem_api_model_preflight(workitemEnv, monkeypatch, scenario):
     makeRepo(workitemEnv.tmp, 'echo ok', 'echo ok', workitemEnv.monkeypatch)
     status = {'m1': True, 'm2': True}
     calls = []
-
     def nodeStatus(node):
         return {'modelStatus': {m: {'usable': v, 'checkedAt': 1,
                                     'error': '' if v else 'API Key 已过期'}
                                 for m, v in status.items() if v is not None},
                 'usableModels': [m for m, v in status.items() if v is True]}
-
     def probe(node, models=None):
         calls.append((node, models))
         if scenario in ('probe-false', 'probe-true'):
             status['m2'] = scenario == 'probe-true'
         return (404 if scenario == 'legacy-404' else 200), {}
-
     monkeypatch.setattr(avail, 'nodeModelStatus', nodeStatus)
     monkeypatch.setattr(avail, 'probeNodeModels', probe)
     if scenario.startswith('cached-'):
@@ -245,6 +239,7 @@ def test_workitem_api_model_preflight(workitemEnv, monkeypatch, scenario):
                             lambda node='': {'name': node, 'models': ['m1'],
                                              'default': 'm1'})
     if scenario == 'timeout':
+        monkeypatch.setattr(configMod, 'getModelProbeTimeoutSec', lambda: 1)
         clock = {'now': 0.0}
         monkeypatch.setattr(avail, 'time', SimpleNamespace(
             monotonic=lambda: clock['now'],
@@ -262,7 +257,7 @@ def test_workitem_api_model_preflight(workitemEnv, monkeypatch, scenario):
         assert body['model'] == ('m1' if scenario == 'cached-impl' else 'm2')
         assert {'error', 'model', 'usableModels', 'probedModelStatus'} <= body.keys()
         if scenario == 'timeout':
-            assert '探测超时' in body['error']
+            assert '探测超时(6s)' in body['error']
         if scenario.startswith('cached-'):
             assert body['probedModelStatus']['usable'] is False
         assert not (workitemEnv.tmp / 'wt').exists()
@@ -273,27 +268,31 @@ def test_workitem_api_model_preflight(workitemEnv, monkeypatch, scenario):
         assert calls == []
 
 def test_probe_route_slim_response(webEnv, monkeypatch):
-    """R5-4 第 1 条：probe 响应只回 {node, queued, models}，不带 modelStatus。"""
+    """probe 响应只回 {node, queued, models, timeoutSec}，不带 modelStatus。"""
     calls = []
-
-    def fakeProbe(name, models=None):
-        calls.append((name, models))
+    def fakeProbe(name, models=None, timeoutSec=None):
+        calls.append((name, models, timeoutSec))
         return 200, {'queued': len(models or []),
-                     'models': list(models or []),
+                     'models': list(models or []), 'timeoutSec': timeoutSec or 30,
                      'modelStatus': {'junk': '不该出现在响应里'}}
-
     monkeypatch.setattr(webEnv.availMod, 'probeNodeModels', fakeProbe)
     resp = webEnv.client.post('/api/tasks/nodes/ai-xmyz/probe', headers=H,
                               data=json.dumps({'models': ['a', 'b']}),
                               content_type='application/json')
     assert resp.status_code == 200
     assert resp.get_json() == {'node': 'ai-xmyz', 'queued': 2,
-                               'models': ['a', 'b']}
-    assert calls == [('ai-xmyz', ['a', 'b'])]
-    # 缺省 models 透传 None（= 全量）
+                               'models': ['a', 'b'], 'timeoutSec': 30}
+    assert calls == [('ai-xmyz', ['a', 'b'], None)]
+    # 缺省 models 透传 None（= 全量）；timeout 覆盖本次探测超时
     resp = webEnv.client.post('/api/tasks/nodes/ai-xmyz/probe', headers=H,
-                              data='{}', content_type='application/json')
-    assert calls[-1][1] is None
+                              data=json.dumps({'timeout': 75}),
+                              content_type='application/json')
+    assert calls[-1] == ('ai-xmyz', None, 75)
+    assert resp.get_json()['timeoutSec'] == 75
+    resp = webEnv.client.post('/api/tasks/nodes/ai-xmyz/probe', headers=H,
+                              data=json.dumps({'timeout': 601}),
+                              content_type='application/json')
+    assert resp.status_code == 400
     # 参数不合法 400
     resp = webEnv.client.post('/api/tasks/nodes/ai-xmyz/probe', headers=H,
                               data=json.dumps({'models': 'bad'}),
@@ -303,7 +302,8 @@ def test_probe_route_slim_response(webEnv, monkeypatch):
 
 def test_probe_route_passes_through_upstream_404(webEnv, monkeypatch):
     monkeypatch.setattr(webEnv.availMod, 'probeNodeModels',
-                        lambda n, m=None: (404, {'error': '节点不存在'}))
+                        lambda n, m=None, timeoutSec=None:
+                        (404, {'error': '节点不存在'}))
     resp = webEnv.client.post('/api/tasks/nodes/ghost/probe', headers=H,
                               data='{}', content_type='application/json')
     assert resp.status_code == 404
@@ -317,7 +317,6 @@ def test_nudge_disabled_by_default(webEnv, monkeypatch):
     """modelProbe=false（缺省）：nudge 直接返回，绝不发起任何探测请求。"""
     calls = []
     monkeypatch.setattr(webEnv.availMod, 'autoProbeEnabled', lambda: False)
-
     def noRequest(*a, **k):
         calls.append(a)
         raise AssertionError('默认配置不允许发起探测请求')
@@ -329,7 +328,7 @@ def test_nudge_disabled_by_default(webEnv, monkeypatch):
 
 
 def test_nudge_enabled_sends_default_and_recent(webEnv, monkeypatch):
-    """modelProbe=true：web 把 default + 近 7 天用过的推给节点（timeout 120）。"""
+    """modelProbe=true：web 把 default + 近 7 天用过的推给节点（用配置超时）。"""
     got = []
     monkeypatch.setattr(webEnv.availMod, 'autoProbeEnabled', lambda: True)
     monkeypatch.setattr(webEnv.availMod, 'recentTaskModels',
@@ -342,7 +341,7 @@ def test_nudge_enabled_sends_default_and_recent(webEnv, monkeypatch):
         {'ai-xmyz': {'models': [], 'default': 'd/1',
                      'modelStatus': {}, 'usableModels': []}})
     assert got == [('ai-xmyz', '/api/probe-models',
-                    {'models': ['d/1', 'used/7d'], 'timeout': 120})]
+                    {'models': ['d/1', 'used/7d'], 'timeout': 30})]
 
 
 def test_node_startup_makes_zero_probe_calls(tmp_path, monkeypatch):

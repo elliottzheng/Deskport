@@ -179,6 +179,99 @@ def test_worker_survives_probe_fn_crash(tmp_path):
         assert '炸了' in prober.status([m])[m]['error']
 
 
+def test_probe_timeout_config_defaults_and_invalid(monkeypatch):
+    import config
+    for raw, expected in ((None, 30), (45, 45), ('60', 60), (4, 30),
+                          (601, 30), (True, 30), (3.5, 30)):
+        monkeypatch.setattr(config, 'load',
+                            lambda raw=raw: {'modelProbeTimeoutSec': raw})
+        assert config.getModelProbeTimeoutSec() == expected
+
+
+def test_probe_timeout_config_and_preflight_budget(monkeypatch):
+    import config
+    from modules import agent_nodes, model_availability as avail
+    monkeypatch.setattr(config, 'getModelProbeTimeoutSec', lambda: 75)
+    assert avail.modelPreflightTimeoutSec() == 80
+    sent = {}
+
+    def request(node, method, path, payload=None, timeout=30):
+        sent.update(path=path, payload=payload)
+        return 200, {'queued': 1, 'models': ['m'], 'timeoutSec': 75}
+    monkeypatch.setattr(agent_nodes, 'findNode', lambda name: {'name': name})
+    monkeypatch.setattr(agent_nodes, 'nodeRequest', request)
+    status, body = avail.probeNodeModels('n1', ['m'])
+    assert status == 200 and sent['payload']['timeout'] == 75
+    assert body['timeoutSec'] == 75
+    for value in (5, 30, 600, '45'):
+        assert config.normalizeModelProbeTimeoutSec(value) == int(value)
+    for value in (4, 601, True, 3.5, 'bad'):
+        with pytest.raises(ValueError):
+            config.normalizeModelProbeTimeoutSec(value)
+
+
+def test_timeout_reason_expires_quickly_and_automatic_retry(tmp_path, monkeypatch):
+    import agent_node.model_probe as probeMod
+    clock = {'ms': 1_000_000}
+    monkeypatch.setattr(probeMod, 'nowMs', lambda: clock['ms'])
+    calls = []
+
+    def fn(kimi, model, cwd, timeout=30):
+        calls.append(timeout)
+        return (True, '') if len(calls) > 1 else (False, '探测超时(%ds)' % timeout)
+    prober = _stubProber(tmp_path, fn)
+    assert prober.probe(['slow/m'], timeout=45) == ['slow/m']
+    _waitDrained(prober)
+    item = prober.status(['slow/m'])['slow/m']
+    assert item['usable'] is False and item['reason'] == 'timeout'
+    assert item['timeoutSec'] == 45 and item['retryAfterSec'] == 60
+    assert prober.probe(['slow/m'], force=False) == []
+    clock['ms'] += 61_000
+    assert prober.status(['slow/m'])['slow/m']['usable'] is None
+    assert prober.probe(['slow/m'], force=False, timeout=5) == ['slow/m']
+    _waitDrained(prober)
+    assert prober.status(['slow/m'])['slow/m']['usable'] is True
+
+
+def test_manual_force_probe_bypasses_fresh_timeout_cache(tmp_path):
+    calls = []
+
+    def fn(kimi, model, cwd, timeout=30):
+        calls.append(timeout)
+        return False, '探测超时(%ds)' % timeout
+    prober = _stubProber(tmp_path, fn)
+    prober.probe(['slow/m'], timeout=30)
+    _waitDrained(prober)
+    assert prober.probe(['slow/m'], force=True, timeout=5) == ['slow/m']
+    _waitDrained(prober)
+    assert calls == [30, 5]
+
+
+def test_model_gate_distinguishes_timeout_from_unavailable(monkeypatch):
+    from modules import model_availability as avail
+    status = {'m': {'usable': False, 'checkedAt': 1, 'reason': 'timeout',
+                    'timeoutSec': 75, 'retryAfterSec': 60,
+                    'error': '探测超时(75s)'}}
+    monkeypatch.setattr(avail, 'nodeModelStatus',
+                        lambda name: {'modelStatus': status, 'usableModels': []})
+    err, _ = avail.modelGate('n1', 'm')
+    assert '探测超时(75s)' in err and '不可用' not in err
+    status['m'].update(reason='unavailable', error='模型不存在', timeoutSec=0)
+    err, _ = avail.modelPreflight('n1', 'm')
+    assert '不可用' in err and '模型不存在' in err
+
+
+def test_expired_timeout_is_unknown_to_web_cache(monkeypatch):
+    from modules import agent_nodes, model_availability as avail
+    cached = {'n1': {'models': ['m'], 'default': 'm', 'modelStatus': {
+        'm': {'usable': False, 'checkedAt': 1, 'reason': 'timeout',
+              'timeoutSec': 30, 'error': '探测超时(30s)'}}}}
+    monkeypatch.setattr(agent_nodes, '_healthModelsCached', lambda maxAgeSec=60: cached)
+    monkeypatch.setattr(agent_nodes, 'nodeModelsFor', lambda name, entry=None: (['m'], 'm'))
+    assert avail.nodeModelStatus('n1')['modelStatus'] == {}
+    assert avail.modelGate('n1', 'm')[0] is None
+
+
 def _freePort():
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
@@ -247,15 +340,20 @@ def test_node_health_and_probe_endpoint(tmp_path):
         status, probed = _http(port, '/api/probe-models',
                                {'models': ['m-ok', 'm-bad']})
         assert status == 200 and probed == {'queued': 2,
-                                            'models': ['m-ok', 'm-bad']}
+                                            'models': ['m-ok', 'm-bad'],
+                                            'timeoutSec': 30}
         health = _waitForHealth(port, lambda h: (
             (h.get('modelStatus') or {}).get('m-ok', {}).get('usable')
             is not None and (h.get('modelStatus') or {}).get('m-bad', {})
             .get('usable') is not None))
         ms = health['modelStatus']
-        assert ms['m-ok']['usable'] is True
+        assert ms['m-ok']['usable'] is True and ms['m-ok']['reason'] == 'ok'
         assert ms['m-bad']['usable'] is False and ms['m-bad']['error']
+        assert ms['m-bad']['reason'] == 'unavailable'
         assert health['usableModels'] == ['m-ok']
+        status, probed = _http(port, '/api/probe-models',
+                               {'models': ['m-extra'], 'timeout': 45})
+        assert status == 200 and probed['timeoutSec'] == 45
     finally:
         proc.terminate()
         try:
