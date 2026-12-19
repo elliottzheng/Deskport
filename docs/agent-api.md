@@ -330,19 +330,21 @@ POST /api/agent/ssh/exec
 ```text
 POST /api/agent/ssh/exec
 {"node": "ai-xmyz", "scriptB64": "<脚本原文的 base64>",
- "interpreter": "bash", "args": ["-x"], "cwd": "/srv/app",
+ "interpreter": "bash", "args": ["arg1"], "cwd": "/srv/app",
  "timeoutSec": 120, "encoding": "text"}
 → 与 command 模式相同的 exit/out/err/timedOut/reason/pid/node/host 响应
 ```
 
 - `scriptB64` 严格校验 base64（允许折行空白）；解码后 **1–256KiB**，空脚本、
-  含 NUL、坏 base64 → 400，超限 → 413；请求体也有对应上限；
+  含 NUL、坏 base64 或解码后超限 → 400；请求体 `Content-Length` 超过对应上限 → 413；
 - `interpreter` 缺省 `bash`，白名单为 `bash` / `python3` / `powershell`；
   `args` 可选，必须是最多 16 项的字符串数组，总 UTF-8 长度 ≤4096 bytes，
-  每项不含 NUL；`command` 与 `scriptB64` 同时非空 → 400；
+  每项不含 NUL；参数按顺序传给脚本（bash 中为 `$1`、`$2`…），不是解释器选项；
+  `command` 与 `scriptB64` 同时非空 → 400；
 - SSH 主机用 SFTP 在远端用户目录独占创建随机临时文件（权限 0600），分块写入，
   只把解释器、临时路径和 `args` 组成短命令执行；正常完成、执行报错或超时都在
-  `finally` 清理。`powershell` 脚本写 UTF-8 BOM，短包装命令用
+  `finally` 清理。Windows 超时先执行 `taskkill` 并等待进程结束，再删除脚本。
+  `powershell` 脚本写 UTF-8 BOM，短包装命令用
   `-EncodedCommand` 设置 UTF-8 输出；`bash` / `python3` 沿用现有 POSIX 外壳；
 - `node: "local"` 同样支持：临时文件落在本机临时目录并清理，PowerShell 走
   既有 UTF-8/退出码收敛逻辑；

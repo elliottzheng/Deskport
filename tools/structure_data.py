@@ -22,8 +22,6 @@ LEGACY = {
     'modules/agent_local.py': 491,                # 本机内置主机全等价实现（exec/sftp/读文件），拆分中
     'modules/agent_api.py': 419,                  # agent 家族门面：守卫/主机解析/入参归一都在这
                                                   # （批次 C 把各模块的私有名收进来，批次 H 加
-    'modules/agent_api.py': 419,                  # agent 家族门面：守卫/主机解析/入参归一都在这
-                                                  # （批次 C 把各模块的私有名收进来，批次 H 加
                                                   # onBehalfOfKwargs，批次 J 加 nodeArg）；2026-12-19
                                                   # +7=exec scriptB64 校验/本机脚本入口，执行原语下沉 agent_tunnel
     'modules/ssh_hosts.py': 404,                  # SSH 主机仓储/TOFU/连接注册表；2026-12-19 +37=建连瞬断重试与同主机串行化

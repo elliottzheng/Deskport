@@ -205,22 +205,57 @@ def buildWindowsExecScript(command, cwd):
             '-ExecutionPolicy Bypass -EncodedCommand ' + encoded)
 
 
+def _waitChannelExit(channel, timeout):
+    deadline = time.monotonic() + timeout
+    while not channel.exit_status_ready():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def _runRemoteCommand(transport, command, timeout):
+    channel = transport.open_session(timeout=5)
+    try:
+        channel.exec_command(command)
+        if not _waitChannelExit(channel, timeout):
+            return None
+        return channel.recv_exit_status()
+    finally:
+        channel.close()
+
+
+def _windowsWaitCommand(pid):
+    script = ('$p=Get-Process -Id %d -ErrorAction SilentlyContinue; '
+              'if ($p) { Wait-Process -Id %d -Timeout 5 -ErrorAction Stop }; '
+              'exit 0' % (pid, pid))
+    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    return ('powershell.exe -NoProfile -NonInteractive '
+            '-EncodedCommand ' + encoded)
+
+
 def _killRemoteGroup(transport, pid, windows=False):
     if not pid:
         return
     try:
-        ch = transport.open_session(timeout=5)
         if windows:
-            ch.exec_command('taskkill /PID %d /T /F' % pid)
-        else:
-            ch.exec_command(
-                'kill -TERM -- -%d 2>/dev/null; '
-                'nohup sh -c \'sleep 1; kill -KILL -- -%d 2>/dev/null\' '
-                '>/dev/null 2>&1 &' % (pid, pid))
-            time.sleep(0.15)
+            status = _runRemoteCommand(transport, 'taskkill /PID %d /T /F' % pid, 5)
+            if status is None:
+                log.warning('ssh taskkill timeout pid=%s', pid)
+                return
+            status = _runRemoteCommand(transport, _windowsWaitCommand(pid), 8)
+            if status != 0:
+                log.warning('ssh process still running after timeout pid=%s', pid)
+            return
+        ch = transport.open_session(timeout=5)
+        ch.exec_command(
+            'kill -TERM -- -%d 2>/dev/null; '
+            'nohup sh -c \'sleep 1; kill -KILL -- -%d 2>/dev/null\' '
+            '>/dev/null 2>&1 &' % (pid, pid))
+        time.sleep(0.15)
         ch.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning('ssh kill failed pid=%s windows=%s error=%s', pid, windows, exc)
 
 
 def execOnHost(hostEntry, command, timeoutSec, cwd='', client=None, windows=False):
@@ -285,9 +320,9 @@ def _removeRemoteScript(sftp, path):
             sftp.remove(path)
             return
         except Exception:
+            time.sleep(0.1)
             if attempt == 2:
                 log.warning('ssh script cleanup failed')
-                time.sleep(0.1)
 
 
 def execScriptOnHost(hostEntry, script, interpreter, args, timeoutSec, cwd=''):
