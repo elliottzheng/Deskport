@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
-from modules import agent_nodes, events as eventsMod, node_path, task_inputs, task_node
-from modules import task_permission
+from modules import agent_nodes, events as eventsMod, model_availability, node_path
+from modules import task_inputs, task_node, task_permission
 from modules import tasks_api, tasks_federation as fedMod, tasks_runner as runner
 from modules import tasks_store as store
 from modules.tasks_store import TaskRepository
@@ -57,7 +57,11 @@ def env(tmp_path, monkeypatch):
         if member['name'] == 'DOWN':
             raise TimeoutError('member offline')
         if method == 'GET' and path in ('/api/tasks/nodes', '/api/tasks/nodes?modelStatus=1'):
-            return 200, {'nodes': [dict(LOCAL), dict(NODE)]}
+            node = dict(NODE)
+            if path == '/api/tasks/nodes':
+                node.pop('modelStatus', None)
+                node.pop('usableModels', None)
+            return 200, {'nodes': [dict(LOCAL), node]}
         if method == 'GET' and path.endswith('/health'):
             return 200, {'ok': True, 'models': ['m-fast'], 'defaultModel': 'm-fast'}
         if method == 'POST' and path.endswith('/probe'):
@@ -108,6 +112,24 @@ def test_nodes_model_status_and_refresh_cache_use_composite_name(env):
     assert agent_nodes.nodeModelDecl('XMU/codexmu')['default'] == 'm-fast'
     assert agent_nodes.nodeModelEffortsMap('XMU/codexmu')['m-strong'] == ['max']
     assert node_path.nodePlatform('XMU/codexmu')['cwdRoots'] == ['/srv/app']
+
+
+def test_plain_member_lookup_preserves_cached_model_status(env):
+    agent_nodes.cacheNodeInfo('XMU/codexmu', NODE)
+    resp = create(env, {'prompt': 'x', 'node': 'XMU/codexmu', 'cwd': '/srv/app'})
+    assert resp.status_code == 202
+    status = model_availability.nodeModelStatus('XMU/codexmu')
+    assert status['modelStatus']['m-fast']['usable'] is True
+    assert status['usableModels'] == ['m-fast']
+    probe_status, _payload = model_availability.probeNodeModels(
+        'XMU/codexmu', ['m-fast'])
+    assert probe_status == 200
+    status = model_availability.nodeModelStatus('XMU/codexmu')
+    assert status['modelStatus']['m-fast']['usable'] is True
+    assert status['usableModels'] == ['m-fast']
+    agent_nodes.cacheNodeInfo('XMU/codexmu',
+                              dict(NODE, modelStatus={}, usableModels=[]))
+    assert model_availability.nodeModelStatus('XMU/codexmu')['modelStatus'] == {}
 
 
 def test_composite_health_and_probe_proxy_to_internal_node(env):

@@ -150,13 +150,22 @@ def _healthModelsCached(maxAgeSec=60):
 
 
 def cacheNodeInfo(name, data):
-    """成员节点列表/健康接口上报 → 平台与模型缓存（复合名同键）。"""
+    """成员节点列表/健康接口上报 → 平台与模型缓存（复合名同键）。
+
+    普通成员列表不带探测字段时保留已知状态；显式带上字段才覆盖。
+    """
     wanted = nodeCacheKey(name)
     if not wanted:
         return
     with _healthModelsLock:
         merged = dict(_healthModels.get('data') or {})
-        merged[wanted] = node_path.platformEntry(data)
+        previous = merged.get(wanted) or {}
+        fields = data if isinstance(data, dict) else {}
+        entry = node_path.platformEntry(data)
+        for key in ('modelStatus', 'usableModels'):
+            if key not in fields and key in previous:
+                entry[key] = previous[key]
+        merged[wanted] = entry
         _healthModels['data'] = merged
         _healthModels['at'] = time.monotonic()
 
