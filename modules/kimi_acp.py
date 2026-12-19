@@ -33,6 +33,8 @@ def forkSession(sessionId, timeout=90):
 
     默认 fork 而非直接接管——避免与用户正开着的终端写同一个会话
     （kimi 有会话锁，占用中的会话 fork 会直接报错，原文透传给调用方）。
+    只用于首次接手：节点侧凭 task.sessionId 续接/重启只 load 不再 fork
+    （反馈 3e620007）。kimi CLI 无删除命令，失败残留副本需调用方记录。
     """
     proc = subprocess.run(
         [_kimiBin(), 'fork', '-y', sessionId], capture_output=True,

@@ -440,7 +440,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/tasks/<id>/answer | 主管答复下属提问 `{requestId, text}`（批次 L L2）：审批按「允许」放行 + 答复以 steer 立即投递。主管令牌只许答复 `task.lead` 是自己的任务；网页会话均可；requestId 对不上当前挂起的审批 → 409 |
 | POST | /api/tasks/<id>/mode | 切换批准模式 |
 | POST | /api/tasks/<id>/cancel · /close | 停止当前轮 / 结束会话（均返回 `status`） |
-| GET | /api/tasks/nodes | 执行点列表，含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`/`modelStatus`/`usableModels` |
+| GET | /api/tasks/nodes | 执行点列表，含本机/agent node/联邦成员，以及可达联邦成员的内部复合节点 `成员/节点`；字段含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`，`?modelStatus=1` 另带 `modelStatus`/`usableModels` |
 | POST | /api/tasks/nodes/<node>/probe | 手动触发模型可用性探测 `{models?: [...]}`（缺省=全部声明模型），立即入队后台探测 |
 | POST | /api/tasks/files | 上传文件 → 返回本机路径（塞进 paths 用） |
 | GET | /api/tasks/kimi-sessions?cwd= | 已存在的 Kimi CLI 会话（接手候选，按最近更新排序） |
@@ -458,7 +458,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/settings/projects | 项目配置增改（网页会话或全权令牌，批次 REMOTE+；内置 deskport 不可删）。`gateTimeoutSec` 为集成门禁超时（60–7200 秒，默认 900）；`devRestartCmd` 在集成门禁前执行，并在门禁/测试失败回滚后再次执行，用于构建前端并让 DEV 容器加载合并后的代码；`devRestartTimeoutSec` 为该钩子超时（30–1800 秒，默认 120）；`sharedFiles` 中的精确足迹不参与工作项互斥判定。 |
 | DELETE | /api/settings/projects/<id> | 删项目配置（网页会话或全权令牌，批次 REMOTE+） |
 | POST | /api/tasks/<id>/policy | 更新审批边界（整份替换 `policy`；本轮 `running` 时 409，挂起中的审批不重判） |
-| GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发其 `local` 执行点的 `/api/tasks/nodes/<local>/health` |
+| GET | /api/tasks/nodes/<node>/health | 执行点健康探测：本机/远端 node 直连 `/health`，联邦成员转发其 `local`；复合节点 `成员/节点` 转发成员内该节点的 `/api/tasks/nodes/<节点>/health` |
 
 `/log` 是逐 chunk 的完整流水（`assistant_chunk` 也在里面），事件流里只落回合结束的终版回答；
 对账时先用 `/log` 找到 seq，再用 `/event/<seq>` 取单条。`/download` 只能读该任务工作区内的文件，
@@ -486,7 +486,8 @@ DELETE /api/agent/ssh/sessions/<sid>
   （字符串数组）= 该执行点声明的允许根。本机 = `config.workDirs` +
   `fallbackDir`（去空去重）；agent node 由节点 `/health` 自报（它自己机器
   上的 workDirs/fallbackDir）；联邦成员取它自己 `/api/tasks/nodes` 的
-  local 条目。派活时 `node != local` 且 `cwdRoots` 非空 → cwd 必须落在
+  local 条目，复合节点取该成员内部 agent 节点条目。派活时 `node != local`
+  且 `cwdRoots` 非空 → cwd 必须落在
   某个根之下（按目标 OS 的路径语义比：Windows 大小写不敏感、POSIX 敏感），
   否则 **400**，文案带允许根清单（如「cwd D:\x 不在执行点 i7-4710MQ
   允许的根下（允许：C:\work, D:\proj）」）。`cwdRoots` 为**空数组 =
@@ -506,6 +507,32 @@ DELETE /api/agent/ssh/sessions/<sid>
   OS 选路径分隔符（hub 是 Windows、成员是 Linux 时不再拼出
   `/home/me/project\.deskport-inputs\<id>`）、前端 cwd 占位符跟着变。
   网页任务页与 `/m/share` 的远端 cwd 占位符即按它切换；
+- **联邦成员内执行点（复合节点）**：`node` 可写 `成员/节点`，例如
+  `XMU/codexmu`。成员部分是 `config.getRemotes()` 的 `id` 或 `name`，节点
+  部分是该成员 `GET /api/tasks/nodes` 中的 `agent` 节点名；成员自己的
+  `local` 不重复暴露，仍用成员名 `XMU` 寻址。`GET /api/tasks/nodes` 把可达
+  成员的内部节点列为 `kind: "federation-agent"`、`member: "XMU"`、
+  `via: "federation"` 的复合项，模型、effort、OS、shells、cwdRoots 与
+  defaultCwd 都取成员节点自报。成员不可达/超时（短超时、禁用环境代理）时
+  只跳过该成员的内部节点，成员条目与整个列表仍可用。
+  - 建任务：`POST /api/tasks {"node":"XMU/codexmu","cwd":"/srv/app",...}`；
+    中枢先向成员校验节点，再按该内部节点的模型白名单/effort 与
+    `os`/`cwdRoots` 校验。任务记录的 `node` 归一为 `成员name/节点名`。
+    远端 `cwd` 仍必填；未填返回 400，不会静默使用 defaultCwd。
+    `paths`/`attachments` 经所属成员的文件写通道投递，路径分隔符与根校验
+    按该内部节点声明的 OS/cwdRoots。
+  - 未知成员或内部节点按未知节点处理：建任务 400 并附 `nodes` 提示；
+    health/probe 404。成员不可达时 health/probe 返回 502/`ok:false` 并带原因。
+  - 健康与探测：`GET /api/tasks/nodes/XMU/codexmu/health`、
+    `POST /api/tasks/nodes/XMU/codexmu/probe {"models":[...]}` 分别代理到
+    成员的 `/api/tasks/nodes/codexmu/health` 与 `/probe`；URL 中的节点名按
+    单段编码。`?modelStatus=1` 的模型状态同样来自成员节点信息。
+  - 执行：hub 用 `FederationTaskClient(member=成员, targetNode=节点)` 向成员
+    `POST /api/tasks`，并透传 `node=<成员内节点>`；事件、结果、权限、取消、
+    关闭与续聊继续走既有镜像链路。成员返回的 429 或模型/权限/事件错误会
+    进入 hub 任务卡的 error/事件。
+  - 范围：工作线仍拒绝联邦执行点（含复合节点）；工作项项目节点仍只支持
+    `local` 或有 SSH 通道的 agent node，复合节点不作为项目节点接入。
 - `mode`：不传 = `default`（**逐项审批**，安全默认）；要自动批准必须显式
   `auto`；另有 `plan` / `yolo`；
 - **标题（`title`，可选，批次 T）**：≤40 字（超长截断，换行折成空格），给了就用
@@ -522,7 +549,8 @@ DELETE /api/agent/ssh/sessions/<sid>
   config 显式声明 → node /health 自动上报（节点侧解析 kimi config.toml，
   节点升级即自动点亮）→ 本机自动发现。声明白名单的执行点校验不命中 →
   400 附可选列表；选错别名会在任务 error 里看到 kimi 原始报错；
-  联邦成员转发该字段（对端与本中枢保持同版，见下方版本策略）；
+  联邦成员转发该字段（对端与本中枢保持同版，见下方版本策略）；复合节点
+  的清单与默认模型取成员内部节点声明；
 - **模型可用性（R4-10，R5-4 反转）**：默认**零自动探测**（config
   `modelProbe: true` 才恢复，由 web 把 defaultModel + 近 7 天任务用过的
   推给各执行点）。手动探测 `POST /api/tasks/nodes/<node>/probe`
@@ -583,9 +611,10 @@ DELETE /api/agent/ssh/sessions/<sid>
   （`taskkill /PID 1234`、`Stop-Process -Id 1234`）不受影响。启发式：宁多问，
   引号内文本同样参与匹配；
 - **接手已有 Kimi 会话**：`{"kimiSessionId": "session_<uuid>"}`（本机与非本机
-  都支持；非本机由对端 fork+load）。默认先 `kimi fork` 复制副本再加载——不干扰
-  用户开着的终端；会话被占用时 400 透传 kimi 原始原因。`"fork": false` 直接接管，
-  但会话已被其他任务持有时 409。候选列表
+  都支持；非本机由对端 fork+load）。默认先 `kimi fork` 复制副本一次再加载——
+  不干扰用户开着的终端；会话被占用时 400 透传 kimi 原始原因。`"fork": false`
+  直接接管，但会话已被其他任务持有时 409。首次接手只 fork 一次；后续自动
+  接续/重启续接按当前 `sessionId` 只 `session/load`，不再复制副本。候选列表
   `GET /api/tasks/kimi-sessions?cwd=<工作目录>`；
 - **close 回收语义**：`waiting`/`paused` 任务的会话进程保留（45 分钟空闲
   回收，随时可续聊）；`close` 是明确结束——node/联邦侧的 ACP 进程立即回收；
@@ -694,7 +723,9 @@ DELETE /api/agent/ssh/sessions/<sid>
   照常受理（本机活与派到远端执行点的活互不挤占，它们各有自己的 CPU/内存）。
   上限解析：执行点声明 `maxRunning`（`config.agentNodes[].maxRunning` /
   `remotes[].maxRunning` / `localAgentNodeMaxRunning`，整数 ≥0，缺省不声明）
-  → 缺省 `config.taskMaxRunning`（8）→ `0` = 不限。**不做排队**：满了退避后
+  → 缺省 `config.taskMaxRunning`（8）→ `0` = 不限。复合节点按所属成员的
+  `maxRunning` 在 hub 侧计数，成员端仍执行自己的内部节点/成员上限；成员
+  返回的 429 会进入任务错误。**不做排队**：满了退避后
   重试。payload：
 
   ```text
@@ -799,8 +830,10 @@ GET /api/tasks/<id>/wait?after=<上次最大seq>&timeout=300   （默认300，�
 - **路由**：`POST /api/worklines/<id>/tasks`——当前任务 waiting/paused/failed
   且可续 → `routed=message`；running/queued → 入持久化队列 `routed=queued`；
   已结束或无会话 → 新建带接力棒任务 `routed=new`。返回 `taskId`。
-- **边界**：联邦执行点暂不支持工作线（对端 4000 上限会吃掉接力棒，400）；
-  非本机任务能注入（内联在首条消息里），但不做轮末写回。
+- **边界**：联邦执行点（含 `成员/节点` 复合节点）暂不支持工作线（对端
+  4000 上限会吃掉接力棒，400）；非本机任务能注入（内联在首条消息里），
+  但不做轮末写回。工作项项目节点也不接受复合名，仍只用 local 或有 SSH
+  通道的 agent node。
 - 上线验收：`python tools/accept_worklines.py --base <url> --token <令牌>`
   （真实跑两轮对话 + 一次轮换；写回是否发生默认只 WARN，`--strict` 升级）。
 

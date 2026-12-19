@@ -41,16 +41,22 @@ class FakeNode:
 
     def __init__(self):
         self.prompts = []        # 按序收到的 prompt 文本
+        self.promptPaths = []    # 每次 POST prompt 的路径
         self.promptPlan = []     # 每次 POST prompt 的返回码（空则 202）
         self.running = True
         self.cancels = 0
         self.permissions = []    # (requestId, optionId)
         self.deleted = ''        # clearOrphanTurn 杀掉的 sid/kimiSessionId
+        self.createCalls = []    # POST /api/sessions 的 payload
+        self.createKid = 'k1'    # create 返回的 kimiSessionId
         self.lock = threading.Lock()
 
     def request(self, node, method, path, payload=None, timeout=30):
         if method == 'POST' and path == '/api/sessions':
-            return 200, {'sid': 'sn1', 'kimiSessionId': 'k1',
+            with self.lock:
+                self.createCalls.append(dict(payload or {}))
+                sid = 'sn%d' % len(self.createCalls)
+            return 200, {'sid': sid, 'kimiSessionId': self.createKid,
                          'attachSeq': 0, 'replayCount': 0}
         if method == 'GET' and path == '/api/sessions':
             # clearOrphanTurn 的孤儿回合探测（反馈 25ce93fe）
@@ -71,9 +77,12 @@ class FakeNode:
             text = str((payload or {}).get('text') or '')
             with self.lock:
                 self.prompts.append(text)
+                self.promptPaths.append(path)
                 code = self.promptPlan.pop(0) if self.promptPlan else 202
             if code == 409:
                 return 409, {'error': '会话正在执行，请稍候'}
+            if code == 410:
+                return 410, {'error': '进程已回收，请用 sessionId 重新接续'}
             return 202, {'accepted': True}
         if method == 'POST' and path.endswith('/permission'):
             with self.lock:
@@ -201,7 +210,9 @@ def test_resume_busy_waits_old_turn_then_delivers(env, monkeypatch):
                    'content': {'type': 'text', 'text': '旧回合残响'}}})
     fake.running = False                   # 旧回合结束：prelude 有界等待返回
     pushTurnEnd(holder['client'])
-    assert waitFor(lambda: len(fake.prompts) >= 1), 'prelude 返回后应投递新消息'
+    assert waitFor(lambda: len(fake.prompts) >= 1, timeout=30), \
+        'prelude 返回后应投递新消息 (status=%s, error=%s, prompts=%r)' \
+        % (task.get('status'), task.get('error'), fake.prompts)
     pushTurnEnd(holder['client'])          # 新回合结束
     assert waitStatus(task, 'waiting'), '投递完成应回 waiting（不是 failed）'
     assert fake.prompts == [FOLLOWUP], '投的就是新消息'
@@ -455,4 +466,209 @@ def test_turn_end_ignored_while_node_still_running(env, monkeypatch):
     fake.running = False                   # 旧回合真正结束
     pushTurnEnd(holder['client'])
     assert waitStatus(task, 'waiting')
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
+
+
+# ---- 反馈 3e620007②：410 自动接续保真 + kimiSessionId 回填 ----
+
+class _StubClient:
+    __test__ = False
+
+    def __init__(self, cwd, on_update=None, on_permission=None,
+                 mode='auto', prompt_timeout=0):
+        self.mcp_servers = None
+        self.expects = ''
+        self.on_result = None
+        self.stderr_lines = []
+        self.replayCount = 0
+
+    def start(self, session_id=None):
+        self.started = session_id
+        return 'session_new'
+
+    def prompt(self, text, timeout=None):
+        return {'stopReason': 'end_turn'}
+
+    def close(self):
+        pass
+
+
+def test_new_task_backfills_kimi_session_id(env):
+    """新任务会话建立后 kimiSessionId 回填为实际会话 id（详情/摘要可见）。"""
+    resp = env.client.post('/api/tasks', headers=H,
+                           data=json.dumps({'prompt': '干活'}),
+                           content_type='application/json')
+    tid = resp.get_json()['task']['id']
+    with env.repo.lock:
+        task = env.repo.get(tid)
+    th = threading.Thread(target=runner._sessionThread, args=(task, []),
+                          kwargs={'clientFactory': _StubClient}, daemon=True)
+    th.start()
+    assert waitStatus(task, 'waiting')
+    with env.repo.lock:
+        saved = env.repo.get(tid)
+    assert saved['sessionId'] == 'session_new'
+    assert saved['kimiSessionId'] == 'session_new'
+    assert saved['kimiSessionFork'] is False
+    detail = env.client.get('/api/tasks/%s' % tid,
+                            headers=H).get_json()['task']
+    assert detail['sessionId'] == 'session_new'
+    assert detail['kimiSessionId'] == 'session_new'
+    rows = env.client.get('/api/tasks', headers=H).get_json()['tasks']
+    row = [t for t in rows if t.get('id') == tid][0]
+    assert row['kimiSessionId'] == 'session_new'
+    env.repo.agentOf(tid)['queue'].put({'type': 'close'})
+    th.join(5)
+
+
+def test_summary_kimi_session_id_falls_back_to_session_id(env):
+    """存量任务（旧版本只写了 sessionId）在摘要里也拿得到 kimiSessionId。"""
+    with env.repo.lock:
+        env.repo.put({'id': 'legacy1', 'title': '老任务', 'status': 'waiting',
+                      'prompt': '', 'workspace': '', 'events': [], 'seq': 0,
+                      'createdAt': 1, 'sessionId': 'session_old'})
+    item = [t for t in env.client.get('/api/tasks', headers=H).get_json()['tasks']
+            if t.get('id') == 'legacy1'][0]
+    assert item['kimiSessionId'] == 'session_old'
+    detail = env.client.get('/api/tasks/legacy1',
+                            headers=H).get_json()['task']
+    assert detail['kimiSessionId'] == 'session_old'
+
+
+def _remoteTask(env, monkeypatch, body):
+    monkeypatch.setattr(nodesMod, 'findNode',
+                        lambda name: {'name': name, 'url': 'http://fake',
+                                      'models': [], 'model': ''})
+    monkeypatch.setattr(nodesMod, 'findFederationMember', lambda name: None)
+    resp = env.client.post('/api/tasks', headers=H, data=json.dumps(body),
+                           content_type='application/json')
+    assert resp.status_code == 202, resp.get_json()
+    tid = resp.get_json()['task']['id']
+    with env.repo.lock:
+        return env.repo.get(tid)
+
+
+def _sid(n):
+    return 'session_' + n * 8 + '-' + n * 4 + '-' + n * 4 + '-' + n * 4 + '-' + n * 12
+
+
+def test_explicit_fork_takeover_keeps_ids(env, monkeypatch):
+    """显式 fork 接手：kimiSessionId=原始会话，sessionId=fork 副本。"""
+    orig, forkId = _sid('a'), _sid('b')
+    task = _remoteTask(env, monkeypatch, {
+        'prompt': '接手', 'node': 'ai-xmyz', 'cwd': '/mnt/x',
+        'kimiSessionId': orig, 'fork': True})
+    assert task['kimiSessionId'] == orig
+    assert task['sessionId'] == '' and task['kimiSessionFork'] is True
+    fake = FakeNode()
+    fake.createKid = forkId
+    monkeypatch.setattr(nodesMod, 'nodeRequest', fake.request)
+    monkeypatch.setattr(nodesMod.RemoteAcpClient, '_streamLoop',
+                        lambda self: None)
+    th = threading.Thread(
+        target=runner._sessionThread, args=(task, []),
+        kwargs={'clientFactory': nodesMod.clientFactoryFor(task)},
+        daemon=True)
+    th.start()
+    assert waitFor(lambda: len(fake.createCalls) >= 1)
+    assert fake.createCalls[0]['kimiSessionId'] == orig
+    assert fake.createCalls[0]['fork'] is True
+    assert waitFor(lambda: len(fake.prompts) >= 1)
+    fake.running = False
+    pushTurnEnd(env.repo.agentOf(task['id'])['client'])
+    assert waitStatus(task, 'waiting')
+    with env.repo.lock:
+        saved = env.repo.get(task['id'])
+    assert saved['kimiSessionId'] == orig
+    assert saved['sessionId'] == forkId
+    assert saved['kimiSessionFork'] is True
+    detail = env.client.get('/api/tasks/%s' % task['id'],
+                            headers=H).get_json()['task']
+    assert detail['kimiSessionId'] == orig
+    assert detail['sessionId'] == forkId
+    client = nodesMod.remoteClientFactory(saved)(cwd='/mnt/x')
+    assert client.kimi_session_id == orig and client.fork is True
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
+
+
+def test_resume_backfilled_task_loads_without_refork(env, monkeypatch):
+    """回填后重启续接：携带当前 sessionId + fork=False 走 load，不重复 fork。"""
+    sid = _sid('c')
+    task = _remoteTask(env, monkeypatch, {
+        'prompt': '干活', 'node': 'ai-xmyz', 'cwd': '/mnt/x'})
+    with env.repo.lock:
+        task['sessionId'] = sid
+        task['kimiSessionId'] = sid
+        task['kimiSessionFork'] = False
+        task['status'] = 'waiting'
+        task['resume'] = True
+        env.repo.save()
+    fake = FakeNode()
+    fake.createKid = sid
+    fake.running = False
+    monkeypatch.setattr(nodesMod, 'nodeRequest', fake.request)
+    monkeypatch.setattr(nodesMod.RemoteAcpClient, '_streamLoop',
+                        lambda self: None)
+    th = threading.Thread(
+        target=runner._sessionThread, args=(task, [], True, '续聊'),
+        kwargs={'clientFactory': nodesMod.clientFactoryFor(task)},
+        daemon=True)
+    th.start()
+    assert waitFor(lambda: len(fake.createCalls) >= 1)
+    payload = fake.createCalls[0]
+    assert payload['sessionId'] == sid
+    assert payload['kimiSessionId'] == sid
+    assert payload['fork'] is False
+    assert waitFor(lambda: len(fake.prompts) >= 1)
+    pushTurnEnd(env.repo.agentOf(task['id'])['client'])
+    assert waitStatus(task, 'waiting')
+    with env.repo.lock:
+        saved = env.repo.get(task['id'])
+    assert saved['sessionId'] == sid
+    assert saved['kimiSessionId'] == sid
+    assert saved['kimiSessionFork'] is False
+    detail = env.client.get('/api/tasks/%s' % task['id'],
+                            headers=H).get_json()['task']
+    assert detail['kimiSessionId'] == sid
+    env.client.post('/api/tasks/%s/close' % task['id'], headers=H)
+
+
+def test_auto_reattach_keeps_expects_and_submit_result(env, monkeypatch):
+    """本轮 prompt 410 → 自动接续 payload 保留 expects/mcpServers/fork=False，
+    重试后 submit_result 仍能校验落库。"""
+    task = _remoteTask(env, monkeypatch, {
+        'prompt': '干活', 'expects': 'impl', 'node': 'ai-xmyz',
+        'cwd': '/mnt/x'})
+    fake = FakeNode()
+    fake.promptPlan = [410, 202]
+    fake.running = False
+    monkeypatch.setattr(nodesMod, 'nodeRequest', fake.request)
+    monkeypatch.setattr(nodesMod.RemoteAcpClient, '_streamLoop',
+                        lambda self: None)
+    th = threading.Thread(
+        target=runner._sessionThread, args=(task, []),
+        kwargs={'clientFactory': nodesMod.clientFactoryFor(task)},
+        daemon=True)
+    th.start()
+    assert waitFor(lambda: len(fake.promptPaths) >= 2)
+    assert fake.promptPaths[0] == '/api/sessions/sn1/prompt'
+    assert fake.promptPaths[1] == '/api/sessions/sn2/prompt'
+    payload = fake.createCalls[1]
+    assert payload['fork'] is False
+    assert payload['sessionId'] == 'k1'
+    assert payload['expects'] == 'impl'
+    assert payload['title'] == task.get('title')
+    assert payload['mcpServers'], '自动接续后仍须带 submit_result 注入'
+    client = env.repo.agentOf(task['id'])['client']
+    client._handleEvent({'type': 'result', 'rid': 'r1', 'result': {
+        'summary': '交付', 'commit': 'abc1234',
+        'tests': {'passed': 1, 'failed': 0, 'skipped': 0}}})
+    pushTurnEnd(client)
+    assert waitStatus(task, 'waiting')
+    with env.repo.lock:
+        saved = env.repo.get(task['id'])
+    assert (saved.get('result') or {}).get('commit') == 'abc1234'
+    detail = env.client.get('/api/tasks/%s' % task['id'],
+                            headers=H).get_json()['task']
+    assert detail['result']['commit'] == 'abc1234'
     env.client.post('/api/tasks/%s/close' % task['id'], headers=H)

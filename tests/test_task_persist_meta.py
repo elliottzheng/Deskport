@@ -150,7 +150,7 @@ def test_bulk_snapshot_size_and_save_p50(tmp_path, caplog):
         durations.append((time.perf_counter() - t0) * 1000)
     durations.sort()
     p50 = durations[len(durations) // 2]
-    # 并行分组跑（tools/run_tests.py 缺省 6 路）时 CPU/磁盘被争抢：实测 p50
+    # 并行分组跑（tools/run_tests.py 缺省 4 路）时 CPU/磁盘被争抢：实测 p50
     # 92ms（串行约 40ms）。阈值放宽到 5 倍挡争抢抖动；真退化（丢原子写、
     # 快照变 O(n²)）是秒级，仍抓得到。
     assert p50 < 250, '单次 save p50 %.1fms' % p50

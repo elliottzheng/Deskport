@@ -5,7 +5,7 @@
 > `agent-kit.md`（技能包：手册 + 客户端 + 驱动）、
 > `audit-agent-network.md`（质量审计）、`agent_node/README.md`（node 部署）。
 
-一句话概括：**一个中枢（Deskport）、两种执行点（本机/远端 node）、N 个持
+一句话概括：**一个中枢（Deskport）、本机/远端 node 与联邦成员内执行点、N 个持
 钥匙的指挥者（人和外部智能体），一切交互收敛到任务卡这一张监督面；指挥者之上
 可以叠一层主管，替用户把目标拆成活、把事件收成一句话。**
 
@@ -16,7 +16,8 @@
                             │ 只对少数主管说话：定目标、看上交、拍板
                             ▼
    外部智能体 ──token──▶ Deskport 中枢 ──┬──▶ 本机 node ──▶ 本机 Kimi
-                        （6789）         └──SSH隧道──▶ 远端 node ──▶ 远端 Kimi
+                        （6789）         ├──SSH隧道──▶ 远端 node ──▶ 远端 Kimi
+                        │                └──联邦令牌──▶ 成员 Deskport ──▶ 成员内 node ──▶ Kimi
                             │
                             │ 指挥链：用户 ─▶ 主管 ─▶ 下属（都经中枢）
                             ▼
@@ -32,6 +33,9 @@
 - **agent node（每台执行机一个）**：纯粹的「会话托管者」——只认识
   `kimi acp` 协议和 HTTP token，不知道任务卡的存在。托管本机或远端的
   Kimi 会话（spawn、事件环形缓冲、权限挂起、空闲回收、resume 存档）。
+- **联邦成员内执行点**：成员自己登记的 `agentNodes[]`。hub 用
+  `成员/节点` 复合名寻址（如 `XMU/codexmu`），任务、健康、探测都经成员
+  Deskport 代理；会话仍由最内层 node 托管，hub 任务卡继续是唯一监督面。
 - **外部智能体**：任何持有 `X-Agent-Token` 的 AI 程序。是「带钥匙的
   遥控器」，**一切指挥都经过中枢**——这是有意选择：监督面单一，
   审计与审批不旁路。（节点间理论可点对点直连，见「六、取舍」。
@@ -59,6 +63,30 @@
 防火墙不可达时，SSH 只承载字节流（隧道），语义仍是 HTTP + token，
 零防火墙改动。
 
+### 2.1 联邦成员内执行点（复合节点）
+
+```text
+hub ──X-Deskport-Token──▶ 成员 Deskport ──X-Agent-Token──▶ 成员内 codexmu node
+      node=XMU/codexmu      POST /api/tasks {node:"codexmu"}       kimi acp
+```
+
+- **寻址**：`<成员>/<成员内节点>`，成员接受 `remotes[].id` 或 `name`；
+  节点必须是成员 `/api/tasks/nodes` 里的 agent 节点。成员 `local` 已由
+  成员条目代表，不重复注册为复合节点。未知复合名不会回落到成员本机。
+- **发现与降级**：hub 列表逐个短超时读取成员节点（禁用环境代理），把内部
+  agent 节点发布为 `kind=federation-agent`。某个成员离线只跳过它的内部
+  节点，不影响成员条目与其它成员；复合节点健康/探测对离线成员返回
+  502/`ok:false`。
+- **校验来源**：模型白名单、defaultModel、effort、OS、shells、cwdRoots、
+  defaultCwd 全部取成员内部节点自报。cwd 仍必填，hub 按该节点的 OS 与
+  cwdRoots 做前置校验，存在性由最内层执行点回答。
+- **执行与监督**：hub 的 `FederationTaskClient` 向成员建任务时透传内部
+  `node`，事件、结构化结果、权限、取消、关闭和续聊均镜像回 hub 任务卡；
+  成员侧继续执行自己的并发上限，429 原文进入任务错误。
+- **边界**：工作线仍不接受联邦执行点；工作项项目节点仍只支持 local 或
+  有 SSH 通道的 agent node。复合节点用于普通任务派活，不扩展项目/worktree
+  管理协议。
+
 结构化交付（批次 G1，2026-11-30 提交面下沉）：kimi ACP 握手声明
 `mcpCapabilities={http,sse}`（无 stdio），故有 `expects` 的任务建会话时注入
 http 形式的 `mcpServers`。**URL 不再指向中枢**——新版 node front 在 create 时把
@@ -75,7 +103,8 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
 
 1. **派活** `POST /api/tasks` → `clientFactoryFor` 选执行点
    （node=local → 本机 node；node=其它 → 指定节点 + 远端 cwd；
-   本机 node 未启用 → 直接报错，不再回退 web 内 stdio）→ `_sessionThread` 建常驻会话。
+   `node=成员/节点` → 经成员 Deskport 派到成员内 node；本机 node 未启用
+   → 直接报错，不再回退 web 内 stdio）→ `_sessionThread` 建常驻会话。
 2. **执行** node 侧 spawn `kimi acp`（或 `session/load` 接续存档会话）；
    中枢与 node 之间一条 **SSE 长连接**——update 到达即回调进任务卡。
    回答的 chunk 只累积缓冲（log 逐 chunk 流水可追溯），回合结束以
@@ -151,14 +180,19 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
   3. `python3 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token`
      （文件不存在自动生成）；自启：Linux 用 crontab `@reboot` + setsid，
      Windows 用 `start-agentnode.vbs` + watchdog；
-  4. 中枢 `config.json` 的 `agentNodes[]` 登记一条（防火墙过滤时填
-     `via` 走 SSH 隧道）。
+  4. 中枢打开「设置 → 执行点」新增该节点（防火墙过滤时填 `via` 走 SSH 隧道），先「测试连接」确认 `/health`、模型与平台信息，再保存。
 - **加一个指挥者（智能体）**：分发 token，再把技能包整包链接给它——
   `GET /api/agent/skills/deskport/pack.zip`（带令牌）解开就是一个技能目录，
   里面的 `.deskport.json` 已填好地址；也可以单个文件自举（`GET /api/agent/skills`）。
   它立刻获得三级能力：快命令（exec）、持久终端（bash 会话）、任务派活（指挥其他
   智能体），外加现成的客户端与驱动（[agent-kit.md](agent-kit.md)）；Deskport 升级后
   重拉即同步最新版。
+
+### 在设置页管理执行点
+
+「设置 → 执行点」是 `agentNodes[]` 的管理面：本机执行点只读，远端执行点可新增、编辑、删除和测试连接。地址填 node 的 HTTP base；端口被防火墙过滤时，`via` 选择 SSH 主机库里的跳板机，`remote` 可覆盖隧道目标（缺省 `127.0.0.1:<节点端口>`）。模型清单与默认模型可显式声明，也可留空由节点 `/health` 自动发现；`maxRunning=0` 表示不限，留空继承 `taskMaxRunning`。
+
+测试连接复用任务执行同一套 `agent_nodes.nodeRequest` / SSH 隧道逻辑，`/health` 只发一次，总等待上限 8 秒（含 SSH 建隧道时间），返回模型数、默认模型、OS、shell 和默认目录。节点令牌只写不读：列表与保存响应只给 `tokenSet`，编辑时留空保留旧令牌；测试失败信息会脱敏。接口契约见 [settings.md](settings.md)。
 
 ## 八、协议实现位置索引
 

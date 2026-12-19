@@ -20,7 +20,8 @@ import urllib.request
 from flask import Blueprint
 
 import config
-from modules import agent_busy, node_conn, node_path, task_engines, task_node, task_result
+from modules import (agent_busy, federation_node_health, node_conn, node_path,
+                     task_engines, task_node, task_result)
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 blueprint = Blueprint('agent_nodes', __name__)
@@ -44,6 +45,27 @@ def findNode(name):
 
 def listNodeNames():
     return [n['name'] for n in config.getAgentNodes()]
+
+
+def knownNodeNames():
+    """任务计数用：配置节点 + 已发现的联邦成员内复合节点。"""
+    names = listNodeNames()
+    with _healthModelsLock:
+        names += [name for name in (_healthModels.get('data') or {})
+                  if task_node.isFederationNode(name)]
+    return list(dict.fromkeys(names))
+
+
+def nodeCacheKey(name):
+    """缓存键：联邦成员 id/name 与复合节点统一到成员 name。"""
+    wanted = str(name or '').strip()
+    parts = task_node.federationNodeParts(wanted)
+    if parts is not None:
+        member = findFederationMember(parts[0])
+        if member is not None:
+            return task_node.federationNodeName(member.get('name') or parts[0], parts[1])
+    member = findFederationMember(wanted)
+    return (member.get('name') or wanted) if member is not None else wanted
 
 
 _healthModels = {'at': 0.0, 'data': {}}
@@ -76,21 +98,39 @@ def _refreshHealthModels(rounds=8, interval=5):
                 continue
             if status == 200 and isinstance(data, dict):
                 result[node['name']] = node_path.platformEntry(data)
+        memberOk = 0
         for member in members:
             try:
-                from modules.federation_node_health import fetchLocalHealth
+                from modules.federation_node_health import (
+                    fetchLocalHealth, fetchMemberNodes, memberAgentNodes)
                 from modules.tasks_federation import _memberCall
-                status, data = fetchLocalHealth(member, _memberCall)
+                timeout = federation_node_health.MEMBER_NODES_TIMEOUT
+                status, listing = fetchMemberNodes(member, _memberCall, timeout=timeout)
+                if status != 200:
+                    continue
+                infos = memberAgentNodes(listing)
+                if infos and any('modelStatus' not in n for n in infos):
+                    status, listing = fetchMemberNodes(
+                        member, _memberCall, timeout=timeout, withStatus=True)
+                    if status != 200:
+                        continue
+                localStatus, data = fetchLocalHealth(
+                    member, _memberCall, timeout=timeout, listing=listing)
+                if localStatus == 200 and isinstance(data, dict):
+                    result[member['name']] = node_path.platformEntry(data)
+                    memberOk += 1
+                for info in memberAgentNodes(listing):
+                    name = task_node.federationNodeName(member['name'], info['name'])
+                    result[name] = node_path.platformEntry(info)
             except Exception:
                 continue
-            if status == 200 and isinstance(data, dict):
-                result[member['name']] = node_path.platformEntry(data)
         with _healthModelsLock:
             merged = dict(_healthModels.get('data') or {})
             merged.update(result)
             _healthModels['data'] = merged
             _healthModels['at'] = time.monotonic()
-        if len(result) >= len(targets) + len(members):
+        directOk = sum(1 for node in targets if node['name'] in result)
+        if directOk + memberOk >= len(targets) + len(members):
             break
         time.sleep(interval)
     # R5-4：刷新完成后把 default+近 7 天推给各节点补测（默认探测的 web 侧半边）
@@ -109,20 +149,42 @@ def _healthModelsCached(maxAgeSec=60):
         return dict(_healthModels['data'])
 
 
+def cacheNodeInfo(name, data):
+    """成员节点列表/健康接口上报 → 平台与模型缓存（复合名同键）。
+
+    普通成员列表不带探测字段时保留已知状态；显式带上字段才覆盖。
+    """
+    wanted = nodeCacheKey(name)
+    if not wanted:
+        return
+    with _healthModelsLock:
+        merged = dict(_healthModels.get('data') or {})
+        previous = merged.get(wanted) or {}
+        fields = data if isinstance(data, dict) else {}
+        entry = node_path.platformEntry(data)
+        for key in ('modelStatus', 'usableModels'):
+            if key not in fields and key in previous:
+                entry[key] = previous[key]
+        merged[wanted] = entry
+        _healthModels['data'] = merged
+        _healthModels['at'] = time.monotonic()
+
+
 def nodeModelsFor(name, entry=None):
     """执行点的模型清单：config 声明 → node /health 上报 →（仅本机）config.toml。"""
+    wanted = nodeCacheKey(name)
     if entry is None:
-        entry = findNode(name) or findFederationMember(name) or {}
+        entry = findNode(wanted) or findFederationMember(wanted) or {}
     if entry.get('models') or entry.get('model'):
         return list(entry.get('models') or []), str(entry.get('model') or '')
-    cached = _healthModelsCached().get(name or '', {})
+    cached = _healthModelsCached().get(wanted, {})
     if cached.get('models') or cached.get('default'):
         return list(cached.get('models') or []), str(cached.get('default') or '')
     return [], ''
 
 
 def nodeModelEffortsMap(name):
-    return dict(_healthModelsCached().get(name or '', {}).get('modelEfforts') or {})
+    return dict(_healthModelsCached().get(nodeCacheKey(name), {}).get('modelEfforts') or {})
 
 
 def nodeModelEfforts(name, model):
@@ -156,6 +218,10 @@ def nodeModelDecl(name=''):
     本机 kimi config.toml 自动发现。全空 = 该节点不能选模型（§7.5）。
     """
     wanted = str(name or '').strip()
+    if task_node.isFederationNode(wanted):
+        key = nodeCacheKey(wanted)
+        models, default = nodeModelsFor(key, {})
+        return {'name': key, 'models': models, 'default': default}
     if not wanted or wanted == 'local':
         local = config.getLocalAgentNode()
         if local is None:
@@ -171,17 +237,37 @@ def nodeModelDecl(name=''):
             'models': models, 'default': default}
 
 
-def nodeRequest(node, method, path, payload=None, timeout=30):
+def nodeRequest(node, method, path, payload=None, timeout=30, retry=True):
     """node API 调用；返回 (status, data)。
 
     连接被掐（SSH 空闲被掐/隧道断开/重启窗口）的重试策略在 node_conn：
     重建隧道后退避重试——请求未达 node 时重发无害；已达但响应丢失时
     node 端 409 兜底（反馈 449f673a：只立即重试一次，连接仍死就把
-    续接中的任务判 failed）。
+    续接中的任务判 failed）。retry=False 用于设置页健康探测：只发一次，
+    并以 timeout 为总等待上限（含 SSH 建隧道时间），超时立即返回失败。
     """
-    return node_conn.requestWithRetry(
-        lambda: _nodeRequestOnce(node, method, path, payload, timeout),
-        lambda: dropTunnelsFor(node), method, path)
+    if retry:
+        return node_conn.requestWithRetry(
+            lambda: _nodeRequestOnce(node, method, path, payload, timeout),
+            lambda: dropTunnelsFor(node), method, path)
+    result = []
+    done = threading.Event()
+
+    def run():
+        try:
+            result.append((True, _nodeRequestOnce(node, method, path, payload, timeout)))
+        except Exception as exc:
+            result.append((False, exc))
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    if not done.wait(timeout):
+        raise TimeoutError('节点请求超过 %s 秒' % timeout)
+    ok, value = result[0]
+    if ok:
+        return value
+    raise value
 
 
 def _nodeRequestOnce(node, method, path, payload, timeout):
@@ -214,7 +300,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, node='', model='',
                  kimi_session_id='', fork=True, on_status=None, effort='',
-                 expects='', on_result=None):
+                 expects='', on_result=None, title=''):
         self.cwd = cwd
         self.on_update = on_update or (lambda update: None)
         self.on_permission = on_permission or self._defaultPermission
@@ -224,6 +310,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         self.model = str(model or '').strip()
         self.effort = str(effort or '').strip()
         self.expects = str(expects or '').strip()
+        self.title = str(title or '').strip()
         self.kimi_session_id = str(kimi_session_id or '').strip()
         self.fork = bool(fork)
         self.prompt_timeout = prompt_timeout
@@ -265,9 +352,9 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                    'model': self.model, 'expects': self.expects,
                    'mcpServers': getattr(self, 'mcp_servers', None) or []}
         if self.kimi_session_id:
-            # R4-7 远端接手：fork/加载由节点侧执行（回放走 node 门禁）
+            # 续接（有 sessionId）只 load：fork 显式 False；首次接手才按 self.fork
             payload['kimiSessionId'] = self.kimi_session_id
-            payload['fork'] = self.fork
+            payload['fork'] = bool(self.fork) and not session_id
         status, data = nodeRequest(node, 'POST', '/api/sessions',
                                    payload, timeout=300)
         if status != 200:
@@ -412,11 +499,17 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         if status == 409:
             # 节点上旧回合还在跑（重启续接典型形态，调查 §3 形态 A）：
             # 先跟完旧回合再投，不判失败
-            return self.promptWhenBusy(text, timeout)
-        if status == 410 and not _reattached:
+            return self.promptWhenBusy(text, timeout, _reattached=_reattached)
+        if status == 410:
+            if _reattached:
+                raise RuntimeError(
+                    '远端派活失败(410): 自动接续后仍不可用: %s'
+                    % (data.get('error') or data))
             # node 空闲回收了进程（R4-5 余项 B）：自动 session/load 接续后
             # 重试本轮，任务不 failed、不向调用方暴露 410
             self._ensureLive()
+            if self._stopped():
+                return {'stopReason': ''}
             return self.prompt(text, timeout=timeout, _reattached=True)
         if status != 202:
             raise RuntimeError('远端派活失败(%s): %s'
@@ -425,13 +518,21 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
 
     def _ensureLive(self):
         """进程被回收后自动 session/load 接续：新建 node 会话（回放走
-        R4-5a 门禁），换用新 sid；旧事件流线程用新 node_sid 自然重连。"""
+        R4-5a 门禁），换用新 sid；旧事件流线程用新 node_sid 自然重连。
+
+        payload 保真：expects/title/model/effort/mcpServers 随重建会话带给
+        worker（submit_result 工具/校验链路不断）；fork=False 显式说明这是
+        load 当前会话，不产生新的无关 fork 副本（与工作项 A 的 fork 契约
+        对齐：接续当前会话只加载，不复制）。"""
         status, data = nodeRequest(
             self._node(), 'POST', '/api/sessions',
             {'cwd': self.cwd, 'mode': self.mode, 'sessionId': self.session_id,
              'model': self.model, 'effort': self.effort,
-             'mcpServers': getattr(self, 'mcp_servers', None) or []},
-            timeout=90)
+             'title': getattr(self, 'title', ''),
+             'expects': getattr(self, 'expects', ''),
+             'mcpServers': getattr(self, 'mcp_servers', None) or [],
+             'fork': False},
+            timeout=300)
         if status != 200:
             raise RuntimeError('自动接续失败(%s): %s'
                                % (status, data.get('error') or data))
@@ -514,6 +615,7 @@ def remoteClientFactory(task):
                                node=node, model=taskModel, effort=taskEffort,
                                kimi_session_id=kimiSessionId,
                                fork=kimiSessionFork,
+                               title=task.get('title') or '',
                                on_status=agent_busy.taskStatusEmitter(task))
     return factory
 
@@ -529,6 +631,8 @@ def executionKind(node):
     name = str(node or '').strip()
     if task_node.isLocal(name):
         return 'local'
+    if task_node.isFederationNode(name):
+        return 'federation'
     return 'federation' if findFederationMember(name) is not None else 'agent'
 
 
@@ -543,7 +647,9 @@ def clientFactoryFor(task):
     # model 只在用户显式指定时才有值；空串会让 worker 以节点默认模型启动，
     # 与 modelEffective 记录漂移（2026-11-18 拔尖人才反馈 f5e209a65）
     if not task_node.isLocal(nodeName):
-        if findFederationMember(nodeName) is not None:
+        parts = task_node.federationNodeParts(nodeName)
+        memberName, targetNode = parts if parts is not None else (nodeName, '')
+        if parts is not None or findFederationMember(nodeName) is not None:
             from modules.tasks_federation import FederationTaskClient
             firstPrompt = task.get('prompt') or ''
 
@@ -554,7 +660,8 @@ def clientFactoryFor(task):
                     on_permission=on_permission,
                     mode=task.get('mode') or mode,
                     prompt_timeout=prompt_timeout,
-                    member=nodeName, first_prompt=firstPrompt,
+                    member=memberName, target_node=targetNode,
+                    first_prompt=firstPrompt,
                     model=taskModel, effort=taskEffort,
                     policy=task.get('policy') or {},
                     kimi_session_id=task.get('kimiSessionId') or '',
@@ -575,6 +682,9 @@ def clientFactoryFor(task):
                                    mode=mode, prompt_timeout=prompt_timeout,
                                    node=nodeName, model=taskModel,
                                    effort=taskEffort,
+                                   kimi_session_id=task.get('kimiSessionId') or '',
+                                   fork=bool(task.get('kimiSessionFork', False)),
+                                   title=task.get('title') or '',
                                    on_status=agent_busy.taskStatusEmitter(task))
         return factory
 

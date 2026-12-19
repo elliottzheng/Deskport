@@ -6,6 +6,7 @@ agent_nodes.nodeRequest 的委托接线（连接被掐不再只立即重试一�
 """
 import http.client
 import socket
+import time
 import urllib.error
 
 import pytest
@@ -102,3 +103,23 @@ def test_nodeRequest_delegates_to_conn_retry(monkeypatch):
     status, data = agent_nodes.nodeRequest({'url': 'http://n'}, 'GET', '/y')
     assert (status, data) == (200, {'x': 1})
     assert seen['attempts'] == node_conn.CONN_ATTEMPTS
+
+
+def test_nodeRequest_without_retry_has_total_time_budget(monkeypatch):
+    from modules import agent_nodes
+    calls = []
+
+    def slowRequest(*args):
+        calls.append(args)
+        time.sleep(0.08)
+        return 200, {'ok': True}
+
+    monkeypatch.setattr(agent_nodes, '_nodeRequestOnce', slowRequest)
+    monkeypatch.setattr(node_conn, 'requestWithRetry',
+                        lambda *a, **k: pytest.fail('retry=False 不应进入重试封装'))
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        agent_nodes.nodeRequest({'url': 'http://n'}, 'GET', '/health',
+                                timeout=0.01, retry=False)
+    assert time.monotonic() - started < 0.06
+    assert len(calls) == 1
