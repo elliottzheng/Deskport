@@ -39,7 +39,11 @@ def limitFor(node):
     localAgentNodeMaxRunning（config 侧已归一成整数 ≥0 或 None）。"""
     from modules import agent_nodes
     name = task_node.normalize(node)
-    entry = agent_nodes.findNode(name) or agent_nodes.findFederationMember(name)
+    parts = task_node.federationNodeParts(name)
+    entry = agent_nodes.findNode(name)
+    if entry is None:
+        memberName = parts[0] if parts is not None else name
+        entry = agent_nodes.findFederationMember(memberName)
     declared = (entry or {}).get('maxRunning')
     return maxRunning() if declared is None else declared
 
