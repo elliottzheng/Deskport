@@ -16,7 +16,12 @@ import urllib.error
 import urllib.request
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
-CREATE_LOAD_TIMEOUT_SEC = 60   # 等 worker 就绪的上限（含 kimi spawn/load）
+# 等 worker 就绪的上限（含 fork + session/load + initialize 全程）：
+# 内部 session/load 允许 90s、kimi fork 允许 120s、initialize 20s，再留 10s
+# 余量 → 240s；必须大于内部合法加载上限，否则外层会先杀掉仍在合法加载的
+# worker（反馈 3e620007：163MB 会话 60s 被外层掐死）。hub 的 HTTP 超时 300s
+# 仍大于本预算。
+CREATE_LOAD_TIMEOUT_SEC = 240
 
 
 class WorkerPool:
@@ -45,6 +50,70 @@ class WorkerPool:
                 return json.load(f)
         except (OSError, ValueError):
             return None
+
+    def _forkArtifactPath(self, sid):
+        return os.path.join(self._workersDir(), sid + '.fork.json')
+
+    def readForkArtifact(self, sid):
+        """worker fork 成功后写的产物（源会话与副本 id），失败/超时时 front 读。"""
+        try:
+            with open(self._forkArtifactPath(sid), encoding='utf-8') as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def removeForkArtifact(self, sid):
+        try:
+            os.remove(self._forkArtifactPath(sid))
+        except OSError:
+            pass
+
+    # ---- 失败 fork 副本残留（kimi CLI 无删除命令，只登记复用，不碰原会话） ----
+
+    def _residualPath(self):
+        return os.path.join(self.data_dir, 'residual_forks.json')
+
+    def _loadResidual(self):
+        try:
+            with open(self._residualPath(), encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _saveResidual(self, data):
+        tmp = self._residualPath() + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, self._residualPath())
+        except OSError:
+            pass
+
+    def reuseResidualFork(self, source):
+        """上次失败创建的 fork 副本（有则复用，保证重试不叠加副本）。"""
+        if not source:
+            return ''
+        return str(self._loadResidual().get(str(source)) or '')
+
+    def recordFailedFork(self, source, forked):
+        """登记失败残留副本并打日志（不删除原会话，也不假设 kimi 可删副本）。"""
+        if not source or not forked or str(source) == str(forked):
+            return
+        data = self._loadResidual()
+        data[str(source)] = str(forked)
+        self._saveResidual(data)
+        print('[agent-node] WARN 创建失败残留 fork 会话 %s（原会话 %s）：'
+              'kimi CLI 无删除命令，已登记供下次接手复用'
+              % (forked, source), flush=True)
+
+    def clearResidualFork(self, source, forked=''):
+        data = self._loadResidual()
+        key = str(source or '')
+        if key in data and (not forked or data.get(key) == str(forked)):
+            data.pop(key, None)
+            self._saveResidual(data)
 
     # ---- 通信 ----
 
@@ -112,9 +181,10 @@ class WorkerPool:
         return subprocess.Popen(cmd, **kwargs)
 
     def waitWorkerReady(self, sid, budget=CREATE_LOAD_TIMEOUT_SEC):
-        """等 worker 就绪（含 kimi spawn/initialize/session/load 全程）。
+        """等 worker 就绪（含 kimi spawn/initialize/fork/session/load 全程）。
 
         返回 (ok, payload)；超时/失败由调用方杀 worker 并按旧语义报错。
+        超时前尽量带出 worker 自报的阶段与已 fork 副本 id，供 front 记残留。
         """
         deadline = time.monotonic() + budget
         while time.monotonic() < deadline:
@@ -129,7 +199,19 @@ class WorkerPool:
                 except Exception:
                     pass
             time.sleep(0.2)
-        return False, {'error': 'worker 就绪超时'}
+        data = {}
+        if self.readPort(sid):
+            try:
+                status, payload = self.workerRequest(sid, 'GET', '/ready', timeout=2)
+                if status == 200 and isinstance(payload, dict):
+                    if payload.get('failed'):
+                        return False, payload
+                    data = dict(payload)
+            except Exception:
+                pass
+        data['kind'] = 'wait-timeout'
+        data['error'] = 'worker 就绪超时（%ds）' % budget
+        return False, data
 
     @staticmethod
     def _killByPid(pid):
@@ -156,7 +238,8 @@ class WorkerPool:
     def killWorker(self, sid):
         info = self.readPort(sid)
         self._killByPid((info or {}).get('pid'))
-        for p in (self._specPath(sid), self._portPath(sid)):
+        for p in (self._specPath(sid), self._portPath(sid),
+                  self._forkArtifactPath(sid)):
             try:
                 os.remove(p)
             except OSError:
@@ -165,3 +248,67 @@ class WorkerPool:
     def killByPid(self, pid):
         """front 崩在 create 中途留下的孤儿 worker：按 pid 杀（prune 用）。"""
         self._killByPid(pid)
+
+
+def createFailureMessage(payload, fork_path=False, remnant=''):
+    """把 worker 就绪失败载荷映射成对外报错（区分加载超时/占用/fork）。
+
+    fork_path=True 表示本次已是 fork 接手路径：不得再提示「请改用 fork 接手」。
+    remnant 为已 fork 但未能清理的副本 id（kimi CLI 无删除命令，已登记复用）。
+    """
+    err = str((payload or {}).get('error') or '')
+    kind = str((payload or {}).get('kind') or '')
+    note = ''
+    if remnant:
+        note = ('；本次 fork 副本 %s 未能清理（kimi CLI 无删除命令），'
+                '已登记供下次接手复用' % remnant)
+    if kind == 'fork':
+        return err or 'fork 失败'
+    if kind == 'in-use' or 'in use' in err.lower():
+        if fork_path:
+            return '会话被占用（in use）：%s%s' % (err, note)
+        return ('会话被占用（in use）：%s——可改用 fork 接手或先关闭占用进程%s'
+                % (err, note))
+    if kind == 'load-timeout' or (
+            'session/load' in err and ('超时' in err or 'timeout' in err.lower())):
+        if fork_path:
+            return ('会话加载超时（90s）：已 fork 的副本加载未在时限内返回，'
+                    '可能会话过大或 ACP 未响应%s' % note)
+        return ('会话加载超时（90s）：session/load 未在时限内返回，可能正被'
+                '其他 Kimi 进程占用或会话过大——可改用 fork 接手或稍后重试%s'
+                % note)
+    if kind == 'wait-timeout' or '就绪超时' in err:
+        if fork_path:
+            return ('worker 就绪超时（%ds）：fork/加载未在时限内完成%s'
+                    % (CREATE_LOAD_TIMEOUT_SEC, note))
+        return ('worker 就绪超时（%ds）：kimi ACP 启动未完成%s'
+                % (CREATE_LOAD_TIMEOUT_SEC, note))
+    return 'ACP 启动失败: %s' % (err or '未知错误')
+
+
+def resolveAdoption(pool, resume_session_id, kimi_session_id, fork):
+    """解析节点创建入参的 fork 语义：sessionId 只 load；fork 仅首次接手。
+
+    返回 (adopt_kid, adopt_fork, fork_source, reused_fork)。
+    """
+    adopt_kid = str(resume_session_id or kimi_session_id or '')
+    adopt_fork = bool(fork) and bool(kimi_session_id)         and not resume_session_id
+    fork_source = str(kimi_session_id or '') if adopt_fork else ''
+    reused_fork = pool.reuseResidualFork(fork_source) if adopt_fork else ''
+    if reused_fork:
+        adopt_kid, adopt_fork = reused_fork, False
+    return adopt_kid, adopt_fork, fork_source, reused_fork
+
+
+def handleCreateFailure(pool, sid, payload, fork_source='', reused_fork=''):
+    """worker 创建失败：杀 worker、登记本次新 fork 副本，返回残留 id。"""
+    art = pool.readForkArtifact(sid) or {}
+    new_forked = str((payload or {}).get('forkedSessionId')
+                     or art.get('forkedSessionId') or '')
+    pool.killWorker(sid)
+    if not fork_source:
+        return ''
+    forked = new_forked or reused_fork
+    if forked:
+        pool.recordFailedFork(fork_source, forked)
+    return forked

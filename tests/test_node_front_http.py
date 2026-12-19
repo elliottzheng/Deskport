@@ -203,6 +203,13 @@ def test_front_http_create_body_reaches_registry(frontHttp):
     assert body['pendingResults'] == []
 
 
+def test_front_http_fork_defaults(frontHttp):
+    _req(frontHttp.port, 'POST', '/api/sessions', {'cwd': '/x', 'sessionId': 'cur'})
+    assert frontHttp.stub.created['fork'] is False
+    _req(frontHttp.port, 'POST', '/api/sessions', {'cwd': '/x', 'kimiSessionId': 'orig'})
+    assert frontHttp.stub.created['fork'] is True
+
+
 def test_front_http_mcp_route_proxies_to_worker(frontHttp):
     """POST /api/sessions/<sid>/mcp 代理到 worker（提交面下沉）。"""
     seen = {}

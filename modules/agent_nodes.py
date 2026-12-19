@@ -266,9 +266,9 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                    'model': self.model, 'expects': self.expects,
                    'mcpServers': getattr(self, 'mcp_servers', None) or []}
         if self.kimi_session_id:
-            # R4-7 远端接手：fork/加载由节点侧执行（回放走 node 门禁）
+            # 续接（有 sessionId）只 load：fork 显式 False；首次接手才按 self.fork
             payload['kimiSessionId'] = self.kimi_session_id
-            payload['fork'] = self.fork
+            payload['fork'] = bool(self.fork) and not session_id
         status, data = nodeRequest(node, 'POST', '/api/sessions',
                                    payload, timeout=300)
         if status != 200:
@@ -446,7 +446,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
              'expects': getattr(self, 'expects', ''),
              'mcpServers': getattr(self, 'mcp_servers', None) or [],
              'fork': False},
-            timeout=90)
+            timeout=300)
         if status != 200:
             raise RuntimeError('自动接续失败(%s): %s'
                                % (status, data.get('error') or data))
