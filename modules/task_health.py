@@ -63,6 +63,7 @@ def tick(now=None):
     now = now if now is not None else time.time()
     _autoResume(now)
     _toolStall(now)
+    _unsettledTools(now)
     _wedgedSessions(now)
 
 
@@ -162,6 +163,52 @@ def _toolStall(now):
             leads_inbox.emit(task, 'failure',
                              '任务 %s 的 %s 已 %s无输出'
                              % (task['id'][:8], name, _waitedText(sec)))
+
+
+def _unsettledTools(now):
+    """轮末未收尾工具标记的等待态兜底（反馈 3e620007③）。
+
+    hub 轮末写 task['_pendingTools'] 时已落 status 告警 + 主管 failure/指挥台
+    标记（notified=True）；巡检只补报没有通知过的遗留标记（重启/旧数据/
+    通知前崩溃），waiting 与 running 都覆盖。每个标记只报一次
+    （healthAlerted），迟到结果清除标记后自然消失，不重复报警也不误伤
+    正常等待任务（没有标记的 waiting 不扫）。"""
+    sec = config.getToolStallSec()
+    if sec <= 0:
+        return
+    store.repo.load()
+    for task in store.repo.list():
+        if (task.get('status') or '') not in ('running', 'waiting'):
+            continue
+        with store.repo.lock:
+            marker = task.get('_pendingTools')
+            if not isinstance(marker, dict) or not marker.get('tools'):
+                continue
+            if marker.get('notified') or marker.get('healthAlerted'):
+                continue
+            at = float(marker.get('at') or 0)
+            if now - at < sec:
+                continue
+            tools = [t for t in (marker.get('tools') or []) if isinstance(t, dict)]
+            if not tools:
+                continue
+            names = '、'.join(sorted({str(t.get('name') or 'tool')
+                                      for t in tools})[:3])
+            marker['healthAlerted'] = True
+            marker['notified'] = True
+            if not str(task.get('lead') or ''):
+                task['_toolStall'] = {'name': names, 'since': at,
+                                      'at': now, 'sec': sec}
+            store.repo.save()
+        store.repo.append_event(
+            task, 'status',
+            text='任务处于 %s，但仍有 %d 个工具调用未收尾（%s）'
+                 % (task.get('status') or '', len(tools), names))
+        if str(task.get('lead') or ''):
+            leads_inbox.emit(
+                task, 'failure',
+                '任务 %s 仍有 %d 个工具调用未收尾（%s）'
+                % (task['id'][:8], len(tools), names))
 
 
 # ---------------------------------------------------------------- M1 楔死会话

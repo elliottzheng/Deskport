@@ -73,11 +73,14 @@ def test_task_detail_carries_card_extras(env):
     task = _newRunning(env)
     task['_currentTool'] = {'name': 'Grep', 'since': 1.0}
     task['messageQueue'] = [{'id': 'm1', 'text': '排队中'}]
+    task['_pendingTools'] = {'tools': [{'callId': 'c1', 'name': 'Bash'}],
+                             'at': 1.0}
     detail = env.client.get('/api/tasks/%s' % task['id'],
                             headers=H).get_json()['task']
     assert detail['currentTool']['name'] == 'Grep'
     assert detail['queuedMessages'] == 1
     assert detail['backgroundProcs'] is None
+    assert detail['pendingTools'] == [{'callId': 'c1', 'name': 'Bash'}]
     assert isinstance(detail['memoryMB'], int)
 
 

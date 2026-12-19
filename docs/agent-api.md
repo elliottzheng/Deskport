@@ -586,7 +586,21 @@ DELETE /api/agent/ssh/sessions/<sid>
   次）」）；自动唤醒 2 次仍空轮 → 判楔死：`status` 事件说明 + 主管收件箱
   failure，请关闭任务重派或用 `kimiSessionId`+fork 接手。空轮计数可在
   `/wait` 的 `activity.emptyTurns` 观察；被打断的轮（stopReason=cancelled）
-  不计入；
+  不计入。空轮/静默判定只看**本轮窗口**（本轮开始后的事件），不依赖跨轮
+  残留的 `lastText`——任务此前说过话，后续 0 工具 0 文本的轮次仍算空轮；
+- **轮末未收尾工具（反馈 3e620007③）**：节点 ACP 会话按 `callId` 跟踪
+  本轮 in-flight 工具（`tool_call` 新建 pending/in_progress，
+  `tool_call_update` completed/failed 清除；乱序/流式形状按终态优先）。
+  `session/prompt` 返回时仍有未收尾工具：节点 `turn_end` 带 `pendingTools`，
+  hub 转 `waiting` 前再按本轮事件窗口配对未匹配 `tool_result` 的 `tool`
+  调用；命中则落 `task._pendingTools` 标记 + `status` 告警事件，有主管时
+  往主管收件箱写 `failure`，无主管（或等待态）由指挥台「等你处理」以
+  `stall` 行显示；后续同一 `callId` 的迟到 `tool_result` 到达会自动收尾并
+  清除标记，清空时落一条 `status` 说明。工具永不返回时任务停在 `waiting`
+  （不无限挂起等待），标记与告警持续可见，后续消息再空轮仍走空轮唤醒/
+  楔死上报，仍无人处理可由用户关闭重派或 fork 接手；健康巡检只对
+  `notified` 未落定的遗留标记（重启/旧数据）在 `toolStallSec` 后补报一次，
+  不重复报警；
 - **会话楔死与消息投递（M1）**：running 但 15 分钟无任何事件、流水也不再写
   → 巡检先 `session/cancel` 尝试解开卡死的回合（排队消息在轮末恢复投递，
   事件流说明原因）；打断后 2 分钟仍无新活动 → 任务判 `failed`，`error`
@@ -1050,7 +1064,10 @@ policy 判定为「需要询问」时：
 - **卡住的工具调用（批次 L L4）**：任务 running 且当前工具调用超过
   `toolStallSec`（默认 900s，0=关闭）没有任何事件 → 一条 status 事件；
   属于主管的下属往主管收件箱写 `failure`，无主管的进指挥台「等你处理」。
-  每次工具调用只报一次（工具收尾标记即清）。
+  每次工具调用只报一次（工具收尾标记即清）。轮末未收尾工具标记
+  （`_pendingTools`）在 waiting/running 也由巡检兜底：仅补报尚未通知过的
+  遗留标记（`notified` 为假），`healthAlerted` 保证不重复报警；迟到结果
+  清除标记后巡检与指挥台行均消失。
 - **cancel 的如实回报（批次 L L4）**：重启后重新接上的节点会话里，cancel
   照常对同一 node sid 发 `session/cancel`（节点协议未改）；发完再读一次
   节点实况（既有 `GET /api/sessions/<sid>` 的 `running` 字段），回合还在跑

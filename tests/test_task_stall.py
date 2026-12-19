@@ -170,6 +170,78 @@ def test_tool_stall_disabled_by_config(env):
                    for e in env.repo.get(tid)['events'])
 
 
+def _waitingPending(env, lead='', notified=False, ageSec=1000):
+    tid = _create(env)
+    now = time.time()
+    with env.repo.lock:
+        task = env.repo.get(tid)
+        task['status'] = 'waiting'
+        task['lead'] = lead
+        task['lastActiveAt'] = now - ageSec
+        task['_pendingTools'] = {
+            'tools': [{'callId': 'c1', 'name': 'Bash'}],
+            'at': now - ageSec, 'lastAt': now - ageSec,
+            'turnSeq0': 1, 'notified': notified, 'healthAlerted': False}
+        env.repo.save()
+    return tid, now
+
+
+def test_waiting_pending_tool_marker_alerted_once(env):
+    """waiting + 未收尾标记但未通知过（旧数据/重启）：巡检补报一次，
+    不重复报警，也不影响迟到结果清除标记。"""
+    tid, now = _waitingPending(env, lead='', notified=False)
+    task_health.tick(now + 1000)
+    task = env.repo.get(tid)
+    assert task['_pendingTools']['healthAlerted'] is True
+    assert task['_toolStall']['name'] == 'Bash'
+    texts = [e.get('text') or '' for e in task['events']
+             if e.get('type') == 'status']
+    assert sum(1 for s in texts if '未收尾' in s) == 1, texts
+    task_health.tick(now + 1060)
+    task = env.repo.get(tid)
+    texts = [e.get('text') or '' for e in task['events']
+             if e.get('type') == 'status']
+    assert sum(1 for s in texts if '未收尾' in s) == 1, '不重复报警'
+    # 迟到结果清除标记 → 指挥台行消失
+    runner._handleAcpUpdate(task, {'sessionUpdate': 'tool_call_update',
+                                   'toolCallId': 'c1', 'status': 'completed'})
+    assert task.get('_pendingTools') is None
+    rows = [p for p in command_view.overview()['pending']
+            if p['kind'] == 'stall' and p.get('taskId') == tid]
+    assert rows == []
+
+
+def test_hub_notified_waiting_marker_not_duplicated_by_health(env):
+    """hub 轮末已通知（notified=True）：等待态巡检不重复写状态/收件箱 failure。"""
+    resp = env.client.post('/api/settings/leads',
+                           data=json.dumps({'name': '乙'}),
+                           content_type='application/json')
+    leadId = resp.get_json()['lead']['id']
+    tid, now = _waitingPending(env, lead=leadId, notified=True)
+    task_health.tick(now + 1000)
+    task = env.repo.get(tid)
+    assert task['_pendingTools'].get('healthAlerted') is not True
+    assert not any('未收尾' in (e.get('text') or '')
+                   for e in task['events'] if e.get('type') == 'status')
+    entries, _last = leads_inbox.entriesAfter(leadId, 0, 'up')
+    assert entries == []
+
+
+def test_unnotified_waiting_marker_with_lead_emits_failure(env):
+    resp = env.client.post('/api/settings/leads',
+                           data=json.dumps({'name': '丙'}),
+                           content_type='application/json')
+    leadId = resp.get_json()['lead']['id']
+    tid, now = _waitingPending(env, lead=leadId, notified=False)
+    task_health.tick(now + 1000)
+    task = env.repo.get(tid)
+    assert task['_pendingTools']['healthAlerted'] is True
+    assert task.get('_toolStall') is None
+    entries, _last = leads_inbox.entriesAfter(leadId, 0, 'up')
+    assert len(entries) == 1 and entries[0]['kind'] == 'failure'
+    assert '未收尾' in entries[0]['text'] and 'Bash' in entries[0]['text']
+
+
 # ---------------------------------------------------------------- cancel 达节点
 
 def _fakeNode(running=True):
