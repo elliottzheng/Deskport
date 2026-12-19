@@ -103,6 +103,20 @@ def test_duplicate_name_returns_409(client, cfgfile):
     assert len(config.getAgentNodes()) == 1
 
 
+@pytest.mark.parametrize('name', ['local', 'LOCAL'])
+def test_local_reserved_name_rejected_on_create_and_update(client, cfgfile, name):
+    response = create(client, name=name)
+    assert response.status_code == 409
+    assert '保留名' in response.get_json()['error']
+    assert config.getAgentNodes() == []
+
+    assert create(client).status_code == 200
+    response = client.patch('/api/settings/agent-nodes/节点A', json={'name': name})
+    assert response.status_code == 409
+    assert '保留名' in response.get_json()['error']
+    assert config.getAgentNodes()[0]['name'] == '节点A'
+
+
 @pytest.mark.parametrize('changes', [
     {'name': ''}, {'name': 'x' * 25}, {'name': 'bad\nname'},
     {'url': 'ftp://10.0.0.2:8622'}, {'url': 'http://'},
@@ -160,8 +174,8 @@ def test_saved_node_test_success(client, cfgfile, monkeypatch):
     config.setAgentNodes([payload()])
     calls = []
 
-    def fakeRequest(node, method, path, timeout=30):
-        calls.append((node, method, path, timeout))
+    def fakeRequest(node, method, path, timeout=30, retry=True):
+        calls.append((node, method, path, timeout, retry))
         return 200, {'models': ['m1', 'm2'], 'defaultModel': 'm2', 'os': 'windows',
                      'shells': ['bash', 'powershell'], 'defaultCwd': r'C:\work'}
 
@@ -173,7 +187,7 @@ def test_saved_node_test_success(client, cfgfile, monkeypatch):
                     'modelCount': 2, 'os': 'windows',
                     'shells': ['bash', 'powershell'], 'defaultCwd': r'C:\work',
                     'error': None}
-    assert calls[0][1:] == ('GET', '/health', 8)
+    assert calls[0][1:] == ('GET', '/health', 8, False)
     assert calls[0][0]['token'] == TOKEN
     assert TOKEN not in response.get_data(as_text=True)
 

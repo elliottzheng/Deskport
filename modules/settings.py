@@ -384,6 +384,10 @@ def _agentNodeDuplicated(nodes, name, exceptName=None):
     return any(n['name'] == name and n['name'] != exceptName for n in nodes)
 
 
+def _agentNodeReservedName(name):
+    return str(name or '').strip().lower() == 'local'
+
+
 def _safeAgentNodeError(error, node):
     text = str(error)
     token = str(node.get('token') or '')
@@ -406,6 +410,8 @@ def createAgentNode():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     nodes = config.getAgentNodes()
+    if _agentNodeReservedName(node['name']):
+        return jsonify({'error': '执行点名称不能使用本机保留名: local'}), 409
     if _agentNodeDuplicated(nodes, node['name']):
         return jsonify({'error': '执行点名称重复: %s' % node['name']}), 409
     nodes.append(node)
@@ -436,7 +442,7 @@ def testAgentNode():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     try:
-        status, health = agent_nodes.nodeRequest(node, 'GET', '/health', timeout=8)
+        status, health = agent_nodes.nodeRequest(node, 'GET', '/health', timeout=8, retry=False)
     except Exception as exc:
         return jsonify({'ok': False, 'models': [], 'defaultModel': '',
                         'modelCount': 0, 'os': '', 'shells': [],
@@ -472,6 +478,8 @@ def updateAgentNode(name):
         node = _cleanAgentNode(data, current=current)
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
+    if _agentNodeReservedName(node['name']):
+        return jsonify({'error': '执行点名称不能使用本机保留名: local'}), 409
     if _agentNodeDuplicated(nodes, node['name'], exceptName=current['name']):
         return jsonify({'error': '执行点名称重复: %s' % node['name']}), 409
     nodes[nodes.index(current)] = node

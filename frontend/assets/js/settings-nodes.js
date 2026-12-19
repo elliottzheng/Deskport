@@ -68,6 +68,10 @@
         };
     }
 
+    function applyNodeTest(tests, node, result) {
+        return Object.assign({}, tests || {}, {[node.name]: testView(result)});
+    }
+
     function resultText(result) {
         const r = result || {state: 'idle'};
         if (r.state === 'loading') { return '正在连接执行点…'; }
@@ -216,21 +220,8 @@
                     return this.nodeTests[node.name] || {state: 'idle'};
                 },
                 applyNodeTest(node, result) {
-                    const test = testView(result);
-                    this.nodeTests = Object.assign({}, this.nodeTests, {[node.name]: test});
-                    if (test.ok) {
-                        const updated = rowView(Object.assign({}, node, {
-                            models: test.models, model: test.defaultModel,
-                        }));
-                        if (this.localNode && this.localNode.name === node.name) {
-                            this.localNode = updated;
-                        } else {
-                            this.nodes = this.nodes.map(function (n) {
-                                return n.name === node.name ? updated : n;
-                            });
-                        }
-                    }
-                    return test;
+                    this.nodeTests = applyNodeTest(this.nodeTests, node, result);
+                    return this.nodeTests[node.name];
                 },
                 async testNode(node) {
                     if (this.nodesBusy) { return; }
@@ -276,13 +267,13 @@
 
     if (typeof window !== 'undefined') {
         window.WPSettingsNodes = {mixin: mixin, view: view, rowView: rowView,
-                                  testView: testView, resultText: resultText,
-                                  formPayload: formPayload};
+                                  testView: testView, applyNodeTest: applyNodeTest,
+                                  resultText: resultText, formPayload: formPayload};
     }
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {view: view, rowView: rowView, testView: testView,
-                          resultText: resultText, formPayload: formPayload,
-                          maxRunningText: maxRunningText, viaText: viaText,
-                          statusText: statusText};
+                          applyNodeTest: applyNodeTest, resultText: resultText,
+                          formPayload: formPayload, maxRunningText: maxRunningText,
+                          viaText: viaText, statusText: statusText};
     }
 })();

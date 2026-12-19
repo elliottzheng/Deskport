@@ -77,7 +77,7 @@
 
 联邦设置的校验：令牌需 8-64 位字母/数字/`-`/`_`；远端最多 20 台；`id` 需 1-20 位小写字母/数字/`-`/`_` 且不重复；名称 1-24 字符；`base` 须以 `http://` 或 `https://` 开头；`token` ≤128 字符；`terminal`/`files`/`filesWrite` 须布尔；`apps` ≤20 个非空短字符串（`["*"]` 表示全收）；`maxRunning`（批次 P，可省略）须为整数 ≥0（`0`=不限，缺省继承 `taskMaxRunning`），非整数/负数 → 400 且不落盘。
 
-执行点设置校验：`name` 1–24 字、不能含控制字符且不重名（重名 409）；`url` 必须是完整 `http://` 或 `https://` URL；`via` 非空时必须命中当前 SSH 主机库的 id 或名称；`remote` 非空时必须为 `host:port`（端口 1–65535）；`maxRunning` 为整数 ≥0 或空（`0`=不限，空=继承 `taskMaxRunning`）；`token` 可选字符串；`models` 为字符串数组。更新时未传字段保留原值，`token` 空或未传也保留旧令牌。测试端点复用 `agent_nodes.nodeRequest` 与 SSH 隧道，`/health` 请求超时 8 秒；连接异常、HTTP 非 200 均返回 `ok:false` 和中文/脱敏后的 `error`，不产生 500。
+执行点设置校验：`name` 1–24 字、不能含控制字符、不能使用本机保留名 `local` 且不重名（重名/保留名 409）；`url` 必须是完整 `http://` 或 `https://` URL；`via` 非空时必须命中当前 SSH 主机库的 id 或名称；`remote` 非空时必须为 `host:port`（端口 1–65535）；`maxRunning` 为整数 ≥0 或空（`0`=不限，空=继承 `taskMaxRunning`）；`token` 可选字符串；`models` 为字符串数组。更新时未传字段保留原值，`token` 空或未传也保留旧令牌。测试端点复用 `agent_nodes.nodeRequest` 与 SSH 隧道，`/health` 请求只发一次，总等待上限 8 秒（含 SSH 建隧道时间）；连接异常、HTTP 非 200 或总超时均返回 `ok:false` 和中文/脱敏后的 `error`，不产生 500。
 
 可写目录的校验（`POST /api/settings/federation/roots`）：`roots` 非数组 400；超过 20 项 400（整个请求拒绝，不做部分写入）；每项须为非空字符串且 `normalizePath()` 能归一化出绝对路径，否则 400 并在 `error` 里指出「第 N 项」与原始值；路径存在但不是目录（文件当根）400；路径不存在放行；重复项按归一化结果去重。
 

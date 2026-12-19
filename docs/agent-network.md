@@ -163,7 +163,7 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
 
 「设置 → 执行点」是 `agentNodes[]` 的管理面：本机执行点只读，远端执行点可新增、编辑、删除和测试连接。地址填 node 的 HTTP base；端口被防火墙过滤时，`via` 选择 SSH 主机库里的跳板机，`remote` 可覆盖隧道目标（缺省 `127.0.0.1:<节点端口>`）。模型清单与默认模型可显式声明，也可留空由节点 `/health` 自动发现；`maxRunning=0` 表示不限，留空继承 `taskMaxRunning`。
 
-测试连接复用任务执行同一套 `agent_nodes.nodeRequest` / SSH 隧道逻辑，请求 `/health` 的超时为 8 秒，返回模型数、默认模型、OS、shell 和默认目录。节点令牌只写不读：列表与保存响应只给 `tokenSet`，编辑时留空保留旧令牌；测试失败信息会脱敏。接口契约见 [settings.md](settings.md)。
+测试连接复用任务执行同一套 `agent_nodes.nodeRequest` / SSH 隧道逻辑，`/health` 只发一次，总等待上限 8 秒（含 SSH 建隧道时间），返回模型数、默认模型、OS、shell 和默认目录。节点令牌只写不读：列表与保存响应只给 `tokenSet`，编辑时留空保留旧令牌；测试失败信息会脱敏。接口契约见 [settings.md](settings.md)。
 
 ## 八、协议实现位置索引
 
