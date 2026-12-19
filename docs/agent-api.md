@@ -483,6 +483,8 @@ DELETE /api/agent/ssh/sessions/<sid>
     中枢先向成员校验节点，再按该内部节点的模型白名单/effort 与
     `os`/`cwdRoots` 校验。任务记录的 `node` 归一为 `成员name/节点名`。
     远端 `cwd` 仍必填；未填返回 400，不会静默使用 defaultCwd。
+    `paths`/`attachments` 经所属成员的文件写通道投递，路径分隔符与根校验
+    按该内部节点声明的 OS/cwdRoots。
   - 未知成员或内部节点按未知节点处理：建任务 400 并附 `nodes` 提示；
     health/probe 404。成员不可达时 health/probe 返回 502/`ok:false` 并带原因。
   - 健康与探测：`GET /api/tasks/nodes/XMU/codexmu/health`、

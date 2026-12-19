@@ -2,13 +2,15 @@
 """联邦成员内执行点：复合寻址、发现、代理、建卡与执行镜像。"""
 import hashlib
 import json
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
 import config as configMod
-from modules import agent_nodes, events as eventsMod, node_path, task_node
+from modules import agent_nodes, events as eventsMod, node_path, task_inputs, task_node
+from modules import task_permission
 from modules import tasks_api, tasks_federation as fedMod, tasks_runner as runner
 from modules import tasks_store as store
 from modules.tasks_store import TaskRepository
@@ -254,3 +256,71 @@ def test_parser_never_falls_back_for_malformed_composite(env):
     assert task_node.federationNodeParts('XMU/') == ('XMU', '')
     resp = create(env, {'prompt': 'x', 'node': 'XMU/', 'cwd': '/srv/app'})
     assert resp.status_code == 400 and 'XMU/' in resp.get_json()['error']
+
+
+def test_composite_attachments_route_through_member_with_internal_node_os(env, monkeypatch):
+    agent_nodes.cacheNodeInfo('XMU/codexmu', NODE)
+    kind, member = task_inputs._route('XMU/codexmu')
+    assert kind == 'federation' and member['name'] == 'XMU'
+    assert task_inputs.dirFor('XMU/codexmu', '/srv/app', 't1') == \
+        '/srv/app/.deskport-inputs/t1'
+
+    class FakeFedTarget:
+        def __init__(self, member):
+            self.member = member
+            self.name = member['name']
+            self.pm = None
+        def info(self):
+            return {}
+        def join(self, *parts):
+            return self.pm.join(*[str(p) for p in parts if str(p)])
+        def realpath(self, path):
+            return self.pm.normpath(path)
+        def maxMB(self):
+            return 10
+        def isdir(self, path):
+            return True
+        def ensureDir(self, path):
+            return True
+        def putBytes(self, raw, name, directory, track=False):
+            return self.join(directory, name)
+        def cleanup(self, base, made):
+            return []
+        def close(self):
+            pass
+
+    monkeypatch.setattr(task_inputs, 'FedTarget', FakeFedTarget)
+    out = task_inputs.deliver(
+        'XMU/codexmu', '/srv/app', 't1',
+        attachments=[{'name': 'a.txt', 'contentB64': 'YQ=='}])
+    assert out == {'dir': '/srv/app/.deskport-inputs/t1',
+                   'paths': ['/srv/app/.deskport-inputs/t1/a.txt']}
+
+
+def test_composite_permission_skips_hub_policy_like_other_federation_tasks(env):
+    task = {'id': 'peer-perm', 'node': 'XMU/codexmu', 'status': 'running',
+            'workspace': '/srv/app', 'seq': 0, 'events': [],
+            'policy': {'allowCommands': ['.'], 'allowPaths': [],
+                       'denyCommands': [], 'default': 'allow', 'timeoutSec': 1}}
+    with env.repo.lock:
+        env.repo.put(task)
+    agent = {'perm': None, 'permDecision': None,
+             'permEvent': threading.Event(), 'queue': None}
+
+    def approve():
+        for _ in range(100):
+            if agent.get('perm'):
+                agent['permDecision']['value'] = 'opt-allow'
+                agent['permEvent'].set()
+                return
+            time.sleep(0.01)
+
+    threading.Thread(target=approve, daemon=True).start()
+    params = {'toolCall': {'toolCallId': 'c-peer', 'title': 'Bash',
+                           'kind': 'execute', 'rawInput': {'command': 'echo hi'}},
+              'options': [{'optionId': 'opt-allow', 'name': '允许',
+                           'kind': 'allow_once'}]}
+    value = task_permission.handleAcpPermission(task, agent, params, 'req-peer')
+    assert value == 'opt-allow'
+    types = [e.get('type') for e in task.get('events') or []]
+    assert 'permission_request' in types and 'auto_approved' not in types
