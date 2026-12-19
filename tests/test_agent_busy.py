@@ -162,3 +162,23 @@ def test_prompt_when_busy_stops_when_cancelled_during_reattach():
     c._ensureLive = stopLive
     assert c.promptWhenBusy('续聊', 5) == {'stopReason': ''}
     assert len(c.posts) == 1
+
+
+def test_prompt_when_busy_410_reattach_clears_pending_tools():
+    """410 接续重投前清空残留的 pendingTools（合并 main 后保真）。"""
+    c = _BusyHost([(410, {'error': '进程已回收'}),
+                   (202, {'accepted': True})])
+    c._turnEvent.set()
+    seen = []
+    orig = c.postPrompt
+
+    def post(text):
+        seen.append(list(getattr(c, '_pendingTools', []) or []))
+        out = orig(text)
+        if out[0] == 410:
+            c._pendingTools = ['late-tool']
+        return out
+
+    c.postPrompt = post
+    assert c.promptWhenBusy('续聊', 5) == {'stopReason': 'end_turn'}
+    assert seen == [[], []]

@@ -551,13 +551,6 @@ DELETE /api/agent/ssh/sessions/<sid>
   用户开着的终端；会话被占用时 400 透传 kimi 原始原因。`"fork": false` 直接接管，
   但会话已被其他任务持有时 409。候选列表
   `GET /api/tasks/kimi-sessions?cwd=<工作目录>`；
-- **会话 ID 回填与 410 自动接续（反馈 3e620007②）**：新任务（未传 `kimiSessionId`）
-  会话真正建立后，详情/摘要里的 `kimiSessionId` 回填为实际会话 id（与 `sessionId`
-  相同，后续恢复按 `fork=false` load 不再复制副本）；显式接手仍保留
-  `kimiSessionId`=原始来源会话、`sessionId`=当前加载/fork 副本。每轮 prompt
-  （含撞忙重投路径）遇节点 410「进程已回收」自动 `session/load` 接续一次并重试
-  本轮，重建会话保留 `expects`/`model`/`effort`/`mcpServers`/`title` 且显式
-  `fork=false`；自动接续后仍 410 才以明确错误失败（一轮最多自动接续一次）；
 - **close 回收语义**：`waiting`/`paused` 任务的会话进程保留（45 分钟空闲
   回收，随时可续聊）；`close` 是明确结束——node/联邦侧的 ACP 进程立即回收；
 - **轮中插话（R5-5）**：`message` 的 `mode` 决定本轮执行中的行为——
