@@ -41,6 +41,7 @@ const PAGES = [
              'frontend/assets/js/settings-capability.js',
              'frontend/assets/js/settings-feedback.js',
              'frontend/assets/js/settings-federation.js',
+             'frontend/assets/js/settings-nodes.js',
              'frontend/assets/js/settings.js'],
     },
     {

@@ -151,14 +151,19 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
   3. `python3 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token`
      （文件不存在自动生成）；自启：Linux 用 crontab `@reboot` + setsid，
      Windows 用 `start-agentnode.vbs` + watchdog；
-  4. 中枢 `config.json` 的 `agentNodes[]` 登记一条（防火墙过滤时填
-     `via` 走 SSH 隧道）。
+  4. 中枢打开「设置 → 执行点」新增该节点（防火墙过滤时填 `via` 走 SSH 隧道），先「测试连接」确认 `/health`、模型与平台信息，再保存。
 - **加一个指挥者（智能体）**：分发 token，再把技能包整包链接给它——
   `GET /api/agent/skills/deskport/pack.zip`（带令牌）解开就是一个技能目录，
   里面的 `.deskport.json` 已填好地址；也可以单个文件自举（`GET /api/agent/skills`）。
   它立刻获得三级能力：快命令（exec）、持久终端（bash 会话）、任务派活（指挥其他
   智能体），外加现成的客户端与驱动（[agent-kit.md](agent-kit.md)）；Deskport 升级后
   重拉即同步最新版。
+
+### 在设置页管理执行点
+
+「设置 → 执行点」是 `agentNodes[]` 的管理面：本机执行点只读，远端执行点可新增、编辑、删除和测试连接。地址填 node 的 HTTP base；端口被防火墙过滤时，`via` 选择 SSH 主机库里的跳板机，`remote` 可覆盖隧道目标（缺省 `127.0.0.1:<节点端口>`）。模型清单与默认模型可显式声明，也可留空由节点 `/health` 自动发现；`maxRunning=0` 表示不限，留空继承 `taskMaxRunning`。
+
+测试连接复用任务执行同一套 `agent_nodes.nodeRequest` / SSH 隧道逻辑，请求 `/health` 的超时为 8 秒，返回模型数、默认模型、OS、shell 和默认目录。节点令牌只写不读：列表与保存响应只给 `tokenSet`，编辑时留空保留旧令牌；测试失败信息会脱敏。接口契约见 [settings.md](settings.md)。
 
 ## 八、协议实现位置索引
 
