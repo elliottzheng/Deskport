@@ -247,8 +247,8 @@ def createTaskResponse(data, start=True):
             return ({'error': '工作线暂不支持联邦执行点（R5-1b 再做），'
                               '请改用 agent node'}), 400
         # 非本机的 paths/attachments 不丢弃：下面经 task_inputs 投到执行点机器
-    # 接手已有 Kimi CLI 会话（第二轮反馈 §2）：默认先 fork 复制，
-    # 避免与用户开着的终端并发写同一会话；fork:false 且会话未被占用才直接接管
+    # 接手已有 Kimi CLI 会话（第二轮反馈 §2）：默认先 fork 复制一次（只首次），
+    # 避免与用户开着的终端并发写；fork:false 未被占用才直接接管；续接按 sessionId load
     kimiSessionId = str(data.get('kimiSessionId') or '').strip()   # 用户传的原会话
     kimiSessionFork = False
     loadedSessionId = ''                                           # 实际加载的会话

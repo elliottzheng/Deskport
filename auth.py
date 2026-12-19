@@ -222,6 +222,22 @@ def register(app):
                     leads_store.touch(g.agentLead)
                 return None
             # 没令牌 → 落到下方 /api/ 统一 401（与网页未登录一致）
+        # 执行点设置面：规格允许网页会话/全权令牌；受限令牌仍 403。
+        # 其余 /api/settings/* 管理面继续只认网页会话。
+        if (path == '/api/settings/agent-nodes'
+                or path.startswith('/api/settings/agent-nodes/')):
+            from modules import agent_api as agentModule
+            agent = agentModule.agentFromRequest()
+            if agent is not None:
+                denied = agentModule.scopeDenied(agent, agentModule.SCOPE_FULL)
+                if denied is not None:
+                    return denied
+                g.agentTokenName = agent.get('name') or ''
+                g.agentOnBehalfOf = str(agent.get('onBehalfOf') or '')
+                g.agentLead = str(agent.get('lead') or '')
+                if g.agentLead:
+                    leads_store.touch(g.agentLead)
+                return None
         if path.startswith('/api/agent/') or path.startswith('/api/tasks') \
                 or path.startswith('/api/worklines') \
                 or path.startswith('/api/workitems') \

@@ -573,9 +573,10 @@ DELETE /api/agent/ssh/sessions/<sid>
   （`taskkill /PID 1234`、`Stop-Process -Id 1234`）不受影响。启发式：宁多问，
   引号内文本同样参与匹配；
 - **接手已有 Kimi 会话**：`{"kimiSessionId": "session_<uuid>"}`（本机与非本机
-  都支持；非本机由对端 fork+load）。默认先 `kimi fork` 复制副本再加载——不干扰
-  用户开着的终端；会话被占用时 400 透传 kimi 原始原因。`"fork": false` 直接接管，
-  但会话已被其他任务持有时 409。候选列表
+  都支持；非本机由对端 fork+load）。默认先 `kimi fork` 复制副本一次再加载——
+  不干扰用户开着的终端；会话被占用时 400 透传 kimi 原始原因。`"fork": false`
+  直接接管，但会话已被其他任务持有时 409。首次接手只 fork 一次；后续自动
+  接续/重启续接按当前 `sessionId` 只 `session/load`，不再复制副本。候选列表
   `GET /api/tasks/kimi-sessions?cwd=<工作目录>`；
 - **close 回收语义**：`waiting`/`paused` 任务的会话进程保留（45 分钟空闲
   回收，随时可续聊）；`close` 是明确结束——node/联邦侧的 ACP 进程立即回收；
