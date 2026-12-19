@@ -322,6 +322,42 @@ POST /api/agent/ssh/exec
   （先 TERM 后 KILL）；响应带 `pid` 便于自查；
 - 远端默认注入 `LANG=C.UTF-8`：UTF-8 输出是契约。
 
+### 脚本执行（`scriptB64`）
+
+长脚本走同一个 `POST /api/agent/ssh/exec`，用 `scriptB64` 替代 `command`，
+避免 Windows 命令行长度限制和嵌套 base64 转义问题：
+
+```text
+POST /api/agent/ssh/exec
+{"node": "ai-xmyz", "scriptB64": "<脚本原文的 base64>",
+ "interpreter": "bash", "args": ["-x"], "cwd": "/srv/app",
+ "timeoutSec": 120, "encoding": "text"}
+→ 与 command 模式相同的 exit/out/err/timedOut/reason/pid/node/host 响应
+```
+
+- `scriptB64` 严格校验 base64（允许折行空白）；解码后 **1–256KiB**，空脚本、
+  含 NUL、坏 base64 → 400，超限 → 413；请求体也有对应上限；
+- `interpreter` 缺省 `bash`，白名单为 `bash` / `python3` / `powershell`；
+  `args` 可选，必须是最多 16 项的字符串数组，总 UTF-8 长度 ≤4096 bytes，
+  每项不含 NUL；`command` 与 `scriptB64` 同时非空 → 400；
+- SSH 主机用 SFTP 在远端用户目录独占创建随机临时文件（权限 0600），分块写入，
+  只把解释器、临时路径和 `args` 组成短命令执行；正常完成、执行报错或超时都在
+  `finally` 清理。`powershell` 脚本写 UTF-8 BOM，短包装命令用
+  `-EncodedCommand` 设置 UTF-8 输出；`bash` / `python3` 沿用现有 POSIX 外壳；
+- `node: "local"` 同样支持：临时文件落在本机临时目录并清理，PowerShell 走
+  既有 UTF-8/退出码收敛逻辑；
+- 输出上限 2MB、`encoding: "base64"`、`timeoutSec` 1–600、超时整组击杀与
+  command 模式一致；**命令开始执行后不重试**，超时也不会重跑脚本；
+- 审计只记录脚本字节数、SHA-256、解释器和参数个数，不记录脚本正文或参数值；
+- 联邦成员（如 `node: "XMU"`）原样透传 `scriptB64` / `interpreter` / `args` /
+  `cwd` / `timeoutSec`，在成员本机执行。旧成员没有脚本能力时返回
+  **502** `{"code": "member_script_unsupported", ...}`，不静默回退 command。
+
+连接稳定性：SSH 建连对 `SSH protocol banner`、EOF、连接重置/拒绝/超时等瞬断
+最多重试 2 次（退避 0.2s、0.4s）；认证失败、主机密钥变更和本地密钥解析失败
+不重试。同一主机的建连动作按主机串行化，已建立的池化连接继续复用并支持并发
+channel；不做全局连接限流。旧客户端只发 `command` 的行为与响应不变。
+
 本机专用别名：`POST /api/agent/local/exec` 等价于 `/api/agent/ssh/exec` + `node: "local"`；
 `POST /api/agent/local/sftp/list`、`POST /api/agent/local/sftp/get`、`POST /api/agent/local/sftp/put`
 同理等价于 `/api/agent/sftp/*` + 本机（免填 `node`）。
