@@ -36,6 +36,11 @@ def _dead_pid():
     return p.pid
 
 
+def test_default_jobs_capped_at_four():
+    mod = _load_runner_module()
+    assert mod.DEFAULT_JOBS == 4
+
+
 def test_two_runners_concurrently_dont_interfere():
     """两个 run_tests.py 同时跑：都成功、根目录不同、跑完各自清掉自己那份。"""
     procs = [subprocess.Popen([sys.executable, str(RUNNER), '--files'] + SMALL,

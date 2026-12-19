@@ -171,17 +171,37 @@ def nodeModelDecl(name=''):
             'models': models, 'default': default}
 
 
-def nodeRequest(node, method, path, payload=None, timeout=30):
+def nodeRequest(node, method, path, payload=None, timeout=30, retry=True):
     """node API 调用；返回 (status, data)。
 
     连接被掐（SSH 空闲被掐/隧道断开/重启窗口）的重试策略在 node_conn：
     重建隧道后退避重试——请求未达 node 时重发无害；已达但响应丢失时
     node 端 409 兜底（反馈 449f673a：只立即重试一次，连接仍死就把
-    续接中的任务判 failed）。
+    续接中的任务判 failed）。retry=False 用于设置页健康探测：只发一次，
+    并以 timeout 为总等待上限（含 SSH 建隧道时间），超时立即返回失败。
     """
-    return node_conn.requestWithRetry(
-        lambda: _nodeRequestOnce(node, method, path, payload, timeout),
-        lambda: dropTunnelsFor(node), method, path)
+    if retry:
+        return node_conn.requestWithRetry(
+            lambda: _nodeRequestOnce(node, method, path, payload, timeout),
+            lambda: dropTunnelsFor(node), method, path)
+    result = []
+    done = threading.Event()
+
+    def run():
+        try:
+            result.append((True, _nodeRequestOnce(node, method, path, payload, timeout)))
+        except Exception as exc:
+            result.append((False, exc))
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    if not done.wait(timeout):
+        raise TimeoutError('节点请求超过 %s 秒' % timeout)
+    ok, value = result[0]
+    if ok:
+        return value
+    raise value
 
 
 def _nodeRequestOnce(node, method, path, payload, timeout):

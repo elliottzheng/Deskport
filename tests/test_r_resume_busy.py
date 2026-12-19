@@ -210,7 +210,9 @@ def test_resume_busy_waits_old_turn_then_delivers(env, monkeypatch):
                    'content': {'type': 'text', 'text': '旧回合残响'}}})
     fake.running = False                   # 旧回合结束：prelude 有界等待返回
     pushTurnEnd(holder['client'])
-    assert waitFor(lambda: len(fake.prompts) >= 1), 'prelude 返回后应投递新消息'
+    assert waitFor(lambda: len(fake.prompts) >= 1, timeout=30), \
+        'prelude 返回后应投递新消息 (status=%s, error=%s, prompts=%r)' \
+        % (task.get('status'), task.get('error'), fake.prompts)
     pushTurnEnd(holder['client'])          # 新回合结束
     assert waitStatus(task, 'waiting'), '投递完成应回 waiting（不是 failed）'
     assert fake.prompts == [FOLLOWUP], '投的就是新消息'
