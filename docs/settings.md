@@ -26,7 +26,7 @@
 - `GET /api/tasks/nodes` 顶层返回 `modelProbeTimeoutSec`；`POST /api/tasks/nodes/<node>/probe` 接受 `{models?, timeout?}`，`timeout` 覆盖本次探测并在响应 `timeoutSec` 回显。节点侧 `/api/probe-models` 的 `timeout` 参数保持兼容，范围同样限制为 5–600 秒。
 - 工作项创建前的同步预检等待 `modelProbeTimeoutSec + 5` 秒（缺省 35 秒），避免预检先于节点探测结束。
 - `/api/tasks/nodes?modelStatus=1` 的 `modelStatus` 条目保留 `reason`：`timeout` 为探测超时，`unavailable` 为非零退出、后端错误或模型不存在等明确失败，`ok` 为可用。超时错误文案含「探测超时(Ns)」，明确失败文案含「不可用」及原始原因。
-- 明确失败缓存 24 小时；超时只缓存 60 秒，过期后视为未探测，可自动补测。手动 probe 强制绕过缓存；同模型仍在排队或运行时不去重。
+- 明确失败缓存 24 小时；超时只缓存 60 秒，过期后视为未探测，可自动补测。手动 probe 强制绕过缓存；同模型仍在排队/运行时跳过重复入队（去重）。
 
 ## 联邦写（一）：成员端可写目录
 
