@@ -2,11 +2,8 @@
 """联邦任务客户端：把联邦成员 Deskport 的任务模块当作执行点。
 
 AcpClient 契约的第三个实现（KimiAcp=stdio / RemoteAcpClient=node /
-FederationTaskClient=联邦成员中枢）。与前两者不同：会话编排完全发生在
-对端（对端自管 node/回退/stdio），本实现只做「代理镜像」——
-把对端任务事件翻译成 ACP update 喂回本机任务卡，把本机审批转发给对端。
-
-监督面语义：本机任务卡是对端任务的代理视图；对端中枢照常自监督。
+FederationTaskClient=联邦成员中枢）。会话编排发生在对端，本实现把对端
+任务事件翻译成 ACP update 喂回本机任务卡，把本机审批转发给对端。
 """
 import json
 import logging
@@ -84,31 +81,38 @@ def nodesList():
             name = task_node.federationNodeName(member['name'], info['name'])
             cacheNodeInfo(name, info)
             entry(name, 'federation', 'federation-agent', info, member['name'])
-    return jsonify({'nodes': nodes})
+    return jsonify({'nodes': nodes,
+                    'modelProbeTimeoutSec': config.getModelProbeTimeoutSec()})
 
 
 @blueprint.route('/api/tasks/nodes/<path:name>/probe', methods=['POST'])
 def nodeProbe(name):
-    """R4-10 手动触发模型可用性探测（models 缺省 = 该执行点声明全部）。
-
-    R5-4：自动探测默认关闭（config.modelProbe=false），只有显式调用本
-    路由才花 token。响应只回本次排队的清单 {node, queued, models}，
+    """手动触发模型探测；timeout 可覆盖本次超时，响应回显生效值。
     全量状态随后从 /api/tasks/nodes?modelStatus=1 读取。
     """
     from modules.model_availability import probeNodeModels
     data = request.get_json(force=True, silent=True) or {}
     models = data.get('models')
-    if models is not None and (not isinstance(models, list)
-                               or len(models) > 200
+    if models is not None and (not isinstance(models, list) or len(models) > 200
                                or any(not isinstance(m, str) for m in models)):
         return jsonify({'error': 'models 必须是字符串数组且不超过 200 项'}), 400
-    status, payload = probeNodeModels(name, models)
+    timeoutSec = data.get('timeout')
+    if timeoutSec is not None:
+        try:
+            timeoutSec = config.normalizeModelProbeTimeoutSec(timeoutSec)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+    status, payload = probeNodeModels(name, models, timeoutSec=timeoutSec)
     payload = payload or {}
+    effectiveTimeout = (timeoutSec or payload.get('timeoutSec')
+                        or config.getModelProbeTimeoutSec())
     if task_node.isFederationNode(name):
+        if 200 <= status < 300:
+            payload['timeoutSec'] = int(effectiveTimeout)
         return jsonify(payload), status
-    return jsonify({'node': name,
-                    'queued': int(payload.get('queued') or 0),
-                    'models': payload.get('models') or []}), status
+    return jsonify({'node': name, 'queued': int(payload.get('queued') or 0),
+                    'models': payload.get('models') or [],
+                    'timeoutSec': int(effectiveTimeout)}), status
 
 
 @blueprint.route('/api/tasks/nodes/<path:name>/health')

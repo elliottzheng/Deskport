@@ -140,7 +140,19 @@ def test_composite_health_and_probe_proxy_to_internal_node(env):
     assert probe.status_code == 200 and probe.get_json()['queued'] == 1
     assert any(c['path'] == '/api/tasks/nodes/codexmu/health' for c in env.calls)
     call = next(c for c in env.calls if c['path'].endswith('/codexmu/probe'))
-    assert call['method'] == 'POST' and call['payload'] == {'models': ['m-fast']}
+    assert call['method'] == 'POST' and call['payload'] == {'models': ['m-fast'], 'timeout': 30}
+
+
+def test_composite_default_cwd_and_probe_timeout(env):
+    resp = create(env, {'prompt': 'x', 'node': 'XMU/codexmu'})
+    assert resp.status_code == 202, resp.get_json()
+    task = resp.get_json()['task']
+    assert task['cwd'] == '/srv/app'
+    with env.repo.lock:
+        assert env.repo.get(task['id'])['cwdSource'] == 'node-default'
+    probe = env.client.post('/api/tasks/nodes/XMU/codexmu/probe', headers=H,
+                            json={'models': ['m-fast'], 'timeout': 75})
+    assert probe.status_code == 200 and probe.get_json()['timeoutSec'] == 75
 
 
 def test_composite_unknown_member_or_node_is_404_with_hints(env):
@@ -168,7 +180,7 @@ def test_create_validates_member_node_model_effort_and_cwd(env):
     missing = create(env, {'prompt': 'x', 'node': 'XMU/missing', 'cwd': '/srv/app'})
     assert missing.status_code == 400 and 'XMU/codexmu' in missing.get_json()['nodes']
     no_cwd = create(env, {'prompt': 'x', 'node': 'XMU/codexmu'})
-    assert no_cwd.status_code == 400 and 'cwd' in no_cwd.get_json()['error']
+    assert no_cwd.status_code == 202 and no_cwd.get_json()['task']['cwd'] == '/srv/app'
     bad_model = create(env, {'prompt': 'x', 'node': 'XMU/codexmu',
                              'cwd': '/srv/app', 'model': 'nope'})
     assert bad_model.status_code == 400 and bad_model.get_json()['models'] == NODE['models']

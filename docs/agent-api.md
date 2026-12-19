@@ -175,7 +175,7 @@ POST /api/agent/share           (scope=share, multipart/form-data)
   prompt   ≤4000 字；空且有文件 → 服务端补一句最小说明
   taskId   可选；给了 = 接到这个任务（追加一条消息）
   node     可选；缺省 local；也可填 agent node 或联邦成员
-  cwd      可选；远端执行点必填（该机器上的工作目录）
+  cwd      可选；远端留空采用该执行点上报的 defaultCwd，没有则 400
   model    可选；建新任务时的模型（须在该执行点的 models 里）
   mode     可选 default|auto（缺省 default = 逐项审批）
   title    可选；建新任务时的标题（≤40 字；留空按 prompt 自动生成）
@@ -204,7 +204,8 @@ POST /api/agent/share           (scope=share, multipart/form-data)
   暂存区只作中转（投递成功后删除）。通道按执行点类型：agent node 经它
   配置的 SSH 主机走 SFTP；联邦成员经成员的文件写端点（中枢
   `remotes[].filesWrite` 与成员端 `federationRoots` 都要开）。任一文件
-  投递失败 → 任务不建、已投部分清掉；远端执行点没配 `cwd` → 400；
+  投递失败 → 任务不建、已投部分清掉；远端执行点既没传 `cwd`、也没上报
+  `defaultCwd` → 400；
 - **远端投递需要 `upload_remote`**：执行点不是 `local` 时，令牌还须带
   `upload_remote`，否则 `403 {"error": "向远端执行点投递附件需要
   upload_remote 权限", "need": "upload_remote"}`（`full` 视为含该 scope；
@@ -430,7 +431,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/tasks | 任务列表 + `running`/`queued` 计数（全局实数）、`limit`（缺省上限）与 `nodes[]`（各执行点 `{name, running, limit}`，按执行点计数） |
-| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`，`cwd` 缺省任务目录；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
+| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`；本机 `cwd` 缺省任务目录，远端缺省采用节点 `defaultCwd`；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
 | GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`effort`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
 | PATCH | /api/tasks/<id> | 改名 `{title}`（网页会话与令牌均可；令牌只能改它建的或绑主管名下的）→ `{ok, title, titleSource, task}` |
 | GET | /api/tasks/<id>/events?after=N | 增量事件（`since` 等价接受） |
@@ -442,14 +443,14 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/tasks/<id>/answer | 主管答复下属提问 `{requestId, text}`（批次 L L2）：审批按「允许」放行 + 答复以 steer 立即投递。主管令牌只许答复 `task.lead` 是自己的任务；网页会话均可；requestId 对不上当前挂起的审批 → 409 |
 | POST | /api/tasks/<id>/mode | 切换批准模式 |
 | POST | /api/tasks/<id>/cancel · /close | 停止当前轮 / 结束会话（均返回 `status`） |
-| GET | /api/tasks/nodes | 执行点列表，含本机/agent node/联邦成员，以及可达联邦成员的内部复合节点 `成员/节点`；字段含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`，`?modelStatus=1` 另带 `modelStatus`/`usableModels` |
-| POST | /api/tasks/nodes/<node>/probe | 手动触发模型可用性探测 `{models?: [...]}`（缺省=全部声明模型），立即入队后台探测 |
+| GET | /api/tasks/nodes | 执行点列表，含本机/agent node/联邦成员，以及可达联邦成员的内部复合节点 `成员/节点`；字段含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`，顶层 `modelProbeTimeoutSec` 回显生效超时；`?modelStatus=1` 另带 `modelStatus`/`usableModels` |
+| POST | /api/tasks/nodes/<node>/probe | 手动触发模型可用性探测 `{models?: [...], timeout?: 5–600}`（缺省=全部声明模型、超时取配置），立即入队后台探测；响应 `{node, queued, models, timeoutSec}` |
 | POST | /api/tasks/files | 上传文件 → 返回本机路径（塞进 paths 用） |
 | GET | /api/tasks/kimi-sessions?cwd= | 已存在的 Kimi CLI 会话（接手候选，按最近更新排序） |
 | GET | /api/tasks/<id>/event/<seq> | 单条事件（按 seq 从流水里取，`assistant_chunk` 不返回；流式参数后到的 `tool.args` 按补丁行还原） |
 | GET | /api/tasks/<id>/log | 全量流水 jsonl（`application/x-ndjson`；`?download=1` 作为附件下载；无日志 404）。流式参数后到（真实 Kimi 形状）时会混入**不带 `seq`** 的 `tool_args_patch` 补丁行：`{"type":"tool_args_patch","targetSeq":<被补事件的 seq>,"args":...,"truncated":...,"at":...}`——它不是事件、不占序号，按 `targetSeq` 应用到对应 `tool` 事件（同目标多次补丁以最后一次为准）；`/events` 与 `/event/<seq>` 返回的已是应用后的形状，`/log` 原样透出，自建解析方按 `type` 跳过即可 |
 | GET | /api/tasks/<id>/download?path= | 取工作区里的结果文件（相对 `workspace` 解析；越界 403、不存在 404） |
-| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, implSessionFrom?, verifySessionFrom?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验；`implModel`/`verifyModel` 须命中执行点模型声明，并在创建 worktree 前做同步可用性预检：缓存已知不可用直接 400，未探测只探测当前模型并在 35 秒内等待结果，超时 400；旧节点探测端点 404/405，以及 local 且 `localAgentNodePort=0`、错误为“本机执行点未启用”的 503，按无探测通道兼容分支放行） → 201 `{workItem}`。`implSessionFrom`/`verifySessionFrom` 显式指定前序工作项，默认 fork 复用；来源不可用或不兼容时回落新会话并写 history。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。返工后交付提交必须较上次前进；验收目标与上次集成失败提交相同时，平台不自动重复集成，转主管判断。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
+| POST | /api/workitems | 建工作项派开发活（平台建 worktree/分支+实施任务；足迹相交进 queued）。入参 `{projectId, specPath 或 specText, implModel, verifyModel≠implModel, implEffort?, verifyEffort?, implSessionFrom?, verifySessionFrom?, footprint[]必填, title?, maxAttempts?, forceParallel?}`（effort 按各自模型 `support_efforts` 校验；`implModel`/`verifyModel` 须命中执行点模型声明，并在创建 worktree 前做同步可用性预检：缓存已知不可用直接 400，未探测只探测当前模型并在 `modelProbeTimeoutSec + 5` 秒内等待结果（缺省 35 秒），超时 400；旧节点探测端点 404/405，以及 local 且 `localAgentNodePort=0`、错误为“本机执行点未启用”的 503，按无探测通道兼容分支放行） → 201 `{workItem}`。`implSessionFrom`/`verifySessionFrom` 显式指定前序工作项，默认 fork 复用；来源不可用或不兼容时回落新会话并写 history。验收目标以实施工作树当前 HEAD（同步 main 后的 HEAD）为准；`submit_result.commit` 必须是 HEAD 的祖先，否则暂停交主管核对。返工后交付提交必须较上次前进；验收目标与上次集成失败提交相同时，平台不自动重复集成，转主管判断。**规格归属（批次 G3）**：`specPath` 必须是绝对路径且在 `projectId` 对应仓库内，否则 400（相对路径的服务端 CWD 不可预期，曾把规格派错仓库）；仓库外规格用 `specText` 传全文。项目 id 不存在 → 404 且响应带 `availableProjects`（id/name/repoPath） |
 | GET | /api/workitems/session-suggestions | 会话复用建议 `{suggestions[]}`；查询 `projectId` 必填，`kind=impl|verify`，可选 `model/effort/limit`。只推荐同项目、同执行点、已集成且会话可用的来源，不自动复用。 |
 | GET | /api/workitems | 工作项列表 `{workItems, count, byState}`（主管令牌只返自己的） |
 | GET | /api/workitems/<id> | 工作项详情：brief（含 `implModel`/`implEffort`/`verifyModel`/`verifyEffort`/会话来源）+ 名下任务（含 `effort`）+ 集成日志尾部。`integration` 含 `gates/tests`（pass/fail/timeout/not-run）与 `failureStep/failureSummary`。 |
@@ -469,13 +470,15 @@ DELETE /api/agent/ssh/sessions/<sid>
 - `node`（执行点，缺省 `"local"`）= 去哪台机器跑：`local` 是本机 Kimi
   （agent node 托管，web 重启可接手）；其它值见 `GET /api/tasks/nodes`
   （agent node 或联邦成员，不存在 → 400 并附 `nodes` 提示）；
-- `cwd`（执行目录，缺省 = Deskport 分配的任务目录）：本机必须是绝对路径、
-  存在、是目录且在 `config.workDirs` / `fallbackDir` 之下；非本机是该机器
-  上已存在的目录（必填，由对端校验存在性）。**非本机还要过平台语法关与
-  允许根关**（见下两条）。
-  网页任务表单（`/app?view=tasks`）在执行点选「本机」时也有「工作目录」输入框，
-  留空即任务目录（此时请求不带 `cwd` 键）；输入框的占位符与候选取自
-  `GET /api/ai/config` 的 `workDirs`，提示里列出这些根目录。两者的细节见下节；
+- `cwd`（执行目录）：本机必须是绝对路径、存在、是目录且在
+  `config.workDirs` / `fallbackDir` 之下，留空 = Deskport 分配的任务目录；
+  非本机显式传的目录优先，留空采用该执行点 `/health` 上报的 `defaultCwd`，
+  两者都没有才返回 400。采用缺省值后仍要过长度、平台语法与允许根关，
+  目录存在性由对端校验。任务记录、创建事件与响应里的 `cwd` 都是实际采用值，
+  创建事件另带 `cwdSource=explicit|node-default|workspace`。
+  网页任务表单（`/app?view=tasks`）的本机「工作目录」逻辑不变；远端输入框
+  留空会显示「使用执行点缺省目录」并直接提交 `defaultCwd`。本机输入框的
+  占位符与候选取自 `GET /api/ai/config` 的 `workDirs`；
 - **cwd 的平台语法（批次 NODE-OS）**：派活前按执行点自报的 `os` 校验 cwd
   语法——`os == "windows"` 时 cwd 必须是盘符绝对路径（`C:\work`）或 UNC
   （`\\server\share\work`）；`os` 为 `linux` / `darwin` 时必须以 `/` 开头；
@@ -502,7 +505,8 @@ DELETE /api/agent/ssh/sessions/<sid>
   自报、联邦成员取它自己 `/api/tasks/nodes` 的 local 条目、本机取本机声明；
   取不到 = `""` 未知）、`shells`（该平台可用 shell，第一项为默认；如本机
   Windows `["bash","powershell","pwsh"]`、Linux `["bash","sh"]`）、
-  `defaultCwd`（可选，该节点的建议目录，拿不到就不给；UI 占位符用）与
+  `defaultCwd`（可选，该节点的缺省工作目录，拿不到就不给；远端建任务与
+  UI 占位/缺省提交共用）与
   `cwdRoots`（允许根清单，空数组 = 未知，见上条）。
   `os` 只是**声明**，不据此放宽任何权限——用途有四：派活前校验 cwd
   平台语法、派活前校验 cwd 是否越界（cwdRoots）、往该点投附件时按目标
@@ -555,18 +559,25 @@ DELETE /api/agent/ssh/sessions/<sid>
   的清单与默认模型取成员内部节点声明；
 - **模型可用性（R4-10，R5-4 反转）**：默认**零自动探测**（config
   `modelProbe: true` 才恢复，由 web 把 defaultModel + 近 7 天任务用过的
-  推给各执行点）。手动探测 `POST /api/tasks/nodes/<node>/probe`
-  `{models?: [...]}` → 只回 `{node, queued, models}`（本次排队的清单）；
-  node 侧后台 ≤2 并发跑（`kimi -p ok --model`，30s 超时），结果缓存 24h。
-  `GET /api/tasks/nodes` 默认不带探测字段；`?modelStatus=1` 才带
-  `modelStatus`（只列已探测的，`{<model>: {usable, checkedAt, error}}`）
-  与 `usableModels`。建任务时**指定的** model 已知 usable=false →
-  400 附 `usableModels`；没探测过的照常放行。建工作项时另有同步预检：
-  `implModel`/`verifyModel` 任一未探测会只探测该模型，35 秒内仍无结果即
-  400 并明确“探测超时”；失败响应带 `error/model/usableModels/probedModelStatus`。
+  推给各执行点）。单次探测超时取 `config.modelProbeTimeoutSec`（缺省 30，
+  合法范围 5–600 秒；非法配置回退 30），节点 `/api/probe-models` 的
+  `timeout` 参数仍兼容并限制在同一范围。手动探测
+  `POST /api/tasks/nodes/<node>/probe` `{models?: [...], timeout?: 5–600}`
+  → `{node, queued, models, timeoutSec}`；`timeout` 只覆盖本次调用，不改
+  持久配置。`GET /api/tasks/nodes` 顶层回显 `modelProbeTimeoutSec`，
+  `?modelStatus=1` 才带 `modelStatus` 与 `usableModels`。状态条目形如
+  `{usable, checkedAt, error, reason, timeoutSec?, retryAfterSec?}`：
+  `reason=timeout` 表示「探测超时(Ns)」，`reason=unavailable` 表示非零退出、
+  后端错误或模型不存在等明确失败，`reason=ok` 表示可用。明确失败缓存 24h；
+  超时只缓存 60 秒，过期后按未探测处理，可自动补测或手动强制探测（手动
+  强制绕过缓存；同模型仍在排队/运行时按既有规则去重）。建任务时指定的
+  model 已知 false → 400，文案与 `probedModelStatus` 保留 timeout/unavailable
+  区别；没探测过的照常放行。建工作项时另有同步预检：未探测只探当前模型，
+  总等待 = `modelProbeTimeoutSec + 5` 秒（缺省 35），仍无结果即 400 并明确
+  “探测超时(Ns)”；失败响应带 `error/model/usableModels/probedModelStatus`。
   local 且 `localAgentNodePort=0`、探测返回“本机执行点未启用”503 时按
-  “无探测通道”兼容分支放行，与 404/405 同类；这不是把未知状态当可用，
-  其它 503、连接失败和超时仍返回 400。
+  “无探测通道”兼容分支放行，与 404/405 同类；其它 503、连接失败和超时仍
+  返回 400。
 - **敏感值不进事件流（R5-2）**：`tool` / `tool_result` / `assistant` /
   `permission_request` 事件（含 /log 的 jsonl 流水与 full 全文）写入前，
   中枢已知的明文令牌（remotes[].token、agentNodes[].token、federationToken、
@@ -750,8 +761,8 @@ DELETE /api/agent/ssh/sessions/<sid>
 - `workspace`：Deskport 造的任务目录（`<fallbackDir>/_agent_tasks/<时间-摘要-id>`）。
   日志、`inputs/` 副本、`resultFiles`、close 清理**只认它**；
 - `cwd`：执行进程的工作目录。本机可传绝对目录，让执行方直接在项目里
-  干活；不传 = `workspace`。非本机的 `cwd` 是该机器上的目录（必填），
-  `workspace` 仍是本机任务卡目录。
+  干活；不传 = `workspace`。非本机显式目录优先，留空采用节点
+  `defaultCwd`；`workspace` 仍是本机任务卡目录。
 
 本机 `cwd` 的校验：绝对值、存在、是目录、且在 `config.workDirs` 或
 `config.fallbackDir` 之下；任一条不满足 → 400，**不建任务**（不让它变成
