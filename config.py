@@ -19,8 +19,12 @@ import time
 from urllib.parse import urlparse
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
+MODEL_PROBE_TIMEOUT_SEC = 30
+MODEL_PROBE_TIMEOUT_MIN_SEC = 5
+MODEL_PROBE_TIMEOUT_MAX_SEC = 600
 DEFAULTS = {'port': 6789, 'password': '', 'stateDirName': 'web-platform',
-            'inboxEnabled': False, 'brandName': 'Deskport'}
+            'inboxEnabled': False, 'brandName': 'Deskport',
+            'modelProbeTimeoutSec': MODEL_PROBE_TIMEOUT_SEC}
 
 
 def getRemotes():
@@ -221,6 +225,13 @@ def getAgentNodes():
     return out
 
 
+def setAgentNodes(nodes):
+    """写回远端执行点列表（保留其他配置键，原子写并热读生效）。"""
+    cfg = load()
+    cfg['agentNodes'] = list(nodes)
+    _save(cfg)
+
+
 def _strList(raw):
     """配置里的模型白名单：字符串数组，去空去重。"""
     if not isinstance(raw, list):
@@ -311,6 +322,35 @@ def getLocalAgentNodePort():
         return int(load().get('localAgentNodePort') or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def normalizeModelProbeTimeoutSec(value):
+    """模型探测超时（秒）：5–600 整数；非法值抛 ValueError。"""
+    if value is None:
+        return MODEL_PROBE_TIMEOUT_SEC
+    if isinstance(value, bool):
+        raise ValueError('modelProbeTimeoutSec 必须是 %d–%d 的整数'
+                         % (MODEL_PROBE_TIMEOUT_MIN_SEC, MODEL_PROBE_TIMEOUT_MAX_SEC))
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        raise ValueError('modelProbeTimeoutSec 必须是 %d–%d 的整数'
+                         % (MODEL_PROBE_TIMEOUT_MIN_SEC, MODEL_PROBE_TIMEOUT_MAX_SEC))
+    if isinstance(value, float) and value != seconds:
+        raise ValueError('modelProbeTimeoutSec 必须是 %d–%d 的整数'
+                         % (MODEL_PROBE_TIMEOUT_MIN_SEC, MODEL_PROBE_TIMEOUT_MAX_SEC))
+    if not MODEL_PROBE_TIMEOUT_MIN_SEC <= seconds <= MODEL_PROBE_TIMEOUT_MAX_SEC:
+        raise ValueError('modelProbeTimeoutSec 必须是 %d–%d 的整数'
+                         % (MODEL_PROBE_TIMEOUT_MIN_SEC, MODEL_PROBE_TIMEOUT_MAX_SEC))
+    return seconds
+
+
+def getModelProbeTimeoutSec():
+    """生效的模型探测超时（秒）；缺省/非法配置回退 30 秒。"""
+    try:
+        return normalizeModelProbeTimeoutSec(load().get('modelProbeTimeoutSec'))
+    except ValueError:
+        return MODEL_PROBE_TIMEOUT_SEC
 
 
 def getTaskPermissionTimeoutSec():

@@ -544,6 +544,7 @@
                         </label>
                         <input v-if="!isLocalRun" class="input task-remote-cwd" v-model.trim="remoteCwd"
                                spellcheck="false" :placeholder="remoteCwdPlaceholder">
+                        <span class="task-hint task-cwd-hint" v-if="!isLocalRun">{{ remoteCwdHint }}</span>
                         <template v-if="isLocalRun">
                             <label class="task-mode" for="task-local-cwd">工作目录</label>
                             <input id="task-local-cwd" class="input task-local-cwd" v-model.trim="localCwd"
@@ -568,7 +569,7 @@
                         <span class="task-hint">{{ isLocalRun
                             ? '在独立工作区执行；输入文件复制一份，不改原件。'
                             : '在所选节点的远端目录执行；直接使用远端已有文件。' }}</span>
-                        <button type="button" class="btn btn-primary cmd-start-btn" :disabled="busy || !prompt || (!isLocalRun && !remoteCwd)" @click="create">
+                        <button type="button" class="btn btn-primary cmd-start-btn" :disabled="busy || !prompt || (!isLocalRun && !effectiveRemoteCwd)" @click="create">
                             {{ busy ? '创建中…' : '开始任务' }}
                         </button>
                     </div>

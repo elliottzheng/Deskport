@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 from acp_session import PROTOCOL_VERSION, discoverModels, listKimiSessions
-from model_probe import MAX_QUEUE_MODELS, PROBE_TIMEOUT_SEC
+from model_probe import (MAX_QUEUE_MODELS, PROBE_TIMEOUT_SEC,
+                         PROBE_TIMEOUT_MIN_SEC, PROBE_TIMEOUT_MAX_SEC)
 from node_platform import cwdRoots, defaultCwd, nodeOs, nodeShells
 
 _MANAGER = None
@@ -283,8 +284,13 @@ class Handler(BaseHTTPRequestHandler):
             effort = str(data.get('effort') or '').strip()
             resume = str(data.get('sessionId') or '').strip() or None
             kimiSessionId = str(data.get('kimiSessionId') or '').strip()
-            fork = data.get('fork', True)
-            fork = fork is not False and str(fork).lower() != 'false'
+            # 默认 fork 只用于首次接手 kimiSessionId；只带 sessionId 的
+            # resume/自动接续默认 load 当前会话，不复制（除非显式传 fork）
+            forkRaw = data.get('fork')
+            if forkRaw is None:
+                fork = bool(kimiSessionId) and not resume
+            else:
+                fork = forkRaw is not False and str(forkRaw).lower() != 'false'
             try:
                 handle = _MANAGER.create(cwd, mode, title, resume, model,
                                          kimi_session_id=kimiSessionId,
@@ -308,8 +314,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {'error': 'models 必须是字符串数组'
                                                  '且不超过 %d 项' % MAX_QUEUE_MODELS})
             try:
-                timeout = max(5, min(int(data.get('timeout')
-                                      or PROBE_TIMEOUT_SEC), 600))
+                timeout = max(PROBE_TIMEOUT_MIN_SEC,
+                              min(int(data.get('timeout') or PROBE_TIMEOUT_SEC),
+                                  PROBE_TIMEOUT_MAX_SEC))
             except (TypeError, ValueError):
                 timeout = PROBE_TIMEOUT_SEC
             target = [m.strip() for m in models or discoverModels()['models']]
@@ -317,7 +324,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(503, {'error': '探测组件未初始化'})
             queuedModels = _PROBER.probe(target, force=True, timeout=timeout)
             return self._json(200, {'queued': len(queuedModels),
-                                    'models': queuedModels})
+                                    'models': queuedModels,
+                                    'timeoutSec': timeout})
         sid = self._sid()
         if path.endswith('/mcp'):
             # 提交面（下沉）：执行方的 submit_result 落在本机 front，再代理到

@@ -20,6 +20,27 @@ def isLocal(node):
     return not name or name == LOCAL
 
 
+def federationNodeParts(value):
+    """复合执行点 `<成员>/<成员内节点>` → (成员, 节点)；单段名返回 None。
+
+    成员可为 remotes[].id 或 name，解析与校验由 tasks_federation 统一完成。
+    含斜杠但任意一侧为空仍返回 parts，调用方必须按未知节点报错。
+    """
+    name = normalize(value)
+    if '/' not in name:
+        return None
+    member, target = name.split('/', 1)
+    return member.strip(), target.strip()
+
+
+def isFederationNode(value):
+    return federationNodeParts(value) is not None
+
+
+def federationNodeName(member, node):
+    return '%s/%s' % (str(member or '').strip(), str(node or '').strip())
+
+
 def of(task):
     """任务的执行点：新记录直读 node；旧记录没有 node 时按 local 兜底。"""
     return normalize((task or {}).get('node'))

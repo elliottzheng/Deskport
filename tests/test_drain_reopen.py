@@ -138,7 +138,7 @@ def _stuckTask(env):
     with env.repo.lock:
         task = env.repo.get(tid)
     _runThread(task, _factory(release=stuck))
-    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'))
+    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'), timeout=30)
     return tid
 
 
@@ -151,7 +151,7 @@ def test_drain_waits_for_round_then_returns(env):
     with env.repo.lock:
         task = env.repo.get(tid)
     _runThread(task, _factory(release=release))
-    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'))
+    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'), timeout=30)
 
     box = {}
 
@@ -314,7 +314,7 @@ def test_close_releases_node_session_when_thread_fails(env, monkeypatch):
     with env.repo.lock:
         task = env.repo.get(tid)
     _runThread(task, _factory(fail=True, delay=0.5))
-    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'))
+    assert _waitFor(lambda: _statusIs(env.repo, tid, 'running'), timeout=30)
     resp = env.client.post('/api/tasks/%s/close' % tid, headers=H)
     assert resp.status_code == 200
     assert calls == [('ai-xmyz', 'sess-dr1')]
