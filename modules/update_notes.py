@@ -51,22 +51,41 @@ URGENCY_LABELS = {
 
 # ---------------------------------------------------------------- 摘要
 
+def summaryBinding(summary, build=None):
+    """摘要声明 build 与当前构建的关系；build 缺失/不一致都算过期。"""
+    current = str(meta.BUILD if build is None else build or '').strip()
+    declared = str((summary or {}).get('build') or '').strip()
+    reason = ''
+    if not declared:
+        reason = 'update-summary.json 未绑定 build（摘要可能属于旧构建）'
+    elif declared != current:
+        reason = 'update-summary.json build=%s 与当前构建 %s 不一致' % (declared, current)
+    return {'build': current, 'summaryBuild': declared,
+            'summaryStale': bool(reason), 'summaryReason': reason}
+
+
 def currentSummary(baseDir=None):
-    """本机安装目录里的 update-summary.json（= 当前版本带什么）。
-    老版本没有这个文件 → {} —— 如实反映「没有摘要信息」，不编造。"""
+    """本机更新摘要；build 取当前运行构建，summaryBuild 保留文件原声明。"""
     path = os.path.join(baseDir or meta.BASE_DIR, 'update-summary.json')
     try:
         with io.open(path, encoding='utf-8') as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
+        summary = data if isinstance(data, dict) else {}
     except (OSError, ValueError):
-        return {}
+        summary = {}
+    summary = dict(summary)
+    summary.update(summaryBinding(summary))
+    return summary
 
 
 def validate(summary):
     """部署门禁与打包前的同一把尺子；返回错误文本，'' = 合格。"""
     if not isinstance(summary, dict):
         return '必须是 JSON 对象'
+    bound = summary.get('build')
+    if bound is not None and (not isinstance(bound, str) or len(bound) > 100
+                              or (bound and not bound.strip())):
+        return 'build 必须是长度 ≤100 的字符串（省略或空字符串兼容旧格式）'
     title = str(summary.get('title') or '').strip()
     if len(title) < 4:
         return '缺 title（或太短，≥4 字）'

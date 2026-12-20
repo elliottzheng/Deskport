@@ -14,6 +14,7 @@
   - 我的权限：只读卡片，显示当前主体（人 / 智能体 / 设备 / 联邦成员）、生效的规则表（`动作 @ 资源` + 来源）与 6 条固定示例判定（✓/✗，禁用的灰字写 `deny`）。三态与「联邦可写目录」同款：加载中 / 加载失败都只说「没加载出来」，**绝不在没拿到数据时下"你什么都没有权限"的结论**。详见下面「我的权限（只读）」一节。
   - 上传目标：内置「手机上传」（= `phoneUploadDir`，只读、不可删）+ 自定义目标增删改。自定义目标可改显示名与目录，`id` 由服务端生成、编辑时保持不变（App 已保存的目标不会失效）；保存即全量替换自定义列表。
   - 多机联邦：本机联邦令牌（留空 = 关闭联邦，别的机器再也进不来）+ 远端列表（id / 名称 / 地址 / 对方联邦令牌 / 接收策略：`terminal` 合并终端会话、`files` 只读浏览成员文件、`filesWrite` 允许写成员文件、`apps` 外接应用白名单）。每台远端卡片上有一个「只读 / 可写 / 未接文件」标识，`filesWrite` 的勾选框在 `files` 未勾选时禁用。
+  - 联邦更新：本机作为成员的接收开关与自拉源；作为中枢时显示摘要过期警告、成员构建/摘要差异、更新开关与内部执行点健康摘要。可单台推送，也可「推送到全部可达成员」并查看逐台成功、失败、跳过原因；成员忙时沿用等待空闲语义。详见 [federation-update.md](federation-update.md)。
   - 联邦可写目录：成员端写根白名单（见下节），可增删；列表为空时页面明确写出「带 `X-Deskport-From` 的联邦转发写请求一律 403」，加载中/加载失败时只说「没加载出来」，绝不下"一律拒绝"的安全结论。
   - 给外部智能体：只读卡片，显示 `http://<当前地址>/api/agent/handbook` 与复制按钮。这条 URL 是**公开**的接入手册（无需令牌，令牌另行发放）；`config.handbookEnabled=false` 时该端点连同公开工具箱 `GET /api/agent/tools`（手册「工具箱」一节指向的客户端/驱动下载地址）一起 404，卡片仍显示地址但不保证可用。
 
@@ -59,6 +60,8 @@
 | POST | `/api/settings/federation/token` | `{token}` | `{ok, token}`；空串即关闭联邦 |
 | POST | `/api/settings/federation/remotes` | `{remotes: [{id, name, base, token?, terminal?, files?, filesWrite?, apps?, maxRunning?}]}` | `{ok, remotes[], machines[]}`；`maxRunning`（批次 P）= 该执行点的并发 running 上限，整数 ≥0，`0`=不限，缺省继承 `taskMaxRunning` |
 | POST | `/api/settings/federation/roots` | `{roots: ["E:\\共享\\给中枢"]}` | `{ok, roots[], maxRoots}`；数组即全量替换，`[]` = 联邦转发写一律 403 |
+| GET | `/api/settings/federation/update-status[?id=]` | — | `{hubBuild, hubUpdate, hubUpdateStale, hubUpdateReason, members[]}`；成员行含 `delta`/`nodes`，详情含 `status` |
+| POST | `/api/settings/federation/update-all` | `{}` 或 `{ids: [...]}` | `{build, results[], skipped[], hubUpdateStale, hubUpdateReason}`；逐台失败不阻断 |
 | GET | `/api/settings/devices` | — | `{devices: [{id, name, scopes, createdAt, lastUsedAt, lastIp}]}` |
 | POST | `/api/settings/devices/revoke` | `{id}` | `{ok: true, devices[]}`；不存在 404 |
 | GET | `/api/settings/agent-tokens` | — | `{tokens: [{id, name, scopes, createdAt}]}`；绝不含 hash 或明文 |

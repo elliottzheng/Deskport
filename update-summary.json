@@ -1,15 +1,16 @@
 {
-  "title": "修复节点重启后会话恢复与陈旧审批错误",
-  "urgency": "critical",
-  "restart": "full",
-  "summary": "修复 ai-xmyz 多个工作项在 Deskport 重启后连续失败的问题。节点 front 在归档会话上尊重 hub 请求的 fork，不再强制 session/load 导致 60 秒超时；hub 忽略陈旧审批 404，并在 SSE 收到 404/409 终止状态时停止无限重连。需重启 web 与 ai-xmyz agent node front；worker 不重启。",
+  "build": "",
+  "title": "联邦更新摘要绑定构建并支持批量推送",
+  "urgency": "normal",
+  "restart": "web-only",
+  "summary": "更新摘要随部署绑定目标构建号，中枢看板明确提示缺失或过期摘要；新增推送到全部可达成员、逐台结果与成员内部执行点健康展示。仓库中的 build 留空，由 deploy.ps1 写入安装目录；成员忙时仍按现有规则等待空闲。",
   "changes": [
-    "agent_node/node_front.py：resume 归档会话时保留 fork 请求",
-    "modules/agent_nodes.py：陈旧审批 404 不写任务错误",
-    "modules/agent_nodes.py：SSE 404/409 停止重连",
-    "tests/test_node_resume_fork.py：fork、陈旧审批、终止重连回归",
-    "agent_node/README.md：更新重启续接语义",
-    "tools/structure_data.py：同步 agent_nodes 行数预算"
+    "modules/update_notes.py：摘要构建绑定与三态过期判定",
+    "modules/fed_update.py：批量推送、成员节点看板与构建差异",
+    "deploy.ps1：部署时把目标构建号写入 update-summary.json",
+    "tools/check_update_summary.py：校验 build 并兼容旧格式",
+    "frontend/assets/js/settings-federation.js：过期警告、批量推送与结果展示",
+    "tests：覆盖 build 三态、批量推送、看板降级与前端展示"
   ],
   "commits": []
 }
