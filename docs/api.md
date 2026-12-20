@@ -63,6 +63,23 @@ psutil 实时快照。无参数。
 - `interfaces`：全部网卡的 IPv4；`169.*` 链路本地地址 `linkLocal` 为 `true`，前端降序展示且置灰。
 - `memory.*` 单位字节；`uptimeSeconds` 基于进程启动时缓存的 `psutil.boot_time()`。
 
+### `GET /api/version`
+
+版本与运行状态。无参数。响应在原有字段基础上增加代码版本字段：
+
+| 字段 | 说明 |
+|---|---|
+| `build` | 非 git 部署取部署时间戳；git 仓库取短 HEAD（dirty 时追加启动时间戳），用于静态资源 `?v=__BUILD__` 与发布序号 |
+| `commit` | git 完整 HEAD hash；非 git 部署读取 `.deploy-version`，旧格式没有则为 `""` |
+| `codeRev` | 跨实例代码版本：干净时为 `commit`，dirty 时为 `<commit>-dirty`；未知时为 `""` |
+| `dirty` | 工作树是否有未提交改动；旧部署按 `false` |
+
+`startedAt`、`uptimeSeconds`、`python`、`proto`、`daemons` 保持原有含义。
+
+### `GET /api/diagnostics`
+
+诊断快照同样返回 `build` / `commit` / `codeRev` / `dirty`，其余字段保持原样。
+
 ### `POST /api/system/drain`
 
 部署排空（批次 DR）：`deploy.ps1` 同步代码前调用——中枢停止接受新的一轮开始（新消息/新任务照常排队，不拒绝），等在飞回合自然结束或超时。超时也放行部署，仍在跑的任务标记 `pausedBy='restart'`（web 重启后由批次 L3 自动续接）。

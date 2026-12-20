@@ -12,7 +12,17 @@
         return node && node.health ? node.health : '健康未知';
     }
     function deltaText(delta) {
-        if (!delta || !delta.memberBuild) { return '构建未知'; }
+        if (!delta) { return '版本未知'; }
+        const byCode = delta.compareBy === 'codeRev'
+            || (delta.compareBy !== 'build' && delta.hubCodeRev && delta.memberCodeRev);
+        if (byCode) {
+            const codeMatch = delta.codeRevMatch === true
+                || (delta.codeRevMatch == null && delta.hubCodeRev === delta.memberCodeRev);
+            if (!codeMatch) { return '代码版本不同，需更新'; }
+            if (!delta.summaryMatch) { return '同代码（摘要不同）'; }
+            return delta.buildMatch ? '同代码' : '同代码（构建戳不同）';
+        }
+        if (!delta.memberBuild || !delta.hubBuild) { return '构建未知'; }
         if (!delta.buildMatch) { return '需更新：' + delta.memberBuild + ' → ' + delta.hubBuild; }
         if (!delta.summaryMatch) { return '构建一致，摘要不同'; }
         return '构建与摘要一致';
@@ -38,6 +48,9 @@
                     fedAllowAll: false,
                     allowAllBusy: false,
                     fedHubBuild: '',
+                    fedHubCommit: '',
+                    fedHubCodeRev: '',
+                    fedHubDirty: false,
                     fedBuilds: {},
                     fedUpdating: {},
                     fedUpdateMsg: {},
@@ -243,6 +256,9 @@
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok) { return; }
                     this.fedHubBuild = d.build || '';
+                    this.fedHubCommit = d.commit || '';
+                    this.fedHubCodeRev = d.codeRev || '';
+                    this.fedHubDirty = d.dirty === true;
                     this.updEnabled = d.enabled === true;
                 } catch (err) { /* 看板信息，失败不影响其它设置 */ }
             },
@@ -252,6 +268,9 @@
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok) { return; }
                     this.fedHubBuild = d.hubBuild || this.fedHubBuild;
+                    this.fedHubCommit = d.hubCommit || this.fedHubCommit;
+                    this.fedHubCodeRev = d.hubCodeRev || this.fedHubCodeRev;
+                    this.fedHubDirty = d.hubDirty === true;
                     this.fedUpdateStale = d.hubUpdateStale === true;
                     this.fedUpdateReason = d.hubUpdateReason || '';
                     this.fedUpdateInfo = d.hubUpdate && d.hubUpdate.title ? d.hubUpdate : null;
@@ -283,6 +302,17 @@
                 const m = this.fedBuilds[r.id];
                 return m && m.build ? m.build : '';
             },
+            remoteCodeRev(r) {
+                const m = this.fedBuilds[r.id];
+                if (!m) { return ''; }
+                if (m.codeRev) { return m.codeRev; }
+                const commit = m.commit || '';
+                return commit ? commit + (m.dirty === true ? '-dirty' : '') : '';
+            },
+            shortCodeRev(rev) {
+                const text = String(rev || '');
+                return text.length > 16 ? text.slice(0, 12) + '…' : text;
+            },
             remoteNodes(r) {
                 const m = this.fedBuilds[r.id];
                 return m && Array.isArray(m.nodes) ? m.nodes : [];
@@ -303,16 +333,35 @@
                 if (!m) { return ''; }
                 if (m.error) { return m.error; }
                 if (m.enabled === false) { return '对方没开联邦更新（那台机器的设置页里打开）'; }
-                if (m.build && this.fedHubBuild && m.build === this.fedHubBuild) {
-                    return m.delta && !m.delta.summaryMatch ? '构建一致，摘要不同' : '与本机一致';
+                if (m.relationLabel) {
+                    if (m.relation === 'same' && m.delta && !m.delta.summaryMatch) {
+                        return '同代码（摘要不同）';
+                    }
+                    return m.relationLabel;
                 }
-                return m.build ? '落后本机' : '';
+                const hubRev = this.fedHubCodeRev || this.fedHubCommit || '';
+                const rev = this.remoteCodeRev(r);
+                if (hubRev && rev) {
+                    if (hubRev !== rev) { return '代码版本不同'; }
+                    if (m.delta && !m.delta.summaryMatch) { return '同代码（摘要不同）'; }
+                    return m.build && this.fedHubBuild && m.build !== this.fedHubBuild
+                        ? '同代码（构建戳不同）' : '同代码';
+                }
+                if (m.build && this.fedHubBuild) {
+                    if (m.build !== this.fedHubBuild) { return '构建号不同（代码版本未知）'; }
+                    return m.delta && !m.delta.summaryMatch
+                        ? '构建一致，摘要不同' : '构建号一致（代码版本未知）';
+                }
+                return '';
             },
             // 落后成员才显示「这次更新带给它什么」（本机当前版本的摘要）
             remoteDelta(r) {
                 const m = this.fedBuilds[r.id];
-                if (!this.fedUpdateInfo || !m || !m.build) { return false; }
-                return m.build !== this.fedHubBuild;
+                if (!this.fedUpdateInfo || !m || m.error) { return false; }
+                const hubRev = this.fedHubCodeRev || this.fedHubCommit || '';
+                const rev = this.remoteCodeRev(r);
+                if (hubRev && rev) { return rev !== hubRev; }
+                return !!m.build && m.build !== this.fedHubBuild;
             },
             urgencyLabel(u) {
                 const labels = { critical: '紧要', normal: '常规', optional: '可缓' };

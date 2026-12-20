@@ -27,7 +27,8 @@ import zipfile
 MB = 1024 * 1024
 STAGING_KEEP = 2
 # 永远不覆盖的本地文件: 配置与运行期状态属于这台机器
-PROTECTED = {'config.json', '.agent-token', '.deploy-version.local'}
+PROTECTED = {'config.json', '.agent-token', '.deploy-version',
+            '.deploy-version.local'}
 HEALTH_TIMEOUT = 150          # 秒: watchdog 30s 轮询 + 启动时间
 PORT_RELEASE_TIMEOUT = 40
 
@@ -69,6 +70,20 @@ def readManifest(zpath):
     with zipfile.ZipFile(zpath) as z:
         raw = z.read('_manifest.json')
     return json.loads(raw.decode('utf-8'))
+
+
+def deployMetadata(manifest, build):
+    dirty = manifest.get('dirty') or False
+    return {'build': str(build or ''),
+            'commit': str(manifest.get('commit') or '').strip(),
+            'dirty': dirty is True or str(dirty).strip().lower() == 'true'}
+
+
+def writeDeployVersion(root, metadata):
+    path = os.path.join(root, '.deploy-version')
+    with io.open(path, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(metadata, ensure_ascii=False, separators=(',', ':')))
+    return path
 
 
 def entriesOf(zpath):
@@ -266,7 +281,9 @@ def main(argv=None):
         return 2
 
     rels = sorted(manifest.get('files') or {})
-    log(status, state='running', build=args.build, step='backup', files=len(rels))
+    metadata = deployMetadata(manifest, args.build)
+    log(status, state='running', build=args.build, commit=metadata['commit'],
+        dirty=metadata['dirty'], step='backup', files=len(rels))
     if args.dry_run:
         log(status, state='dry-run', build=args.build, files=len(rels))
         return 0
@@ -280,9 +297,9 @@ def main(argv=None):
         log(status, state='failed', build=args.build, step='apply',
             message='覆盖失败，已还原: %s' % exc, backup=len(saved))
         return 3
-    with io.open(os.path.join(root, '.deploy-version'), 'w', encoding='utf-8') as f:
-        f.write(args.build)
-    log(status, state='running', build=args.build, step='applied', files=len(written))
+    writeDeployVersion(root, metadata)
+    log(status, state='running', build=args.build, commit=metadata['commit'],
+        dirty=metadata['dirty'], step='applied', files=len(written))
 
     if args.no_restart or not args.health_url:
         log(status, state='applied', build=args.build,

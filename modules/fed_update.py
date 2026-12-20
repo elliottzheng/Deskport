@@ -2,32 +2,8 @@
 """联邦更新分发 — 中枢把「当前这套代码」打成包推给成员，成员自己落盘并重启。
 
 中枢面（本模块）：打包（白名单 + _manifest.json）、看板（update-status）、
-推送（update-remote，表单里带更新摘要字段）。成员面（收包/缓应用/落盘器
-拉起/状态文件）在 modules/update_notes.py（批次 UPDATE-NOTES 拆出）：
-    中枢推送  设置页点「更新此机」或「推送到全部可达成员」
-              → POST /api/settings/federation/update-remote / update-all
-              → 中枢把自己运行中的安装目录打成 zip（含 _manifest.json 与
-                update-summary.json 更新摘要）→
-              POST <成员>/api/federation/update（multipart + 成员令牌 +
-              title/urgency/summaryText/restart）
-              → 成员交给 tools/fed_apply.py，脱离 web 进程做
-                备份 → 覆盖 → 重启 → 健康检查，失败自动回滚。
-              成员忙时非 critical 更新只存包，等空闲自动应用（见 update_notes）。
-
-    成员自拉  成员的 config.updateSource 写一个 zip 地址（GitHub zipball 也行），
-              定时或手动 POST /api/federation/update {source} 自取、同样落盘重启。
-
-安全与边界：
-- 成员必须显式开 config.federationUpdate=true，缺省关（默认收包 = 默认被
-  远程改代码，不能是缺省行为）；
-- 只覆盖代码面（modules/frontend/agent_node/tools + 顶层 .py/.vbs），
-  config.json、.venv、日志、状态目录永不进包、也不被覆盖；
-- 不做依赖安装：pyproject 变了也不会 pip install，改了依赖要人上去；
-- 重启先找 watchdog（30s 轮询会拉起），没有就调 start-hidden.vbs，
-  两者都没有则只落盘、状态里写明「请手动重启」；
-- 全程落 stateDir/fed-update/status.json，中枢可查；
-- update-summary.json 是更新的「说明书」（缺什么/多急/断什么），部署门禁
-  强制携带——没有摘要不许部署。
+推送（update-remote/update-all）。成员面在 modules/update_notes.py。
+构建号用于缓存与发布序号，commit/codeRev 用于跨实例判断同一份代码。
 """
 import hashlib
 import json
@@ -50,21 +26,20 @@ blueprint = Blueprint('fed_update', __name__)
 
 MB = 1024 * 1024
 PUSH_TIMEOUT = (5, 600)
-# 打包含这些目录/文件：其余一律不进包（状态、配置、虚拟环境、日志、Git 元数据）
 TOP_FILES = ('app.py', 'auth.py', 'config.py', 'config.example.json',
              'sessiond.py', 'watchdog.py', 'pyproject.toml', 'uv.lock',
-             'update-summary.json',
-             'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+             'update-summary.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
              'start-hidden.vbs', 'start-watchdog.vbs', 'start-locald.vbs',
              'start-sshd.vbs', 'start-agentnode.vbs')
 TOP_DIRS = ('modules', 'frontend', 'agent_node', 'tools', 'sdk')
 SKIP_DIRS = {'__pycache__', '.venv', '.git', '.wt', '.run', '.tmp', 'logs',
-             'node_modules', '.pytest_cache', '.pytest-tmp', '.deploy-backup',
-             '.agents'}
+             'node_modules', '.pytest_cache', '.pytest-tmp', '.deploy-backup', '.agents'}
 SKIP_FILES = {'config.json', '.agent-token', '.deploy-version'}
 SKIP_SUFFIX = ('.log', '.pyc', '.part')
 _pushLock = threading.Lock()
 _pushing = set()
+codeRevOf = meta.codeRevOf
+compareVersions = meta.compareVersions
 
 
 def _summaryBlob(summary):
@@ -76,17 +51,19 @@ def _cachedBundleMatches(path, build, summary):
         with zipfile.ZipFile(path) as z:
             manifest = json.loads(z.read('_manifest.json').decode('utf-8'))
             packed = json.loads(z.read('update-summary.json').decode('utf-8'))
-        return manifest.get('build') == build and packed == summary
+        return (manifest.get('build') == build and packed == summary
+                and manifest.get('commit') == meta.COMMIT
+                and manifest.get('codeRev') == meta.CODEREV
+                and manifest.get('dirty') == meta.DIRTY)
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return False
 
 
 def _packFiles(base):
-    """代码面清单 (相对路径, 正斜杠)。只走白名单，绝不"排除法扫全盘"。"""
+    """代码面清单 (相对路径, 正斜杠)。只走白名单，绝不排除法扫全盘。"""
     out = []
     for name in TOP_FILES:
-        path = os.path.join(base, name)
-        if os.path.isfile(path):
+        if os.path.isfile(os.path.join(base, name)):
             out.append(name)
     for top in TOP_DIRS:
         root = os.path.join(base, top)
@@ -98,32 +75,33 @@ def _packFiles(base):
                 if fn in SKIP_FILES or fn.endswith(SKIP_SUFFIX):
                     continue
                 full = os.path.join(dirpath, fn)
-                rel = os.path.relpath(full, base).replace(os.sep, '/')
-                out.append(rel)
+                out.append(os.path.relpath(full, base).replace(os.sep, '/'))
     return out
 
 
 def buildBundle(force=False):
-    """把当前安装目录打成 zip（带 _manifest.json）; 按构建号缓存在状态目录。"""
+    """把当前安装目录打成 zip；按构建号、代码版本与摘要缓存。"""
     base = meta.BASE_DIR
     build = meta.BUILD
     summary = update_notes.currentSummary()
     summary['build'] = build
     summaryBlob = _summaryBlob(summary)
     safe = ''.join(c for c in build if c.isalnum() or c in '-_.')[:60] or 'build'
+    code = ''.join(c for c in meta.CODEREV if c.isalnum() or c in '-_.')[:16]
+    if code:
+        safe += '-' + code
     path = os.path.join(update_notes.updDir(), 'bundle-%s.zip' % safe)
     if os.path.isfile(path) and not force and _cachedBundleMatches(path, build, summary):
         return path, build, update_notes.sha256File(path)
-
     files = _packFiles(base)
-    manifest = {'build': build, 'generatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
+    manifest = {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+                'dirty': meta.DIRTY, 'generatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
                 'files': {}}
     tmp = path + '.tmp'
     with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:
         for rel in files:
-            full = os.path.join(base, rel)
             try:
-                with open(full, 'rb') as f:
+                with open(os.path.join(base, rel), 'rb') as f:
                     blob = f.read()
             except OSError:
                 continue
@@ -131,8 +109,7 @@ def buildBundle(force=False):
                 blob = summaryBlob
             manifest['files'][rel] = hashlib.sha256(blob).hexdigest()
             z.writestr(rel, blob)
-        z.writestr('_manifest.json',
-                   json.dumps(manifest, ensure_ascii=False, indent=1))
+        z.writestr('_manifest.json', json.dumps(manifest, ensure_ascii=False, indent=1))
     os.replace(tmp, path)
     return path, build, update_notes.sha256File(path)
 
@@ -152,9 +129,7 @@ def _memberInfo(remote):
         if r.status_code != 200:
             return None, '成员拒绝（HTTP %d）' % r.status_code
         data = r.json()
-        if not isinstance(data, dict):
-            return None, '成员响应格式错误'
-        return data, ''
+        return (data, '') if isinstance(data, dict) else (None, '成员响应格式错误')
     except (requests.RequestException, ValueError) as exc:
         return None, '成员不可达: %s' % exc
 
@@ -195,23 +170,32 @@ def _memberNodes(remote):
         return [], '成员执行点不可达: %s' % exc
 
 
-def _memberDelta(info, hubUpdate):
+def _memberDelta(info, hubUpdate, hubVersion):
     applied = info.get('applied') if isinstance(info.get('applied'), dict) else {}
+    hubBuild = str(hubUpdate.get('build') or hubVersion.get('build') or '')
     memberBuild = str(info.get('build') or '')
     appliedBuild = str(applied.get('summaryBuild') or applied.get('build') or '')
-    buildMatch = bool(memberBuild and memberBuild == hubUpdate.get('build'))
+    buildMatch = bool(hubBuild and memberBuild and hubBuild == memberBuild)
+    hubCode, memberCode = codeRevOf(hubVersion), codeRevOf(info)
+    if hubCode and memberCode:
+        compareBy = 'codeRev'
+        codeRevMatch = hubCode == memberCode
+        versionMatch = codeRevMatch
+    else:
+        compareBy = 'build' if hubBuild and memberBuild else ''
+        codeRevMatch = None
+        versionMatch = buildMatch if compareBy else False
     summaryMatch = (applied.get('title') == hubUpdate.get('title')
                     and applied.get('urgency') == hubUpdate.get('urgency'))
-    return {'hubBuild': hubUpdate.get('build') or '', 'memberBuild': memberBuild,
-            'buildMatch': buildMatch, 'hubTitle': hubUpdate.get('title') or '',
+    return {'hubBuild': hubBuild, 'memberBuild': memberBuild,
+            'buildMatch': buildMatch, 'hubCodeRev': hubCode, 'memberCodeRev': memberCode,
+            'codeRevMatch': codeRevMatch, 'compareBy': compareBy,
+            'versionMatch': versionMatch, 'hubTitle': hubUpdate.get('title') or '',
             'hubUrgency': hubUpdate.get('urgency') or '',
             'appliedBuild': appliedBuild, 'appliedTitle': applied.get('title') or '',
-            'appliedUrgency': applied.get('urgency') or '',
-            'summaryMatch': summaryMatch,
-            'needsUpdate': bool(memberBuild) and (not buildMatch or not summaryMatch)}
+            'appliedUrgency': applied.get('urgency') or '', 'summaryMatch': summaryMatch,
+            'needsUpdate': bool(compareBy) and (not versionMatch or not summaryMatch)}
 
-
-# ---------------------------------------------------------------- 中枢面
 
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
 def updateConfig():
@@ -225,30 +209,35 @@ def updateConfig():
             return jsonify({'error': '自拉源只能是 http(s) 地址'}), 400
         update_notes.saveCfg(updateSource=src)
     events.log('settings.federation.update', '', 'ok',
-               'enabled=%s source=%s' % (update_notes.enabled(),
-                                         update_notes.source() or '-'),
+               'enabled=%s source=%s' % (update_notes.enabled(), update_notes.source() or '-'),
                request.remote_addr or '')
     return jsonify({'enabled': update_notes.enabled(),
-                    'source': update_notes.source(),
-                    'build': meta.BUILD})
+                    'source': update_notes.source(), **meta.versionFields()})
 
 
 @blueprint.route('/api/settings/federation/update-status', methods=['GET'])
 def hubStatus():
-    """中枢看板: 构建/摘要差异、成员开关与内部执行点（节点失败只降级本字段）。"""
+    """中枢看板: 代码版本、构建/摘要差异、成员开关与内部执行点。"""
     mid = (request.args.get('id') or '').strip()
     remotes = [federation.findRemote(mid)] if mid else federation.remotes()
+    hub = meta.versionFields()
     hubUpdate = update_notes.currentSummary()
-    out = {'hubBuild': meta.BUILD, 'hubUpdate': hubUpdate,
+    out = {'hubBuild': hub['build'], 'hubCommit': hub['commit'],
+           'hubCodeRev': hub['codeRev'], 'hubDirty': hub['dirty'], 'hubUpdate': hubUpdate,
            'hubUpdateStale': hubUpdate.get('summaryStale') is True,
            'hubUpdateReason': hubUpdate.get('summaryReason') or '', 'members': []}
     for remote in [r for r in remotes if r]:
         info, why = _memberInfo(remote)
+        member = info or {}
+        comparison = ({'relation': 'unreachable', 'label': why} if why
+                      else compareVersions(hub, member))
         row = {'id': remote['id'], 'name': remote['name'],
-               'build': (info or {}).get('build') or '',
-               'enabled': bool((info or {}).get('enabled')),
-               'applied': (info or {}).get('applied') or {},
-               'error': why, 'delta': _memberDelta(info or {}, hubUpdate)}
+               'build': member.get('build') or '', 'commit': member.get('commit') or '',
+               'codeRev': codeRevOf(member), 'dirty': member.get('dirty') is True,
+               'enabled': bool(member.get('enabled')), 'applied': member.get('applied') or {},
+               'error': why, 'relation': comparison['relation'],
+               'relationLabel': comparison['label'],
+               'delta': _memberDelta(member, hubUpdate, hub)}
         row['nodes'], row['nodesError'] = _memberNodes(remote) if not why else ([], why)
         if mid:
             row['status'], row['statusError'] = _memberStatus(remote)
@@ -266,8 +255,10 @@ def _pushRemote(remote, path, build, sha, upd, fromAddr):
             with open(path, 'rb') as fh:
                 r = requests.post(remote['base'] + '/api/federation/update',
                                   headers=headers,
-                                  data={'build': build, 'sha256': sha,
-                                        'title': str(upd.get('title') or '')[:200],
+                                  data={'build': build, 'commit': meta.COMMIT,
+                                        'codeRev': meta.CODEREV,
+                                        'dirty': 'true' if meta.DIRTY else 'false',
+                                        'sha256': sha, 'title': str(upd.get('title') or '')[:200],
                                         'urgency': str(upd.get('urgency') or 'normal'),
                                         'summaryText': str(upd.get('summary') or '')[:600],
                                         'restart': str(upd.get('restart') or 'web-only')},
@@ -288,7 +279,8 @@ def _pushRemote(remote, path, build, sha, upd, fromAddr):
                    'ok' if r.status_code < 300 else str(r.status_code),
                    'build=%s %.1fMB%s %s' % (build, os.path.getsize(path) / MB,
                                             stale, payload.get('error') or ''), fromAddr)
-        return {'build': build, 'sha256': sha, 'size': os.path.getsize(path),
+        return {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+                'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
                 'member': payload, 'update': upd,
                 'hubUpdateStale': upd.get('summaryStale') is True,
                 'hubUpdateReason': upd.get('summaryReason') or ''}, r.status_code
@@ -335,7 +327,8 @@ def hubPushAll():
     remotes = [r for r in federation.remotes() if not selected or r['id'] in selected]
     path, build, sha = _bundleBytes()
     upd = update_notes.currentSummary()
-    out = {'build': build, 'results': [], 'skipped': [],
+    out = {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+           'dirty': meta.DIRTY, 'results': [], 'skipped': [],
            'hubUpdateStale': upd.get('summaryStale') is True,
            'hubUpdateReason': upd.get('summaryReason') or ''}
     fromAddr = request.remote_addr or ''
@@ -366,4 +359,4 @@ def hubPushAll():
 
 def register(app):
     app.register_blueprint(blueprint)
-    update_notes.register(app)      # 成员面路由 + waiting-idle 接回
+    update_notes.register(app)

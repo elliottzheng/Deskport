@@ -2,11 +2,13 @@
 """联邦设置：本机令牌与远端机器列表的读写、校验与机器选项。"""
 import json
 import os
+import shutil
+import subprocess
 
 import pytest
 
 import config
-from modules import federation
+from modules import fed_update, federation
 
 
 @pytest.fixture()
@@ -188,6 +190,76 @@ def test_federation_api_requires_login(tmp_path, monkeypatch):
     app.config.update(TESTING=True)
     with app.test_client() as c:
         assert c.get('/api/settings/federation').status_code == 401
+
+
+@pytest.mark.parametrize('member,expected', [
+    ({'build': 'member-build', 'commit': 'a' * 40}, ('codeRev', True, False, False)),
+    ({'build': 'hub-build', 'commit': 'b' * 40}, ('codeRev', False, True, True)),
+    ({'build': 'hub-build'}, ('build', None, True, False)),
+    ({'build': 'old-build'}, ('build', None, False, True)),
+])
+def test_update_delta_prefers_code_rev(member, expected):
+    hub = {'build': 'hub-build', 'commit': 'a' * 40}
+    update = {'build': 'hub-build', 'title': '同一摘要', 'urgency': 'normal'}
+    info = dict(member, applied={'title': '同一摘要', 'urgency': 'normal'})
+    delta = fed_update._memberDelta(info, update, hub)
+    assert (delta['compareBy'], delta['codeRevMatch'], delta['buildMatch'],
+            delta['needsUpdate']) == expected
+    assert delta['hubCodeRev'] == 'a' * 40
+    assert delta['memberCodeRev'] == member.get('commit', '')
+
+
+def test_federation_dashboard_shows_code_version():
+    root = os.path.dirname(os.path.dirname(__file__))
+    with open(os.path.join(root, 'frontend', 'settings.html'), encoding='utf-8') as f:
+        html = f.read()
+    assert 'fedHubCodeRev' in html and 'remoteCodeRev(r)' in html
+    assert '代码：' in html and 'shortCodeRev' in html
+
+
+def test_federation_dashboard_compares_code_version():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not found')
+    root = os.path.dirname(os.path.dirname(__file__))
+    script = os.path.join(root, 'frontend', 'assets', 'js', 'settings-federation.js')
+    probe = r'''
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {window: {}};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+const methods = sandbox.window.WPSettingsFederation.mixin().methods;
+const commit = 'a'.repeat(40);
+const ctx = {
+    fedHubBuild: '20261219-100000', fedHubCommit: commit, fedHubCodeRev: commit,
+    fedUpdateInfo: {title: 'new'}, fedBuilds: {},
+};
+Object.assign(ctx, methods);
+function check(member) {
+    ctx.fedBuilds = {b: member};
+    const row = {id: 'b'};
+    return {hint: methods.remoteUpdateHint.call(ctx, row),
+            delta: methods.remoteDelta.call(ctx, row),
+            rev: methods.remoteCodeRev.call(ctx, row)};
+}
+console.log(JSON.stringify({
+    same: check({build: '20261219-200000', commit: commit, enabled: true}),
+    different: check({build: '20261218-100000', commit: 'b'.repeat(40), enabled: true}),
+    old: check({build: '20261218-100000', enabled: true}),
+    down: check({error: '成员不可达'}),
+    short: methods.shortCodeRev.call(ctx, commit + '-dirty'),
+}));
+'''
+    res = subprocess.run([node, '-e', probe, script],
+                         capture_output=True, text=True, timeout=20)
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    assert data['same']['hint'] == '同代码（构建戳不同）'
+    assert data['same']['delta'] is False
+    assert data['different']['delta'] is True
+    assert '构建号不同' in data['old']['hint'] and data['old']['delta'] is True
+    assert data['down']['hint'] == '成员不可达' and data['down']['delta'] is False
+    assert data['short'] == 'a' * 12 + '…'
 
 
 def test_update_all_requires_login(monkeypatch):
