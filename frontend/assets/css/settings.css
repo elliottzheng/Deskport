@@ -45,12 +45,13 @@
 @supports (animation-timeline: view()) {
     @media (min-width: 1024px) {
         .settings-layout {
-            timeline-scope: --grp-general, --grp-inbox, --grp-fed, --grp-update,
-                            --grp-roots, --grp-feedback, --grp-devices, --grp-access;
+            timeline-scope: --grp-general, --grp-inbox, --grp-fed, --grp-nodes,
+                            --grp-update, --grp-roots, --grp-feedback, --grp-devices, --grp-access;
         }
         #grp-general  { view-timeline-name: --grp-general;  view-timeline-inset: 50%; }
         #grp-inbox    { view-timeline-name: --grp-inbox;    view-timeline-inset: 50%; }
         #grp-fed      { view-timeline-name: --grp-fed;      view-timeline-inset: 50%; }
+        #grp-nodes    { view-timeline-name: --grp-nodes;    view-timeline-inset: 50%; }
         #grp-update   { view-timeline-name: --grp-update;   view-timeline-inset: 50%; }
         #grp-roots    { view-timeline-name: --grp-roots;    view-timeline-inset: 50%; }
         #grp-feedback { view-timeline-name: --grp-feedback; view-timeline-inset: 50%; }
@@ -60,6 +61,7 @@
         .settings-nav-link[href="#grp-general"]  { animation-timeline: --grp-general; }
         .settings-nav-link[href="#grp-inbox"]    { animation-timeline: --grp-inbox; }
         .settings-nav-link[href="#grp-fed"]      { animation-timeline: --grp-fed; }
+        .settings-nav-link[href="#grp-nodes"]    { animation-timeline: --grp-nodes; }
         .settings-nav-link[href="#grp-update"]   { animation-timeline: --grp-update; }
         .settings-nav-link[href="#grp-roots"]    { animation-timeline: --grp-roots; }
         .settings-nav-link[href="#grp-feedback"] { animation-timeline: --grp-feedback; }
@@ -139,6 +141,30 @@
 .fed-update-build { font-size: 12px; color: var(--text-3); }
 .fed-update-build code { font-family: var(--mono); color: var(--text-2); }
 .fed-update-build em { font-style: normal; margin-left: 6px; color: var(--text-3); }
+.fed-update-members { margin-top: var(--sp-2); }
+.fed-update-member {
+    padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border-ctrl);
+    border-radius: var(--radius-s); background: var(--surface);
+}
+.fed-update-member-head {
+    display: flex; align-items: baseline; gap: 8px 14px; flex-wrap: wrap;
+    font-size: 12px; color: var(--text-3);
+}
+.fed-update-member-head strong { flex: 1 1 160px; min-width: 0; color: var(--text-1); overflow-wrap: anywhere; }
+.fed-update-member-head code { font-family: var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+.fed-update-off { color: var(--warn); }
+.fed-update-nodes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.fed-update-node {
+    padding: 3px 8px; border-radius: 999px; background: var(--bg-2);
+    font-size: 12px; color: var(--text-2); overflow-wrap: anywhere;
+}
+.fed-update-results { margin-top: var(--sp-3); }
+.fed-update-result {
+    padding: 8px 10px; margin-bottom: 6px; border-radius: var(--radius-s);
+    background: var(--bg-2); font-size: 12px; color: var(--text-2); overflow-wrap: anywhere;
+}
+.fed-update-result-fail { border-left: 3px solid var(--err); }
+.fed-update-result-ok { border-left: 3px solid var(--ok); }
 .fed-urgency { margin-left: 8px; padding: 1px 8px; border-radius: 10px; font-size: 11px; }
 .fed-urgency.is-critical { background: var(--err-bg); color: var(--err); }
 .fed-urgency.is-normal { background: var(--brand-bg); color: var(--brand); }
@@ -147,6 +173,29 @@
     margin-top: var(--sp-2); padding: 10px 12px; border-radius: var(--radius-s);
     background: var(--bg-2); border-left: 3px solid var(--warn); color: var(--text-2);
 }
+
+/* 执行点：本机只读行 + 远端可管理行，状态与令牌标记用语义徽标 */
+.agent-node-row {
+    padding: 10px; margin-bottom: 8px; border: 1px solid var(--border-ctrl);
+    border-radius: var(--radius-s); background: var(--surface);
+}
+.agent-node-local { background: var(--bg-2); }
+.agent-node-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-node-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-1); overflow-wrap: anywhere; }
+.agent-node-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.agent-node-badge {
+    flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    background: var(--bg-2); color: var(--text-3); white-space: nowrap;
+}
+.agent-node-badge.is-ok { color: var(--ok); font-weight: 600; }
+.agent-node-badge.is-error { color: var(--err); font-weight: 600; }
+.agent-node-badge.is-loading { color: var(--brand); }
+.agent-node-meta { margin-top: 6px; font-size: 12px; line-height: 1.7; color: var(--text-3); overflow-wrap: anywhere; }
+.agent-node-meta code { font-family: var(--mono); color: var(--text-2); }
+.agent-node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.agent-node-actions .btn { min-height: 44px; }
+.agent-node-result { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
+#agent-nodes-card .select { width: 100%; max-width: 100%; margin-bottom: var(--sp-3); }
 
 /* 智能体令牌 */
 .agent-token-row {

@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-r"""并行跑全量 pytest：按历史耗时分组，子进程并行，全量压在 2 分钟内。
+r"""并行跑全量 pytest：按历史耗时分组，子进程并行，默认最多 4 组。
+
+高并发会放大线程时序用例的调度抖动；默认 4 路留出余量，需要更快时可用
+--jobs 显式调整。
 
 用法：
-    python tools/run_tests.py                 # 全量（组数缺省 min(CPU, 6)）
+    python tools/run_tests.py                 # 全量（组数缺省 min(CPU, 4)）
     python tools/run_tests.py --files tests/test_tasks_api.py    # 只跑指定文件
     python tools/run_tests.py --changed       # 只跑相对 main 有改动的模块对应的测试
     python tools/run_tests.py --jobs 4        # 指定组数
@@ -48,6 +51,7 @@ TMP = ROOT / '.pytest-tmp'
 DURATIONS = TMP / 'durations.json'
 IGNORED = ('test_protocol.py', 'test_ssh_ws.py')   # 需真服务/WS，见 .drive/verify.py
 SHARD_TIMEOUT = 600
+DEFAULT_JOBS = 4
 STALE_MAX_AGE = 7200            # 旧运行根超过 2 小时才考虑回收
 # 运行根目录名: <pid>-<YYYYMMDD-HHMMSS-ffffff>，pid 用于判断是否还有活进程
 RUN_ROOT_RE = re.compile(r'^(\d+)-\d{8}-\d{6}(?:-\d+)?$')
@@ -74,16 +78,25 @@ def load_durations():
 
 
 def save_durations(data):
-    """原子写：带 pid 的临时文件 + os.replace，多个运行同时写不互相踩
-    （后者覆盖前者，丢一次更新只是分组权重糙一点，不写坏文件）。"""
-    TMP.mkdir(exist_ok=True)
-    tmp = TMP / ('durations.%d.tmp' % os.getpid())
+    """缓存原子写：Windows 并发替换短暂锁定时重试；缓存失败不阻断测试结果。"""
+    tmp = None
     try:
+        TMP.mkdir(exist_ok=True)
+        tmp = TMP / ('durations.%d.tmp' % os.getpid())
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1,
                                   sort_keys=True), encoding='utf-8')
-        os.replace(tmp, DURATIONS)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, DURATIONS)
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    except OSError as exc:
+        print('[warn] durations 缓存写入失败，已忽略: %s' % exc, file=sys.stderr)
     finally:
-        if tmp.exists():
+        if tmp is not None and tmp.exists():
             try:
                 tmp.unlink()
             except OSError:
@@ -289,7 +302,7 @@ def resolve_files(args):
 def main():
     ap = argparse.ArgumentParser(description='并行跑全量 pytest')
     ap.add_argument('--jobs', '-j', type=int, default=0,
-                    help='并行组数，缺省 min(CPU 核数, 6)')
+                    help='并行组数，缺省 min(CPU 核数, 4)')
     ap.add_argument('--files', nargs='+', default=[],
                     help='只跑指定文件（tests/ 下相对路径或文件名）')
     ap.add_argument('--changed', action='store_true',
@@ -303,7 +316,7 @@ def main():
                          '别指回仓库内的 .pytest-tmp')
     args = ap.parse_args()
 
-    jobs = args.jobs or min(os.cpu_count() or 1, 6)
+    jobs = args.jobs or min(os.cpu_count() or 1, DEFAULT_JOBS)
     files = resolve_files(args)
     durations = load_durations()
     shards = make_shards(files, jobs, durations)

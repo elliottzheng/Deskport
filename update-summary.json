@@ -1,17 +1,18 @@
 {
-  "title": "版本标识与代码版本一致性",
+  "build": "",
+  "title": "版本标识一致性与联邦批量更新看板",
   "urgency": "normal",
   "restart": "web-only",
-  "summary": "将部署构建戳与代码版本分开：build 继续用于静态资源缓存和发布序号，commit/codeRev 作为跨实例判断同一份代码的权威标识。部署与联邦更新写入 JSON 元数据，git 仓库忽略残留旧文件中的代码标识；设置页按代码版本比较，旧成员缺 commit 时回退构建戳。需重启 web；守护进程随代码更新按需重启。",
+  "summary": "将部署构建戳与代码版本分开：build 继续用于静态资源缓存和发布序号，commit/codeRev 作为跨实例判断同一份代码的权威标识。部署与联邦更新写入 JSON 元数据，git 仓库忽略残留旧文件中的代码标识；设置页按代码版本比较，旧成员缺 commit 时回退构建戳。同时保留摘要构建绑定、批量推送和成员内部执行点看板。需重启 web；守护进程随代码更新按需重启。",
   "changes": [
     "modules/meta.py：解析新旧 .deploy-version，git HEAD 权威并暴露 commit/codeRev/dirty",
-    "modules/fed_update.py：bundle manifest 与看板比较携带代码版本",
-    "modules/update_notes.py：成员信息、待应用状态与收包回执携带代码版本",
+    "modules/update_notes.py：摘要构建绑定、三态过期判定与成员代码版本回执",
+    "modules/fed_update.py：bundle manifest、代码版本比较、批量推送与成员节点看板",
     "tools/fed_apply.py：落盘写入 JSON 元数据并保护 .deploy-version",
-    "deploy.ps1：部署写入 build/commit/dirty，冒烟核对 commit",
-    "frontend/settings.html 与 settings-federation.js：展示代码版本和比较状态",
-    "tests：覆盖元数据解析、部署/落盘、bundle、比较规则与看板",
-    "docs：补充版本格式、兼容迁移和 API 字段说明"
+    "deploy.ps1：写入 build/commit/dirty 与摘要 build，冒烟核对 commit",
+    "frontend/settings.html 与 settings-federation.js：代码版本、比较状态、过期警告和批量结果",
+    "tests：覆盖元数据、部署/落盘、bundle、比较规则、批量推送与看板",
+    "docs：补充版本格式、兼容迁移、API 与联邦更新说明"
   ],
   "commits": []
 }

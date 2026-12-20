@@ -243,3 +243,39 @@ console.log(JSON.stringify({
     assert '构建号不同' in data['old']['hint'] and data['old']['delta'] is True
     assert data['down']['hint'] == '成员不可达' and data['down']['delta'] is False
     assert data['short'] == 'a' * 12 + '…'
+
+
+def test_update_all_requires_login(monkeypatch):
+    from app import app
+    from modules import fed_update
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [])
+    app.config.update(TESTING=True)
+    with app.test_client() as c:
+        assert c.post('/api/settings/federation/update-all', json={}).status_code == 401
+
+
+def test_update_all_accepts_full_federation_token(cfgfile, monkeypatch):
+    from app import app
+    from modules import fed_update
+    config.setFederationToken('fed-token-123')
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [])
+    monkeypatch.setattr(fed_update, '_bundleBytes', lambda: ('', 'b-test', ''))
+    app.config.update(TESTING=True)
+    with app.test_client() as c:
+        r = c.post('/api/settings/federation/update-all', json={},
+                   headers={'X-Deskport-Token': 'fed-token-123'})
+    assert r.status_code == 200 and r.get_json()['results'] == []
+
+
+def test_settings_federation_update_ui_contract():
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(repo, 'frontend', 'settings.html'), encoding='utf-8') as f:
+        html = f.read()
+    with open(os.path.join(repo, 'frontend', 'assets', 'js', 'settings-federation.js'), encoding='utf-8') as f:
+        js = f.read()
+    for marker in ('id="fed-update-stale"', 'id="fed-update-all"',
+                   'id="fed-update-results"', 'id="fed-update-skipped"',
+                   'fedUpdateStale', 'remoteNodes(r)', '@click="pushUpdateAll"'):
+        assert marker in html
+    assert '/api/settings/federation/update-all' in js
+    assert 'summaryWarning(this.fedUpdateStale, this.fedUpdateReason)' in js

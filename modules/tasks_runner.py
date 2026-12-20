@@ -39,7 +39,11 @@ def limitFor(node):
     localAgentNodeMaxRunning（config 侧已归一成整数 ≥0 或 None）。"""
     from modules import agent_nodes
     name = task_node.normalize(node)
-    entry = agent_nodes.findNode(name) or agent_nodes.findFederationMember(name)
+    parts = task_node.federationNodeParts(name)
+    entry = agent_nodes.findNode(name)
+    if entry is None:
+        memberName = parts[0] if parts is not None else name
+        entry = agent_nodes.findFederationMember(memberName)
     declared = (entry or {}).get('maxRunning')
     return maxRunning() if declared is None else declared
 
@@ -517,7 +521,15 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
             session_adopt.clearOrphanTurn(client, task)
         sid = session_adopt.startSession(client, task)
         with store.repo.lock:
+            hadKimi = bool(task.get('kimiSessionId'))
             task['sessionId'] = sid
+            if not hadKimi:
+                # 新任务会话真正建立后回填 kimiSessionId = 实际会话 id（反馈
+                # 3e620007②：详情/摘要为空，调用方拿不到会话 ID 去接续）；
+                # 显式接手（hadKimi）保持 kimiSessionId=原始来源会话不变。
+                # kimiSessionFork=False 确保后续恢复按 load 而非重复 fork。
+                task['kimiSessionId'] = sid
+                task['kimiSessionFork'] = False
             task['resume'] = True
             task['startedAt'] = task.get('startedAt') or store._now()
             # 旧进程的审批挂起随重启/唤醒失效（回放窗口里的旧审批已被
@@ -530,7 +542,7 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
             store.repo.append_event(task, 'status',
                                     text='已加载历史 %d 条' % replayed)
         store.repo.append_event(task, 'status',
-                     text=('已接手既有 Kimi 会话' if task.get('kimiSessionId')
+                     text=('已接手既有 Kimi 会话' if hadKimi
                            else '会话已接续' if resume else 'ACP 会话已建立'),
                      **({'model': task['model']} if task.get('model') else {}))
         with store.repo.lock:

@@ -105,9 +105,12 @@ def _resolveName(name):
     wanted = str(name or '').strip()
     if task_node.isLocal(wanted):
         return wanted
-    member = agent_nodes.findFederationMember(wanted)
+    parts = task_node.federationNodeParts(wanted)
+    memberName = parts[0] if parts is not None else wanted
+    member = agent_nodes.findFederationMember(memberName)
     if member is not None:
-        return member.get('name') or wanted
+        key = member.get('name') or memberName
+        return task_node.federationNodeName(key, parts[1]) if parts is not None else key
     return wanted
 
 
@@ -134,10 +137,11 @@ def nodeShells(name):
 
 
 def nodeDefaultCwd(name):
-    """给 UI 当占位符的建议目录；拿不到就不给（返回 ''）。
+    """执行点上报的缺省工作目录；拿不到就不给（返回 ''）。
 
     local 取本机 config.workDirs[0] / fallbackDir（本机 cwd 本来就必须在
-    这些根之下）；远端取它自己的上报。
+    这些根之下）；远端取它自己的上报。建远端任务时显式 cwd 优先，留空
+    用这里的值，再统一走 cwd 长度、平台语法与 cwdRoots 校验。
     """
     from modules import task_node
     if task_node.isLocal(name):

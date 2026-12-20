@@ -8,9 +8,10 @@
 ## 1. 两条路，同一套落盘
 
 ```
-中枢推送   设置页「推送本机版本」
+中枢推送   设置页「推送本机版本」或「推送到全部可达成员」
            → POST /api/settings/federation/update-remote {id}
-           → 中枢把**自己运行中的安装目录**打成 zip（含 _manifest.json）
+             或 POST /api/settings/federation/update-all
+           → 中枢把**自己运行中的安装目录**打成 zip（含 _manifest.json 与 update-summary.json）
            → POST <成员>/api/federation/update（multipart + 成员令牌）
            → 成员交给 tools/fed_apply.py（脱离进程）
 
@@ -34,13 +35,16 @@
 ## 3. 包里有什么（白名单，不是排除法扫全盘）
 
 进包：`app.py` `auth.py` `config.py` `sessiond.py` `watchdog.py` `*.vbs`
-`pyproject.toml` `uv.lock` + `modules/` `frontend/` `agent_node/` `tools/` `sdk/`。
+`pyproject.toml` `uv.lock` `update-summary.json` + `modules/` `frontend/` `agent_node/` `tools/` `sdk/`。
 
 永不进包、也永不覆盖：`config.json`、`.agent-token`、`.deploy-version`、
 `.venv`、`.git`、`logs/`、`*.log`、`__pycache__`、`.pytest*`、`.deploy-backup`。
 
-包内 `_manifest.json` 记 `build`、`commit`、`codeRev`、`dirty` 与每个文件的 sha256；中枢按构建号和代码版本缓存
-（`stateDir/fed-update/bundle-<build>-<codeRev>.zip`），同一构建不重打。
+包内 `_manifest.json` 记 `build`、`commit`、`codeRev`、`dirty` 与每个文件的 sha256；
+中枢按构建号、代码版本和摘要缓存（`stateDir/fed-update/bundle-<build>-<codeRev>.zip`），
+同一构建且代码版本、摘要未变不重打。包内 `update-summary.json.build` 始终等于
+`_manifest.json.build`；若源摘要未绑定或绑定旧构建，包内保留 `summaryBuild` 原声明与
+`summaryStale`/`summaryReason`，明确标记这份说明已过期。
 
 ## 4. 落盘与重启（tools/fed_apply.py）
 
@@ -66,8 +70,9 @@
 | GET | `/api/federation/update/status` | 成员最近一次落盘状态（含 `build`/`commit`/`codeRev`/`dirty`/`enabled`/`state`/`pending`） |
 | POST | `/api/federation/update` | 收包（`file`+`build`+`sha256`+摘要字段）或自拉（`source`）→ 202（忙时 `deferred: true`） |
 | POST | `/api/settings/federation/update-config` | 本机开关与自拉源 |
-| GET | `/api/settings/federation/update-status[?id=]` | 中枢看板：`hubBuild`/`hubCommit`/`hubCodeRev`/`hubDirty` + `hubUpdate` + 各成员构建号/代码版本/`applied`/开关/比较结果/状态 |
-| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 成员 202 原样回传，响应带 `update`（本次摘要） |
+| GET | `/api/settings/federation/update-status[?id=]` | 中枢看板：`hubBuild`/`hubCommit`/`hubCodeRev`/`hubDirty` + `hubUpdate` + `hubUpdateStale`/`hubUpdateReason` + 各成员构建号/代码版本/`applied`/开关/`delta`/`nodes`/比较结果；带 `id` 时另回最近落盘 `status` |
+| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 成员 202 原样回传，响应带 `update`、`hubUpdateStale`/`hubUpdateReason` |
+| POST | `/api/settings/federation/update-all` | 批量推送（`{}` 全部，或 `{ids: [...]}` 选择）→ `{build, commit, codeRev, dirty, results, skipped, hubUpdateStale, hubUpdateReason}` |
 
 鉴权：中枢带成员令牌（`X-Deskport-Token`）+ `X-Deskport-From`；成员侧不需要
 网页登录态。审计：`settings.federation.update`、`files.federation.update`。
@@ -93,6 +98,14 @@
 是部署门禁：摘要缺失或格式不对，deploy 直接失败——没有「这次更新是啥」
 的说明，就不许上线。
 
+**build 绑定**：`update-summary.json.build` 可选，但部署门禁缺省时明确打印
+「未绑定 build」。传入 `expected-build` 时缺省或不一致都失败。仓库模板可为空，
+`deploy.ps1` 同步后把本次 `.deploy-version` 的同一构建号写入安装目录摘要。
+运行时 `currentSummary()` 的 `build` 是当前 `meta.BUILD`，`summaryBuild` 保留
+文件原声明；缺失或不一致时 `summaryStale=true` 并给出 `summaryReason`。
+`update-status` 将它们暴露为 `hubUpdateStale`/`hubUpdateReason`。**过期摘要不阻断
+推送**：响应、确认框和看板都显示警告，包内摘要也带过期标记，避免静默使用旧标题。
+
 **忙时缓应用**：成员有**在飞回合**（status=running 且有活客户端，口径同部署
 排空 `task_drain`）时，`urgency != critical` 的更新只存包（`incoming.zip`）、
 状态记 `waiting-idle`，每 15s 看一眼、空闲后自动应用（最多等 6 小时，超时报
@@ -100,6 +113,47 @@
 是唯一打断忙时任务的级别。**不要用内存 `runningCount` 判忙**：崩溃/被杀的
 执行会话会留下陈旧条目，让它永远 >0（反馈 f5f8cb8e：i7 两次推送都卡在等空闲）。
 设置页推送前显示摘要与急缓徽标，推送确认带说明——轻重缓急在决策点可见。
+
+### 6.1 批量推送与并发
+
+`POST /api/settings/federation/update-all` 依次处理 `remotes[]` 中可达且成员端
+`federationUpdate=true` 的机器。不可达、未开启的进 `skipped`；正在推送的成员
+返回明确错误（HTTP 409 语义），不会重复并发推送。单台失败写一条 `ok=false`
+结果后继续下一台。成员返回的忙时 `deferred` 原样放在 `member`，UI 显示等待空闲。
+
+响应契约：
+
+```json
+{
+  "build": "20261219-120000",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "codeRev": "0123456789abcdef0123456789abcdef01234567",
+  "dirty": false,
+  "hubUpdateStale": false,
+  "hubUpdateReason": "",
+  "results": [{"id": "b", "name": "B 机", "ok": true, "error": null,
+               "member": {"accepted": true, "deferred": true}, "update": {"title": "…"}}],
+  "skipped": [{"id": "c", "name": "C 机", "reason": "成员不可达: …", "code": "unreachable"}]
+}
+```
+
+鉴权与 `update-remote` 相同：网页会话或本机全权联邦令牌。每台实际推送写
+`settings.federation.update` 审计，整批写 `settings.federation.update-all` 汇总。
+
+### 6.2 看板字段
+
+`update-status` 的每个成员行保留 `id/name/build/enabled/applied/error`，并增加：
+
+- `commit`/`codeRev`/`dirty`/`relation`/`relationLabel`：代码版本与比较结论；
+- `delta`：`hubBuild`/`memberBuild`/`buildMatch`、hub 与成员的 `title`/`urgency`、
+  `appliedBuild`/`appliedTitle`/`appliedUrgency`、`summaryMatch`、`needsUpdate`；
+- `nodes`：best-effort 读成员 `/api/tasks/nodes?modelStatus=1`，每项含
+  `name/kind/via/os/health/usable/unavailable`；`health` 是已探测模型的可用性摘要；
+- `nodesError`：节点读取失败原因，不回断主响应；成员更新信息本身不可达时不重复请求节点；
+- `?id=` 详情继续带 `status`/`statusError`，供单台推送轮询。
+
+设置页「联邦更新」卡片显示过期警告、每台成员的构建/代码版本/更新开关/内部执行点、批量按钮、
+逐台成功失败与跳过原因；「多机联邦」远端卡片里的单台推送流程保持可用。
 
 ## 7. 已知边界
 

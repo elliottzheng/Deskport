@@ -36,6 +36,11 @@ def _dead_pid():
     return p.pid
 
 
+def test_default_jobs_capped_at_four():
+    mod = _load_runner_module()
+    assert mod.DEFAULT_JOBS == 4
+
+
 def test_two_runners_concurrently_dont_interfere():
     """两个 run_tests.py 同时跑：都成功、根目录不同、跑完各自清掉自己那份。"""
     procs = [subprocess.Popen([sys.executable, str(RUNNER), '--files'] + SMALL,
@@ -55,6 +60,24 @@ def test_two_runners_concurrently_dont_interfere():
     assert roots[0] != roots[1], roots       # 各用各的根，不 FileExistsError
     assert not Path(roots[0]).exists(), roots[0]
     assert not Path(roots[1]).exists(), roots[1]
+
+
+def test_save_durations_retries_and_ignores_cache_failure(monkeypatch, tmp_path):
+    import pytest
+    mod = _load_runner_module()
+    monkeypatch.setattr(mod, 'TMP', tmp_path)
+    monkeypatch.setattr(mod, 'DURATIONS', tmp_path / 'durations.json')
+    calls, sleeps = [], []
+
+    def locked(src, dst):
+        calls.append((src, dst))
+        raise PermissionError('locked')
+    monkeypatch.setattr(mod.os, 'replace', locked)
+    monkeypatch.setattr(mod.time, 'sleep', lambda sec: sleeps.append(sec))
+    mod.save_durations({'test_pure.py': 1.0})
+    assert len(calls) == 5
+    assert sleeps == pytest.approx([0.05, 0.1, 0.15, 0.2])
+    assert not list(tmp_path.glob('durations.*.tmp'))
 
 
 def test_stale_run_roots_reclaimed():

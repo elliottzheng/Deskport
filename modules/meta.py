@@ -9,6 +9,7 @@ import io
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -101,6 +102,49 @@ DIRTY = _VERSION['dirty']
 
 def versionFields():
     return {'build': BUILD, 'commit': COMMIT, 'codeRev': CODEREV, 'dirty': DIRTY}
+
+
+def codeRevOf(info):
+    info = info or {}
+    codeRev = str(info.get('codeRev') or '').strip()
+    if codeRev:
+        return codeRev
+    commit = str(info.get('commit') or '').strip()
+    return commit + ('-dirty' if commit and info.get('dirty') is True else '')
+
+
+def _buildOrder(value):
+    value = str(value or '').strip()
+    return value if re.fullmatch(r'\d{8}-\d{6}', value) else ''
+
+
+def compareVersions(hub, member):
+    """代码版本优先；旧成员缺 commit 时回退构建戳。"""
+    hubCode, memberCode = codeRevOf(hub), codeRevOf(member)
+    hubBuild = str((hub or {}).get('build') or '').strip()
+    memberBuild = str((member or {}).get('build') or '').strip()
+    if hubCode and memberCode:
+        if hubCode == memberCode:
+            label = '同代码（构建戳不同）' if hubBuild != memberBuild else '同代码'
+            return {'relation': 'same', 'label': label}
+        order = (_buildOrder(hubBuild), _buildOrder(memberBuild))
+        if all(order):
+            if order[1] < order[0]:
+                return {'relation': 'behind', 'label': '落后本机（代码版本不同）'}
+            if order[1] > order[0]:
+                return {'relation': 'ahead', 'label': '领先本机（代码版本不同）'}
+        return {'relation': 'different', 'label': '代码版本不同（先后未知）'}
+    if not hubBuild or not memberBuild:
+        return {'relation': 'unknown', 'label': '版本信息不足，无法比较'}
+    if hubBuild == memberBuild:
+        return {'relation': 'same-build', 'label': '构建号一致（代码版本未知）'}
+    order = (_buildOrder(hubBuild), _buildOrder(memberBuild))
+    if all(order):
+        if order[1] < order[0]:
+            return {'relation': 'behind', 'label': '落后本机（按构建戳）'}
+        if order[1] > order[0]:
+            return {'relation': 'ahead', 'label': '领先本机（按构建戳）'}
+    return {'relation': 'different', 'label': '构建号不同（代码版本未知）'}
 
 
 def _daemons():

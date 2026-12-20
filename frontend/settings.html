@@ -27,6 +27,7 @@
             <a class="settings-nav-link" href="#grp-general">常规</a>
             <a class="settings-nav-link" href="#grp-inbox">收件箱</a>
             <a class="settings-nav-link" href="#grp-fed">多机联邦</a>
+            <a class="settings-nav-link" href="#grp-nodes">执行点</a>
             <a class="settings-nav-link" href="#grp-update">联邦更新</a>
             <a class="settings-nav-link" href="#grp-roots">可写目录</a>
             <a class="settings-nav-link" href="#grp-feedback">反馈</a>
@@ -244,10 +245,108 @@
     </div>
     </section>
 
+    <section class="settings-group" id="grp-nodes">
+    <div class="card settings-card" id="agent-nodes-card">
+        <div class="card-title">执行点</div>
+        <p class="settings-note">本机执行点只读展示；远端执行点可新增、编辑、删除和测试。令牌只在保存时写入，页面不会回显；编辑时令牌留空表示保留原值。</p>
+
+        <p class="settings-hint" id="agent-nodes-loading" v-if="nodesState === 'loading'">正在加载执行点…</p>
+        <p class="settings-hint settings-warn" id="agent-nodes-error" v-else-if="nodesState === 'error'">{{ nodesError }}</p>
+        <template v-else>
+            <div class="settings-subhead">本机执行点（只读）</div>
+            <div class="agent-node-row agent-node-local" v-if="localNode">
+                <div class="agent-node-head">
+                    <span class="agent-node-name">{{ localNode.name }}</span>
+                    <span class="agent-node-badges">
+                        <span class="agent-node-badge">本机</span>
+                        <span class="agent-node-badge">令牌{{ localNode.tokenSet ? '已配置' : '未配置' }}</span>
+                        <span class="agent-node-badge" :class="'is-' + nodeTest(localNode).state">{{ nodeStatusText(nodeTest(localNode).state) }}</span>
+                    </span>
+                </div>
+                <div class="agent-node-meta">
+                    <code>{{ localNode.url }}</code> · {{ localNode.modelCount }} 个模型
+                    · 默认 {{ localNode.model || '未声明' }} · 并发 {{ localNode.maxRunningText }}
+                </div>
+                <div class="agent-node-actions">
+                    <button type="button" class="btn btn-secondary" :disabled="nodesBusy" @click="testNode(localNode)">测试连接</button>
+                </div>
+                <p class="agent-node-result" v-if="nodeResultText(nodeTest(localNode))">{{ nodeResultText(nodeTest(localNode)) }}</p>
+            </div>
+            <p class="settings-hint" v-else>本机执行点未启用。</p>
+
+            <div class="settings-subhead">远端执行点</div>
+            <p class="settings-hint" id="agent-nodes-empty" v-if="!nodes.length">还没有远端执行点，可在下面新增。</p>
+            <div class="agent-node-row" v-for="node in nodes" :key="node.name" :id="'agent-node-' + node.name">
+                <div class="agent-node-head">
+                    <span class="agent-node-name">{{ node.name }}</span>
+                    <span class="agent-node-badges">
+                        <span class="agent-node-badge">{{ node.tokenText }}</span>
+                        <span class="agent-node-badge" :class="'is-' + nodeTest(node).state">{{ nodeStatusText(nodeTest(node).state) }}</span>
+                    </span>
+                </div>
+                <div class="agent-node-meta">
+                    <code>{{ node.url }}</code> · {{ node.viaText }}<br>
+                    {{ node.modelCount }} 个模型 · 默认 {{ node.model || '未声明' }} · 并发 {{ node.maxRunningText }}
+                </div>
+                <div class="agent-node-actions">
+                    <button type="button" class="btn btn-secondary" @click="editNode(node)">编辑</button>
+                    <button type="button" class="btn btn-secondary" :disabled="nodesBusy" @click="testNode(node)">测试连接</button>
+                    <button type="button" class="btn btn-ghost" :disabled="nodesBusy" @click="removeNode(node)">删除</button>
+                </div>
+                <p class="agent-node-result" v-if="nodeResultText(nodeTest(node))">{{ nodeResultText(nodeTest(node)) }}</p>
+            </div>
+
+            <div class="settings-subhead">{{ editingNodeName ? '编辑执行点' : '新增执行点' }}</div>
+            <label class="field-label" for="agent-node-name">名称（1–24 字，不可重名）</label>
+            <input class="input" id="agent-node-name" v-model.trim="nodeForm.name" maxlength="24" placeholder="如 ai-xmyz" spellcheck="false">
+
+            <label class="field-label" for="agent-node-url">节点地址</label>
+            <input class="input" id="agent-node-url" v-model.trim="nodeForm.url" placeholder="http://10.126.126.3:8622" spellcheck="false">
+
+            <label class="field-label" for="agent-node-token">节点令牌</label>
+            <input class="input" id="agent-node-token" type="password" v-model="nodeForm.token"
+                   :placeholder="editingNodeName ? '已配置时留空表示保留原值' : '可选；节点开启令牌时填写'"
+                   autocomplete="new-password" spellcheck="false">
+
+            <label class="field-label" for="agent-node-via">SSH 隧道主机（可选）</label>
+            <select class="select" id="agent-node-via" v-model="nodeForm.via">
+                <option value="">直连，不走 SSH</option>
+                <option v-for="host in nodeMachines" :key="host.id" :value="host.id">{{ host.name }}（{{ host.id }}）</option>
+            </select>
+
+            <label class="field-label" for="agent-node-remote">隧道远端地址（可选，host:port）</label>
+            <input class="input" id="agent-node-remote" v-model.trim="nodeForm.remote" placeholder="留空 = 127.0.0.1:节点端口" spellcheck="false">
+
+            <label class="field-label" for="agent-node-models">模型清单（可选，逗号分隔）</label>
+            <input class="input" id="agent-node-models" v-model.trim="nodeForm.models" placeholder="留空 = 从节点 /health 自动发现" spellcheck="false">
+
+            <label class="field-label" for="agent-node-model">默认模型（可选）</label>
+            <input class="input" id="agent-node-model" v-model.trim="nodeForm.model" placeholder="留空 = 使用节点默认模型" spellcheck="false">
+
+            <label class="field-label" for="agent-node-max-running">并发上限（可选，0=不限，留空=继承默认）</label>
+            <input class="input" id="agent-node-max-running" type="number" min="0" step="1" v-model="nodeForm.maxRunning" placeholder="如 2">
+
+            <div class="agent-node-actions">
+                <button type="button" class="btn btn-secondary" id="agent-node-test-form" :disabled="nodesBusy" @click="testNodeForm">测试连接</button>
+                <button type="button" class="btn btn-primary" id="agent-node-save" :disabled="nodesBusy" @click="saveNode">
+                    {{ nodesBusy ? '处理中…' : (editingNodeName ? '保存修改' : '新增执行点') }}
+                </button>
+                <button type="button" class="btn btn-ghost" v-if="editingNodeName" @click="cancelNodeEdit">取消编辑</button>
+            </div>
+            <p class="agent-node-result" v-if="nodeFormResult">{{ nodeResultText(nodeFormResult) }}</p>
+            <p v-if="nodesError" class="load-error" style="margin-top:12px">{{ nodesError }}</p>
+            <p v-if="nodesOk" class="settings-ok">{{ nodesOk }}</p>
+        </template>
+    </div>
+    </section>
+
     <section class="settings-group" id="grp-update">
     <div class="card settings-card" id="fed-update-card">
         <div class="card-title">联邦更新</div>
         <p class="settings-note">本机作为成员时，允许别的 Deskport 把它<b>当前那一版代码</b>推过来并重启：先备份再覆盖，起不来自动回滚；<code>config.json</code>、<code>.venv</code>、日志与状态目录永不进包。缺省关闭——默认收包等于默认被远程改代码。</p>
+        <p v-if="fedUpdateStale" class="settings-hint settings-warn" id="fed-update-stale" role="status">
+            {{ fedUpdateReason }}。仍可推送，但成员会看到这份旧标题/摘要；请在部署后刷新看板确认。
+        </p>
         <label class="fed-check">
             <input type="checkbox" v-model="updEnabled" id="fed-update-enabled"> 接受联邦推送更新并重启
         </label>
@@ -259,6 +358,48 @@
         <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
             {{ updBusy ? '保存中…' : '保存联邦更新设置' }}
         </button>
+
+        <div class="settings-subhead">成员更新看板</div>
+        <p class="settings-hint" v-if="!fedRemotes.length">还没有联邦成员。先在「多机联邦」里添加并保存远端机器。</p>
+        <div v-else id="fed-update-members" class="fed-update-members">
+            <div v-for="r in fedRemotes" :key="r.id" class="fed-update-member">
+                <div class="fed-update-member-head">
+                    <strong>{{ r.name || r.id }}</strong>
+                    <span>构建 <code>{{ remoteBuild(r) || '未知' }}</code></span>
+                    <span>代码 <code :title="remoteCodeRev(r)">{{ shortCodeRev(remoteCodeRev(r)) || '未知' }}</code></span>
+                    <span :class="{ 'fed-update-off': !(fedBuilds[r.id] && fedBuilds[r.id].enabled) }">
+                        {{ fedBuilds[r.id] && fedBuilds[r.id].enabled ? '更新已开启' : '更新未开启/未知' }}
+                    </span>
+                </div>
+                <p class="settings-hint" v-if="remoteUpdateHint(r)">{{ remoteUpdateHint(r) }}</p>
+                <p class="settings-hint">{{ remoteDeltaText(r) }}</p>
+                <p class="settings-hint" v-if="remoteNodesError(r)">内部执行点：{{ remoteNodesError(r) }}</p>
+                <div v-else class="fed-update-nodes">
+                    <span v-for="node in remoteNodes(r)" :key="node.name || node.kind" class="fed-update-node">
+                        {{ node.name || node.kind }} · {{ nodeText(node) }}
+                    </span>
+                    <span v-if="!remoteNodes(r).length" class="settings-hint">内部执行点：未报告</span>
+                </div>
+            </div>
+        </div>
+        <button type="button" class="btn btn-primary settings-submit" id="fed-update-all"
+                :disabled="fedUpdateAllBusy || !fedRemotes.length" @click="pushUpdateAll">
+            {{ fedUpdateAllBusy ? '正在逐台推送…' : '推送到全部可达成员' }}
+        </button>
+        <p v-if="fedUpdateAllMsg" class="settings-ok" id="fed-update-all-msg" role="status" aria-live="polite">{{ fedUpdateAllMsg }}</p>
+        <div v-if="fedUpdateResults.length" id="fed-update-results" class="fed-update-results" aria-live="polite">
+            <div v-for="row in fedUpdateResults" :key="row.id" class="fed-update-result"
+                 :class="row.ok ? 'fed-update-result-ok' : 'fed-update-result-fail'">
+                <strong>{{ row.name || row.id }}</strong> · {{ row.ok ? '成功' : '失败' }}
+                <span v-if="row.error">{{ row.error }}</span>
+                <span v-else-if="row.member && row.member.deferred">成员忙，已收下并等待空闲</span>
+            </div>
+        </div>
+        <div v-if="fedUpdateSkipped.length" id="fed-update-skipped" class="fed-update-results" aria-live="polite">
+            <div v-for="row in fedUpdateSkipped" :key="row.id" class="fed-update-result">
+                跳过 {{ row.name || row.id }}：{{ row.reason }}
+            </div>
+        </div>
     </div>
     </section>
 
@@ -676,6 +817,7 @@
 <script src="/assets/js/settings-capability.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-feedback.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-federation.js?v=__BUILD__"></script>
+<script src="/assets/js/settings-nodes.js?v=__BUILD__"></script>
 <script src="/assets/js/settings.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-capture.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-panel.js?v=__BUILD__"></script>

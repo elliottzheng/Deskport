@@ -273,3 +273,30 @@ def test_end_to_end_over_real_http_to_member(env, tmp_path, monkeypatch):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+def test_script_exec_routes_to_member_with_all_fields(env):
+    body = {'exit': 0, 'out': 'script-ok', 'err': '', 'timedOut': False,
+            'reason': '', 'node': 'local', 'host': 'local'}
+    env.stub.script = [('resp', MemberResp(200, body))]
+    scriptB64 = base64.b64encode(b'echo script-ok').decode()
+    resp = post(env.client, '/api/agent/ssh/exec',
+                {'node': 'XMU', 'scriptB64': scriptB64, 'interpreter': 'powershell',
+                 'args': ['a b'], 'cwd': 'E:\\work', 'timeoutSec': 7})
+    assert resp.status_code == 200 and resp.get_json()['out'] == 'script-ok'
+    call = env.stub.seen[0]
+    assert call['url'] == BASE + '/api/agent/ssh/exec'
+    assert call['json'] == {'node': 'local', 'scriptB64': scriptB64,
+                            'interpreter': 'powershell', 'args': ['a b'],
+                            'cwd': 'E:\\work', 'timeoutSec': 7}
+    assert call['timeout'] == (8, 15)
+
+
+def test_old_member_without_script_support_gets_clear_502(env):
+    env.stub.script = [('resp', MemberResp(400, {'error': '缺少 command'}))]
+    resp = post(env.client, '/api/agent/ssh/exec',
+                {'node': 'XMU', 'scriptB64': base64.b64encode(b'echo x').decode()})
+    assert resp.status_code == 502
+    body = resp.get_json()
+    assert body['code'] == 'member_script_unsupported'
+    assert '不支持脚本执行' in body['error'] and 'XMU' in body['error']

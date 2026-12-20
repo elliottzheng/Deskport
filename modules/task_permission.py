@@ -199,7 +199,7 @@ def handleAcpPermission(task, agent, params, requestId):
     peerJudged = False
     if policy and not task_node.isLocal(task_node.of(task)):
         from modules import agent_nodes
-        peerJudged = bool(agent_nodes.findFederationMember(task.get('node') or ''))
+        peerJudged = agent_nodes.executionKind(task_node.of(task)) == 'federation'
     if policy and options and not peerJudged:
         kind = tool.get('kind') or ''
         try:

@@ -78,6 +78,26 @@ function Write-DeployVersion([string]$path, [string]$build, $version) {
     Set-Content -Path $path -Value ($meta | ConvertTo-Json -Compress) -Encoding ASCII
 }
 
+function Update-SummaryBuild([string]$path, [string]$build) {
+    # 仓库摘要可留空 build；部署写到安装目录，避免成员看到旧构建的说明书。
+    if ([string]::IsNullOrWhiteSpace($build)) { return $false }
+    $tmp = "$path.$PID.tmp"
+    try {
+        $summary = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $summary -or $summary -isnot [System.Management.Automation.PSCustomObject]) {
+            return $false
+        }
+        $summary | Add-Member -Force -NotePropertyName build -NotePropertyValue $build
+        $json = $summary | ConvertTo-Json -Depth 100
+        [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmp -Destination $path -Force
+        return $true
+    } catch {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        return $false
+    }
+}
+
 # 代理/部署进程是否跑在平台会话里 (祖先链含 sessiond.py)
 function Test-InsideSessiond {
     $procId = $PID
@@ -335,6 +355,10 @@ if ($rc -ge 8) { Say 'sync failed'; exit 1 }
 
 # 发布戳与代码版本分开：build 用于静态资源缓存，commit 用于跨实例比对
 Write-DeployVersion (Join-Path $dst '.deploy-version') $stamp $codeVersion
+if (-not (Update-SummaryBuild (Join-Path $dst 'update-summary.json') $stamp)) {
+    Say 'update summary build bind failed'; exit 1
+}
+Say ('update summary bound build=' + $stamp)
 
 $localChanged = $false
 $sshChanged = $false

@@ -135,7 +135,7 @@ def test_create_failure_cleanup_only_removes_workspace(env):
 def test_session_thread_passes_cwd_to_client(env):
     """真跑 _sessionThread：客户端工厂拿到的是 cwd，不是 workspace。"""
     captured = {}
-
+    prompted = threading.Event()
     class FakeClient:
         def __init__(self, cwd, on_update=None, on_permission=None,
                      mode='auto', prompt_timeout=0):
@@ -148,6 +148,7 @@ def test_session_thread_passes_cwd_to_client(env):
 
         def prompt(self, text):
             captured['prompt'] = text
+            prompted.set()
             return {'stopReason': 'end'}
 
         def close(self):
@@ -168,18 +169,16 @@ def test_session_thread_passes_cwd_to_client(env):
                          args=(task, []), kwargs={'clientFactory': FakeClient},
                          daemon=True)
     t.start()
-    deadline = time.time() + 5
-    while 'prompt' not in captured and time.time() < deadline:
-        time.sleep(0.02)
+    assert prompted.wait(30), task.get('error')
     assert captured['cwd'] == os.path.realpath(str(env.proj))
     assert captured['cwd'] != task['workspace']
     # cwd 与 workspace 分离时，首条 prompt 必须指路
-    assert str(env.proj) in captured['prompt']
+    assert str(env.proj) in captured['prompt'], task.get('error')
     assert os.path.join(workspace, 'inputs') in captured['prompt']
     agent = env.repo.agentOf('cwd-thread')
     assert agent is not None
     agent['queue'].put({'type': 'close'})
-    t.join(5)
+    t.join(10)
     assert not t.is_alive()
     assert task['sessionId'] == 'session_' + 'a' * 32
 
@@ -187,11 +186,13 @@ def test_session_thread_passes_cwd_to_client(env):
 def test_session_thread_falls_back_to_workspace_without_cwd(env):
     """没给 cwd（含旧任务记录里没有该字段）→ 仍在 workspace 里跑。"""
     captured = {}
+    ready = threading.Event()
 
     class FakeClient:
         def __init__(self, cwd, on_update=None, on_permission=None,
                      mode='auto', prompt_timeout=0):
             captured['cwd'] = cwd
+            ready.set()
             self.stderr_lines = []
             self.replayCount = 0
 
@@ -218,17 +219,16 @@ def test_session_thread_falls_back_to_workspace_without_cwd(env):
                          args=(task, []), kwargs={'clientFactory': FakeClient},
                          daemon=True)
     t.start()
-    deadline = time.time() + 5
-    while 'cwd' not in captured and time.time() < deadline:
-        time.sleep(0.02)
+    assert ready.wait(30), task.get('error')
     assert captured['cwd'] == workspace
     agent = env.repo.agentOf('no-cwd-thread')
-    deadline = time.time() + 5
+    deadline = time.time() + 30
     while agent is None and time.time() < deadline:
         time.sleep(0.02)
         agent = env.repo.agentOf('no-cwd-thread')
+    assert agent is not None
     agent['queue'].put({'type': 'close'})
-    t.join(5)
+    t.join(10)
     assert not t.is_alive()
 
 
@@ -284,6 +284,94 @@ def test_remote_cwd_semantics_unchanged(env, monkeypatch):
     with pytest.raises(RuntimeError):
         client.start()
     assert sent['payload']['cwd'] == '/mnt/proj'
+
+
+def _seedRemoteCwd(monkeypatch, defaultCwd, roots=None, kind='agent'):
+    name = 'remote-cwd'
+    nodesMod._healthModels['data'][name] = {
+        'os': 'linux', 'defaultCwd': defaultCwd, 'cwdRoots': roots or []}
+    member = {'id': name, 'name': name, 'files': True, 'filesWrite': True,
+              'base': 'http://x', 'token': 't'}
+    monkeypatch.setattr(nodesMod, 'findNode',
+                        lambda n: {'name': n} if kind == 'agent' and n == name else None)
+    monkeypatch.setattr(nodesMod, 'findFederationMember',
+                        lambda n: member if kind == 'federation' and n == name else None)
+
+
+@pytest.mark.parametrize('kind', ['agent', 'federation'])
+def test_remote_default_cwd_is_adopted_and_recorded(env, monkeypatch, kind):
+    _seedRemoteCwd(monkeypatch, '/srv/app', ['/srv'], kind)
+    resp = create(env, {'prompt': 'x', 'node': 'remote-cwd'})
+    assert resp.status_code == 202, resp.get_json()
+    task = resp.get_json()['task']
+    assert task['cwd'] == '/srv/app'
+    with env.repo.lock:
+        saved = env.repo.get(task['id'])
+        assert saved['cwd'] == '/srv/app' and saved['cwdSource'] == 'node-default'
+        event = saved['events'][0]
+        assert event['cwd'] == '/srv/app' and event['cwdSource'] == 'node-default'
+
+
+def test_remote_explicit_cwd_wins_over_default(env, monkeypatch):
+    _seedRemoteCwd(monkeypatch, '/srv/app', ['/srv'])
+    resp = create(env, {'prompt': 'x', 'node': 'remote-cwd', 'cwd': '/srv/explicit'})
+    assert resp.status_code == 202, resp.get_json()
+    with env.repo.lock:
+        saved = env.repo.get(resp.get_json()['task']['id'])
+        assert saved['cwd'] == '/srv/explicit' and saved['cwdSource'] == 'explicit'
+
+
+def test_remote_default_cwd_still_obeys_roots(env, monkeypatch):
+    _seedRemoteCwd(monkeypatch, '/outside/app', ['/srv'])
+    resp = create(env, {'prompt': 'x', 'node': 'remote-cwd'})
+    assert resp.status_code == 400
+    assert '/outside/app' in resp.get_json()['error'] and '允许' in resp.get_json()['error']
+    with env.repo.lock:
+        assert env.repo.list() == []
+
+
+def test_remote_cwd_ui_default_and_explicit_behavior():
+    import shutil, subprocess
+    if not shutil.which('node'):
+        pytest.skip('node 未安装')
+    script = r"""
+const fs = require('fs'), vm = require('vm');
+const sandbox = {console};
+sandbox.window = sandbox;
+sandbox.matchMedia = () => ({matches: false});
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync('frontend/assets/js/common.js', 'utf8'), sandbox);
+let options;
+const app = {mixin() { return app; }, mount() { return app; }};
+sandbox.Vue = {createApp(opts) { options = opts; return app; }};
+sandbox.WPTasksOverview = {mixin() { return {}; }, tree: {mixin() { return {}; }}, events: {mixin() { return {}; }}};
+sandbox.WPTasksResult = {mixin() { return {}; }};
+sandbox.WPWorkItems = {mixin() { return {}; }};
+sandbox.WPTasksBoot = {run(fn) { fn(); }};
+vm.runInContext(fs.readFileSync('frontend/assets/js/tasks.js', 'utf8'), sandbox);
+const ctx = {nodes: [{name: 'r1', os: 'linux', defaultCwd: '/srv/app'}], runWhere: 'r1', remoteCwd: ''};
+ctx.selectedNode = ctx.nodes[0];
+const out = {
+  value: options.computed.effectiveRemoteCwd.call(ctx),
+  hint: options.computed.remoteCwdHint.call(ctx),
+  placeholder: options.computed.remoteCwdPlaceholder.call(ctx)
+};
+ctx.remoteCwd = '/srv/explicit';
+out.explicit = options.computed.effectiveRemoteCwd.call(ctx);
+ctx.nodes = [{name: 'r1', os: 'linux'}]; ctx.selectedNode = ctx.nodes[0]; ctx.remoteCwd = '';
+out.missing = options.computed.effectiveRemoteCwd.call(ctx);
+out.missingHint = options.computed.remoteCwdHint.call(ctx);
+process.stdout.write(JSON.stringify(out));
+"""
+    proc = subprocess.run(['node', '-e', script], cwd=ROOT, check=True,
+                          capture_output=True, text=True, encoding='utf-8')
+    out = json.loads(proc.stdout)
+    assert out['value'] == '/srv/app' and '/srv/app' in out['placeholder'], out
+    assert '缺省目录' in out['hint'] and out['explicit'] == '/srv/explicit'
+    assert out['missing'] == '' and '未上报' in out['missingHint']
+    with open(os.path.join(ROOT, 'frontend', 'tasks.html'), encoding='utf-8') as f:
+        html = f.read()
+    assert '!effectiveRemoteCwd' in html and '{{ remoteCwdHint }}' in html
 
 
 def _load_client():

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 
+import pytest
 from flask import Flask
 
 import config
@@ -109,6 +110,25 @@ Write-DeployVersion $env:TEST_DEPLOY_OUT '20261219-101500' $v
     subprocess.run(['powershell', '-NoProfile', '-Command', command], check=True,
                    capture_output=True, text=True, timeout=30, env=env)
     assert json.loads(out.read_text(encoding='utf-8'))['dirty'] is True
+
+
+@pytest.mark.parametrize('member,relation', [
+    ({'build': '20261219-200000', 'commit': 'a' * 40}, 'same'),
+    ({'build': '20261218-200000', 'commit': 'b' * 40}, 'behind'),
+    ({'build': '20261220-200000', 'commit': 'b' * 40}, 'ahead'),
+    ({'build': '20261219-100000'}, 'same-build'),
+    ({'build': '20261218-200000'}, 'behind'),
+])
+def test_compare_versions_prefers_commit_and_falls_back(member, relation):
+    hub = {'build': '20261219-100000', 'commit': 'a' * 40}
+    assert meta.compareVersions(hub, member)['relation'] == relation
+
+
+def test_compare_versions_same_code_different_build_label():
+    result = meta.compareVersions(
+        {'build': '20261219-100000', 'commit': 'a' * 40},
+        {'build': '20261219-200000', 'commit': 'a' * 40})
+    assert result == {'relation': 'same', 'label': '同代码（构建戳不同）'}
 
 
 def test_version_and_diagnostics_expose_code_version(tmp_path, monkeypatch):

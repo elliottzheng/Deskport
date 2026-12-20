@@ -152,7 +152,10 @@ CLI 全部子命令（`python deskport.py <命令> -h` 看各自动态帮助）�
 `fork=false` 直接接管，不用副本（被占用时 409）。
 
 已知的服务端边界（客户端已吸收）：exec 无状态、单条 1–600s、输出上限 2 MiB、含 NUL
-提前拒绝；`read` 整读上限 8 MB，超出自动分块；`create_task` 的 prompt 上限 4000 字符；
+提前拒绝；长脚本可用同一 `/api/agent/ssh/exec` 的 `scriptB64` 模式（解码后
+≤256KiB，解释器 `bash`/`python3`/`powershell`，临时文件执行后清理），联邦成员
+原样透传，旧成员返回 `member_script_unsupported`；`read` 整读上限 8 MB，超出自动分块；
+`create_task` 的 prompt 上限 4000 字符；
 `create_task` 用 `node` 指执行点（缺省 `local`）、`cwd` 指执行目录：本机是本机
 工作目录，非本机是该机器上的目录（必填）；任务目录/输入副本仍由 Deskport 的
 workspace 管。非本机任务的 `paths` / `attachments` 由服务端投到该机器的

@@ -11,16 +11,9 @@
                 return {
                     prompt: '',
                     newTitle: '',
-                    mode: 'auto',
-                    runWhere: 'local',
-                    nodes: [],
-                    remoteCwd: '',
-                    localCwd: '',
-                    cwdRoots: [],
-                    paths: [],
-                    pathInput: '',
-                    pathMenuOpen: false,
-                    pathMenuLoaded: false,
+                    mode: 'auto', runWhere: 'local', nodes: [],
+                    remoteCwd: '', localCwd: '', cwdRoots: [], paths: [],
+                    pathInput: '', pathMenuOpen: false, pathMenuLoaded: false,
                     quickDirs: [],
                     recentPaths: [],
                     selectedId: null,
@@ -50,10 +43,17 @@
                 remoteNodes() {
                     return this.nodes.filter((n) => n.kind !== 'local');
                 },
-                // 远端 cwd 占位符跟着所选执行点的平台变（批次 NODE-OS）
+                selectedNode() {
+                    return this.nodes.find((n) => n.name === this.runWhere);
+                },
                 remoteCwdPlaceholder() {
-                    const node = this.nodes.find((n) => n.name === this.runWhere);
-                    return '远端工作目录，如 ' + WPCommon.cwdExample(node);
+                    return '远端工作目录，如 ' + WPCommon.cwdExample(this.selectedNode);
+                },
+                effectiveRemoteCwd() {
+                    return WPCommon.taskCwd(this.selectedNode, this.remoteCwd);
+                },
+                remoteCwdHint() {
+                    return WPCommon.taskCwdHint(this.selectedNode, this.remoteCwd);
                 },
                 isRunning() {
                     return !!this.detail && ['queued', 'running'].indexOf(this.detail.status) >= 0;
@@ -211,7 +211,7 @@
                             // 留空就不发 cwd 键，让服务端用任务目录（空串也按未指定处理，但不必发）
                             if (cwd) { body.cwd = cwd; }
                         } else {
-                            body.cwd = this.remoteCwd;
+                            body.cwd = this.effectiveRemoteCwd;
                         }
                         const r = await fetch('/api/tasks', {
                             method: 'POST',

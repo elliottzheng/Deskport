@@ -28,7 +28,7 @@ _HOLDER = (
     "f.seek(64)\n"
     "msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
     "print(os.getpid(), flush=True)\n"
-    "time.sleep(120)\n"
+    "time.sleep(300)\n"
 )
 
 
@@ -63,14 +63,15 @@ def _spawnHolder(env):
 
 def test_write_rejected_when_other_process_owns_state_dir(env):
     """锁被其它存活进程持有：读放行，save/append 一律明确异常（带占用者 pid）。"""
+    state_owner._mode = 'open'          # 模拟先前后台线程留下的粘滞判定
     proc, pid = _spawnHolder(env)
     try:
+        assert state_owner.adopt() == 'reader'
         repo = TaskRepository(str(env.tmp / 'tasks.json'), str(env.tmp / 'logs'))
         repo.put({'id': 't1', 'title': 'x', 'prompt': 'p', 'status': 'waiting',
                   'events': [], 'seq': 1, 'workspace': str(env.tmp / 'ws'),
                   'createdAt': time.time(), 'lastActiveAt': time.time()})
         repo.load()                       # 读放行（不抛）
-        assert state_owner.adopt() == 'reader'
         with pytest.raises(state_owner.StateDirReadOnly) as err:
             repo.save()
         assert str(pid) in str(err.value) and '只读' in str(err.value)

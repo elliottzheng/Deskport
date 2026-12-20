@@ -21,7 +21,6 @@ NODE_DIR = os.path.join(os.path.dirname(os.path.dirname(
 @pytest.fixture(autouse=True)
 def _nodePath():
     """测试期间把 agent_node/ 挂上 sys.path，用完即还——
-
     模块级 insert 会把同进程里其它测试的 `import agent_node`（包导入）
     污染成模块导入（目录里恰好有 agent_node.py），实测把
     test_agent_node_cli 的包导入打挂。
@@ -44,7 +43,6 @@ class _StubManager:
         self.created = None
         self.deleted = None
         self.kimi_bin = 'kimi'
-
     def create(self, cwd, mode, title, resume, model, kimi_session_id='',
                fork=True, mcp_servers=None, effort='', expects=''):
         self.created = {'cwd': cwd, 'mode': mode, 'sessionId': resume,
@@ -52,42 +50,31 @@ class _StubManager:
                         'mcpServers': mcp_servers, 'expects': expects}
         return SimpleNamespace(sid='s-http', kimi_session_id='session_x',
                                attachSeq=1, replayCount=0, pendingResults=[])
-
     def list(self):
         return [{'sid': 's-http', 'mode': 'plan', 'dead': False, 'createdAt': 1}]
-
     def get(self, sid):
         if sid == 's-http':
             return {'sid': sid, 'archived': False}
         return None
-
     def deleteByAny(self, sid):
         self.deleted = sid
         return True
-
     def markDead(self, sid):
         pass
-
     def uptime(self):
         return 1234
-
     def readPort(self, sid):
         return None
-
     def workerAlive(self, sid):
         return None
-
     def pruneLoop(self):
         pass
-
     def adoptLiveWorkers(self):
         return 0
-
     def workerRequest(self, sid, method, suffix, body=None, timeout=30):
         if suffix.startswith('/prompt'):
             return 202, {'accepted': True}
         return 200, {'ok': True}
-
     def workersSummary(self):
         return {'total': 0, 'alive': 0, 'codeStamps': {}}
 
@@ -98,7 +85,6 @@ def frontHttp(tmp_path, monkeypatch):
     stub = _StubManager()
     front_http.bind(stub, 'tok-http', None)
     server = None
-
     def _start():
         nonlocal server
         from http.server import ThreadingHTTPServer
@@ -171,7 +157,6 @@ def test_task_mode_running_stays_409(modeApi):
 def test_task_mode_failure_keeps_mode_and_events(modeApi):
     def fail(mode):
         raise RuntimeError('remote mode failed')
-
     modeApi.repo.setAgent('mode-1', {'client': SimpleNamespace(set_mode=fail)})
     beforeSeq = modeApi.task['seq']
     resp = _setMode(modeApi, 'yolo')
@@ -203,14 +188,19 @@ def test_front_http_create_body_reaches_registry(frontHttp):
     assert body['pendingResults'] == []
 
 
+def test_front_http_fork_defaults(frontHttp):
+    _req(frontHttp.port, 'POST', '/api/sessions', {'cwd': '/x', 'sessionId': 'cur'})
+    assert frontHttp.stub.created['fork'] is False
+    _req(frontHttp.port, 'POST', '/api/sessions', {'cwd': '/x', 'kimiSessionId': 'orig'})
+    assert frontHttp.stub.created['fork'] is True
+
+
 def test_front_http_mcp_route_proxies_to_worker(frontHttp):
     """POST /api/sessions/<sid>/mcp 代理到 worker（提交面下沉）。"""
     seen = {}
-
     def record(sid, method, suffix, body=None, timeout=30):
         seen.update(sid=sid, method=method, suffix=suffix, body=body)
         return 200, {'jsonrpc': '2.0', 'id': 1, 'result': {'ok': True}}
-
     frontHttp.stub.workerRequest = record
     status, body = _req(frontHttp.port, 'POST',
                            '/api/sessions/s-http/mcp',
@@ -239,11 +229,18 @@ def test_front_http_session_routes_proxy(frontHttp):
 
 
 def test_front_http_health_self_reports_platform(frontHttp):
+    import front_http
+    class Prober:
+        def status(self, declared=()):
+            return {'m': {'usable': False, 'checkedAt': 1, 'reason': 'timeout',
+                          'timeoutSec': 30, 'error': '探测超时(30s)'}}
+    front_http.bind(frontHttp.stub, 'tok-http', Prober())
     status, body = _req(frontHttp.port, 'GET', '/health', token='')
     assert status == 200
     from node_platform import cwdRoots, defaultCwd, nodeOs, nodeShells
     assert body['os'] == nodeOs() and body['shells'] == nodeShells()
     assert body['defaultCwd'] == defaultCwd() and body['cwdRoots'] == cwdRoots()
+    assert body['modelStatus']['m']['reason'] == 'timeout'
     assert body['workers'] == {'total': 0, 'alive': 0, 'codeStamps': {}}
     assert body['protocolVersion'] == 1
 
@@ -263,7 +260,6 @@ def test_front_http_kimi_sessions_endpoint(frontHttp, monkeypatch):
 
 def test_stub_manager_covers_registry_facade():
     """桩必须实现注册表门面的全部公开方法——接口漂移的机械防线。
-
     scratch 实测教训：workerRequest/readPort/workerAlive 搬进 WorkerPool
     后 front_http 调不到，单测却全绿（桩还模仿旧接口），只有真链路红。
     本条把"桩与真实门面一致"变成断言：门面加方法而桩没跟上，这里就红。
@@ -277,23 +273,19 @@ def test_stub_manager_covers_registry_facade():
 
 def test_live_sid_resolves_mcp_key_to_live_worker(frontHttp):
     """反馈 2fe63903：MCP URL 键（首任 worker 的 sid）→ 当前活 worker。
-
     键对应 worker 换过（husk）时按 mcpKey 找活的；键本身就是活的直接返回。
     """
     import front_http
-
     class FakeMgr:
         def get(self, sid):
             if sid == 's-old':
                 return {'sid': sid, 'archived': True}
             return None
-
         def list(self):
             return [{'sid': 's-new', 'kimiSessionId': 'K2', 'archived': False,
                      'mcpKey': 's-old'},
                     {'sid': 's-husk', 'kimiSessionId': 'K', 'archived': True,
                      'mcpKey': 's-husk'}]
-
     front_http.bind(FakeMgr(), 'tok-http', None)
     assert front_http._liveSid('s-old') == 's-new'
     assert front_http._liveSid('s-new') == 's-new'
@@ -304,21 +296,16 @@ def test_front_http_mcp_requires_session_token(frontHttp):
     """反馈 415ffdb8②：新会话的 /mcp 必须带匹配的每会话令牌；共享 front
     令牌不够，避免别的进程代任务提交。"""
     import front_http
-
     class FakeMgr:
         def __init__(self):
             self.calls = []
-
         def get(self, sid):
             return {'sid': sid, 'archived': False, 'mcpToken': 'session-secret'}
-
         def list(self):
             return []
-
         def workerRequest(self, sid, method, suffix, body=None, timeout=30):
             self.calls.append(sid)
             return 200, {'result': {'ok': True}}
-
     mgr = FakeMgr()
     front_http.bind(mgr, 'tok-http', None)
     path = '/api/sessions/s1/mcp'
@@ -337,17 +324,13 @@ def test_front_http_mcp_requires_session_token(frontHttp):
 def test_front_http_mcp_legacy_session_still_accepts(frontHttp):
     """存量会话无 mcpToken：保持兼容（硬切会打断活跃任务的提交），记 WARN。"""
     import front_http
-
     class FakeMgr:
         def get(self, sid):
             return {'sid': sid, 'archived': False}
-
         def list(self):
             return []
-
         def workerRequest(self, sid, method, suffix, body=None, timeout=30):
             return 200, {'result': {'ok': True}}
-
     front_http.bind(FakeMgr(), 'tok-http', None)
     status, out = _req(frontHttp.port, 'POST', '/api/sessions/s1/mcp',
                        {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
@@ -358,7 +341,6 @@ def test_front_http_mcp_accepts_pending_worker_before_registry(frontHttp):
     """反馈 54a64712：kimi 在 waitWorkerReady 返回前就初始化 MCP，front
     注册表还没条目；从 pending spec 取会话令牌并代理，不能 404。"""
     import front_http
-
     class FakePool:
         def pendingSpec(self, sid):
             return {'sid': sid, 'mcpServers': [{
@@ -366,20 +348,15 @@ def test_front_http_mcp_accepts_pending_worker_before_registry(frontHttp):
                     {'name': 'X-Agent-Token', 'value': 'front-token'},
                     {'name': 'X-Deskport-Session-Token',
                      'value': 'pending-session-token'}]}]}
-
     class FakeMgr:
         pool = FakePool()
-
         def __init__(self):
             self.calls = []
-
         def get(self, sid):
             return None
-
         def workerRequest(self, sid, method, suffix, body=None, timeout=30):
             self.calls.append(sid)
             return 200, {'result': {'tools': [{'name': 'submit_result'}]}}
-
     mgr = FakeMgr()
     front_http.bind(mgr, 'tok-http', None)
     path = '/api/sessions/s-pending/mcp'

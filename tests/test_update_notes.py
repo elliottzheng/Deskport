@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import zipfile
 
 import pytest
@@ -13,6 +14,7 @@ from app import create_app
 
 SUMMARY = {'title': '测试更新批次', 'urgency': 'normal', 'restart': 'web-only',
            'summary': '这是测试用的更新摘要说明', 'changes': ['a']}
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def makeTree(tmp_path, monkeypatch):
@@ -65,6 +67,21 @@ def test_validate_rejects_missing_or_wrong():
     assert 'restart' in update_notes.validate({**SUMMARY, 'restart': '半身'})
     assert 'changes' in update_notes.validate({**SUMMARY, 'changes': []})
     assert 'summary' in update_notes.validate({**SUMMARY, 'summary': '短'})
+    assert 'build' in update_notes.validate({**SUMMARY, 'build': 42})
+
+
+@pytest.mark.parametrize('bound,stale', [('b-test-2', False), ('', True), ('old-build', True)])
+def test_current_summary_build_states(tmp_path, monkeypatch, bound, stale):
+    root = makeTree(tmp_path, monkeypatch)
+    (root / 'update-summary.json').write_text(
+        json.dumps({**SUMMARY, 'build': bound}, ensure_ascii=False), encoding='utf-8')
+    got = update_notes.currentSummary()
+    assert got['build'] == 'b-test-2'
+    assert got['summaryBuild'] == bound
+    assert got['summaryStale'] is stale
+    assert bool(got['summaryReason']) is stale
+    if stale:
+        assert 'build' in got['summaryReason']
 
 
 def test_pending_from_form_defaults_and_caps():
@@ -90,6 +107,38 @@ def test_validator_tool_rejects_missing(tmp_path, capsys):
     good = tmp_path / 'good.json'
     good.write_text(json.dumps(SUMMARY, ensure_ascii=False), encoding='utf-8')
     assert gate.main([None, str(good)]) == 0
+
+
+def test_validator_tool_build_states(tmp_path, capsys):
+    from tools import check_update_summary as gate
+    path = tmp_path / 'summary.json'
+    path.write_text(json.dumps({**SUMMARY, 'build': 'b-test-2'}, ensure_ascii=False), encoding='utf-8')
+    assert gate.main([None, str(path)], expectedBuild='b-test-2') == 0
+    assert 'build: b-test-2' in capsys.readouterr().out
+    path.write_text(json.dumps({**SUMMARY, 'build': ''}, ensure_ascii=False), encoding='utf-8')
+    assert gate.main([None, str(path)]) == 0
+    assert '未绑定 build' in capsys.readouterr().out
+    assert gate.main([None, str(path)], expectedBuild='b-test-2') == 1
+    path.write_text(json.dumps({**SUMMARY, 'build': 'old'}, ensure_ascii=False), encoding='utf-8')
+    assert gate.main([None, str(path)], expectedBuild='b-test-2') == 1
+    assert '不匹配' in capsys.readouterr().out
+
+
+def test_deploy_summary_build_writer(tmp_path):
+    script = open(os.path.join(REPO, 'deploy.ps1'), encoding='utf-8').read()
+    start = script.index('function Update-SummaryBuild')
+    end = script.index('\n# 代理/部署进程', start)
+    path = tmp_path / 'update-summary.json'
+    path.write_text(json.dumps({**SUMMARY, 'build': ''}, ensure_ascii=False), encoding='utf-8')
+    command = script[start:end] + '\nif (-not (Update-SummaryBuild $env:WP_SUMMARY_PATH $env:WP_BUILD)) { exit 3 }'
+    env = dict(os.environ, WP_SUMMARY_PATH=str(path), WP_BUILD='20261219-120000')
+    res = subprocess.run(['powershell', '-NoProfile', '-Command', command],
+                         capture_output=True, text=True, timeout=30, env=env)
+    assert res.returncode == 0, res.stdout + res.stderr
+    raw = path.read_bytes()
+    assert raw.startswith(b'{') and not raw.startswith(b'\xef\xbb\xbf')
+    got = json.loads(raw.decode('utf-8'))
+    assert got['build'] == '20261219-120000' and got['title'] == SUMMARY['title']
 
 
 # ---------------------------------------------------------------- 忙时缓应用

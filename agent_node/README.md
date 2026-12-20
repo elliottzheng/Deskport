@@ -64,8 +64,9 @@ pgrep 自身也会匹配到 bash 包装壳，要确认拿到的是 python 进程
 现役 node 也用这个）；重启命令用错文件 hub 会 401（任务报「远端会话创建
 失败(401)」）。② node 重启后 hub 内存里持旧 node_sid 的客户端会 prompt 到
 已归档 husk 吃到 409「会话已归档」；旧 SSE client 收到 404/409 会停止重连。
-续接/重建 client 走全新 create + fork/session load，`fork` 请求在归档会话上
-也会被尊重（反馈 a9374d9b：旧实现强制 fork=False，导致大会话反复 load 超时）。
+续接/重建 client 走全新 create（带 `sessionId`）：只 `session/load` 当前
+会话，不再 fork 副本（反馈 3e620007：旧实现沿首次接手的 fork=True，每次
+重启/自动接续都复制一份会话；首次接手 `kimiSessionId` 仍默认 fork 一次）。
 `/health` 的 `workers.codeStamps` 旧戳随旧 worker 跑完自然归零。
 
 **想让在途会话立刻用上新 worker 代码（停车回收，分钟级）**：
@@ -74,8 +75,8 @@ pgrep 自身也会匹配到 bash 包装壳，要确认拿到的是 python 进程
    或直接 cancel 当前轮；`auto`/`yolo` 模式先 cancel 再切（运行中切模式 409）；
 2. 确认无执行（任务卡有挂起审批或 `waiting`）；
 3. 停该 worker：`DELETE /api/sessions/<sid>`（或整 front 重启，worker 全退）；
-4. resume：hub 侧发任意消息 → 新 worker（新代码）+ fork + session/load →
-   会话从持久化对话续上（旧审批在 load 回放中自动取消）。
+4. resume：hub 侧发任意消息 → 新 worker（新代码）+ session/load 当前会话
+   （不 fork）→ 会话从持久化对话续上（旧审批在 load 回放中自动取消）。
 
 **升级 kimi CLI 二进制**：同停车回收——运行中的 kimi 子进程随旧 worker 退出，
 新会话用新二进制；不需要专门挑窗口。
@@ -117,8 +118,8 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`/`workers` |
-| POST | /api/probe-models | 手动触发模型探测 `{models?: [...]}`（缺省=全部声明模型），后台 ≤2 并发，结果缓存 24h |
+| GET | /health | 健康检查（免认证）；含 `models`/`defaultModel`/`modelStatus`/`usableModels`/`workers`；`modelStatus` 条目带 `reason=timeout|unavailable|ok` |
+| POST | /api/probe-models | 手动触发模型探测 `{models?: [...], timeout?: 5–600}`（缺省=全部声明模型、30s），后台 ≤2 并发；明确失败缓存 24h，超时缓存 60s，响应回显 `timeoutSec` |
 | GET | /api/sessions | 会话列表（含归档） |
 | POST | /api/sessions | 建会话 `{cwd, mode, sessionId?, kimiSessionId?, fork?, mcpServers?}` |
 | GET | /api/sessions/<sid> | 会话元信息 |
@@ -138,6 +139,19 @@ SSE 流格式：`data: {事件json}` 逐条推送；`: keepalive` 心跳行；
 - 事件 seq 单调递增，`replay: true` 标记 resume 重放的历史，调用方可跳过展示。
 - 同一 kimiSessionId 重复建会话时复用存活 worker（多端接手同一会话）。
 - 空闲 45 分钟 worker 自退；kimiSessionId 已存档，随时可 resume 接续上下文。
+- **fork 语义**：`sessionId` = 续接当前会话，只 `session/load`、永不 fork
+  （同请求里的 `kimiSessionId`/`fork` 不生效）；`kimiSessionId`（无 `sessionId`）
+  = 首次接手，`fork` 省略默认 true（fork 一次副本），`fork:false` 直接 load
+  原会话（被占用报 in-use）。`POST /api/sessions` 只带 `sessionId` 时 `fork`
+  默认 false；显式 `fork:true` 也只在无 `sessionId` 的接手路径生效。
+- **超时**：worker 就绪总预算 `CREATE_LOAD_TIMEOUT_SEC = 240s`，覆盖内部
+  `session/load` 90s + `kimi fork` 120s + `initialize` 20s 并留余量；外层
+  不再先杀合法加载。报错区分 `会话加载超时`（90s）、`会话被占用（in use）`
+  与 `worker 就绪超时`（240s）；fork 路径失败不再提示「请改用 fork 接手」。
+- **失败副本**：kimi CLI 无删除会话命令，节点不会碰原会话；fork 成功后若
+  worker 失败/被杀，front 把残留副本 id 打日志（`[agent-node] WARN 创建失败
+  残留 fork 会话 ...`）并记入 `<data>/residual_forks.json`，同一原会话重试时
+  直接复用该副本（不叠加副本），成功接手后清登记。
 - 权限请求挂起不限时（由 Deskport 端按任务超时决断）；worker 被停时未决决策
   按拒绝释放。
 - 协议实现与 Deskport 内置客户端（KimiAcp）由 `tests/test_acp_parity.py`

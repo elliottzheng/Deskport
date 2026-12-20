@@ -82,7 +82,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1
 ## 八、测试
 
 ```bash
-# 全量（并行：缺省 min(CPU, 6) 组，各组独立 basetemp/APPDATA；约 1–2 分钟）
+# 全量（并行：缺省 min(CPU, 4) 组，各组独立 basetemp/APPDATA；约 3–5 分钟）
 # basetemp 在系统临时目录而非仓库 .pytest-tmp：E: 是 USB 机械盘，fsync 慢约
 # 10 倍，存储类测试「每次事件一次 fsync 重写」，落 E: 全量要 4 分半
 .venv\Scripts\python.exe tools\run_tests.py

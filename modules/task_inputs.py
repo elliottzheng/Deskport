@@ -6,7 +6,8 @@
 
     agent node  → task_inputs_sftp（该执行点配置的 SSH 主机，SFTP）；
     federation  → task_inputs_fed（成员 Deskport 的文件写端点，受
-                  `remotes[].filesWrite` 与成员端 `federationRoots` 两层约束）。
+                  `remotes[].filesWrite` 与成员端 `federationRoots` 两层约束；
+                  `成员/节点` 复合名按所属成员路由，路径语义取内部节点声明）。
 
 约定:
     - 全有或全无：任一文件失败就清掉本次已投的部分（倒序删文件，再尽量
@@ -34,8 +35,9 @@ from modules.task_inputs_sftp import SshTarget
 # ---------------------------------------------------------------- 执行点路由
 
 def _memberOf(node):
-    from modules import agent_nodes
-    return agent_nodes.findFederationMember(node)
+    from modules import agent_nodes, task_node
+    parts = task_node.federationNodeParts(node)
+    return agent_nodes.findFederationMember(parts[0] if parts is not None else node)
 
 
 def _nodeOf(node):
@@ -84,9 +86,10 @@ def dirFor(node, cwd, taskId):
     return join(str(cwd or '').strip(), INPUTS_DIR, str(taskId or '').strip())
 
 
-def _openTarget(kind, entry):
+def _openTarget(kind, entry, node=''):
     if kind == 'federation':
         target = FedTarget(entry)
+        target.pm = _pathModule(kind, node or target.name)
         info = target.info()
         if info and info.get('writeRootsConfigured') is False:
             target.close()
@@ -239,7 +242,7 @@ def deliver(node, cwd, taskId, paths=(), attachments=()):
     entries = _plan(paths, attachments)
     if not entries:
         raise DeliverError('没有可投递的附件')
-    target = _openTarget(kind, entry)
+    target = _openTarget(kind, entry, name)
     base = target.join(cwd, INPUTS_DIR, taskId)
     made = {'inputs': False, 'task': False}
     try:
