@@ -79,14 +79,14 @@ def _fallbackBuild(base):
 
 def versionInfo(baseDir=None):
     base = baseDir or BASE_DIR
-    deploy = _readDeploy(base)
-    build, commit, dirty = deploy['build'], deploy['commit'], deploy['dirty']
     if os.path.exists(os.path.join(base, '.git')):
         commit, dirty = _gitVersion(base)
-        if not build:
-            build = commit[:7] if commit else ''
-            if dirty and build:
-                build += '-dirty-' + str(int(STARTED_AT))
+        build = commit[:7] if commit else ''
+        if dirty and build:
+            build += '-dirty-' + str(int(STARTED_AT))
+    else:
+        deploy = _readDeploy(base)
+        build, commit, dirty = deploy['build'], deploy['commit'], deploy['dirty']
     if not build:
         build = _fallbackBuild(base)
     codeRev = commit + ('-dirty' if commit and dirty else '')

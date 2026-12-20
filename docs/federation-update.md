@@ -87,6 +87,11 @@
 - 旧成员没有 commit：回退比较 `build`，显示“按构建戳”，不会把构建号一致等同于代码一致。
 - 成员请求失败：`relation=unreachable`，保留具体错误原因。
 
+`delta` 采用同一规则：双方都有 `codeRev` 时 `compareBy=codeRev`，由 `codeRevMatch`
+决定是否需更新；否则 `compareBy=build`，由 `buildMatch` 降级判断。`versionMatch`
+是当前采用规则的比较结果，`needsUpdate` 只在版本不同或摘要不同时为 `true`。
+因此同代码不同构建戳不会显示“需更新”。
+
 设置页“这次更新带给它”只在代码版本不同，或旧成员回退到构建号不同时显示；同代码不同构建戳不提示代码更新。
 
 ## 6. 更新摘要与轻重缓急（批次 UPDATE-NOTES）
@@ -145,7 +150,8 @@
 `update-status` 的每个成员行保留 `id/name/build/enabled/applied/error`，并增加：
 
 - `commit`/`codeRev`/`dirty`/`relation`/`relationLabel`：代码版本与比较结论；
-- `delta`：`hubBuild`/`memberBuild`/`buildMatch`、hub 与成员的 `title`/`urgency`、
+- `delta`：`hubBuild`/`memberBuild`/`buildMatch`、`hubCodeRev`/`memberCodeRev`/
+  `codeRevMatch`/`compareBy`/`versionMatch`、hub 与成员的 `title`/`urgency`、
   `appliedBuild`/`appliedTitle`/`appliedUrgency`、`summaryMatch`、`needsUpdate`；
 - `nodes`：best-effort 读成员 `/api/tasks/nodes?modelStatus=1`，每项含
   `name/kind/via/os/health/usable/unavailable`；`health` 是已探测模型的可用性摘要；

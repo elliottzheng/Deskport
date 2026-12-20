@@ -54,21 +54,21 @@ def test_missing_file_falls_back_to_app_mtime(tmp_path):
         'build': '100', 'commit': '', 'codeRev': '', 'dirty': False}
 
 
-def test_git_head_overrides_stale_deploy_file(tmp_path):
+def test_git_head_ignores_stale_deploy_file(tmp_path):
     root, commit = makeRepo(tmp_path)
     writeMeta(root, '20261125-165751')
     assert meta.versionInfo(str(root)) == {
-        'build': '20261125-165751', 'commit': commit, 'codeRev': commit, 'dirty': False}
+        'build': commit[:7], 'commit': commit, 'codeRev': commit, 'dirty': False}
 
 
-def test_git_head_overrides_new_deploy_commit_and_marks_dirty(tmp_path, monkeypatch):
+def test_git_head_ignores_new_deploy_commit_and_marks_dirty(tmp_path, monkeypatch):
     root, commit = makeRepo(tmp_path)
     writeMeta(root, json.dumps({'build': '20261219-101500',
                                 'commit': 'b' * 40, 'dirty': False}))
     (root / 'app.py').write_text('print(2)\n', encoding='utf-8')
     monkeypatch.setattr(meta, 'STARTED_AT', 1234)
     assert meta.versionInfo(str(root)) == {
-        'build': '20261219-101500', 'commit': commit,
+        'build': commit[:7] + '-dirty-1234', 'commit': commit,
         'codeRev': commit + '-dirty', 'dirty': True}
 
 

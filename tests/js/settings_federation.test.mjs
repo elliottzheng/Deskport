@@ -17,9 +17,18 @@ test('内部执行点健康摘要缺字段时明确未知', () => {
     assert.equal(nodeHealthText(null), '健康未知');
 });
 
-test('构建与摘要差异覆盖需更新、摘要不同、一致和未知', () => {
-    assert.equal(deltaText(null), '构建未知');
-    assert.equal(deltaText({memberBuild: 'old', hubBuild: 'new', buildMatch: false}), '需更新：old → new');
+test('代码版本优先的差异文案覆盖同代码、不同代码与旧成员回退', () => {
+    const same = {compareBy: 'codeRev', hubCodeRev: 'a'.repeat(40),
+                  memberCodeRev: 'a'.repeat(40), codeRevMatch: true,
+                  memberBuild: 'old', hubBuild: 'new', buildMatch: false, summaryMatch: true};
+    assert.equal(deltaText(null), '版本未知');
+    assert.equal(deltaText(same), '同代码（构建戳不同）');
+    assert.equal(deltaText({...same, summaryMatch: false}), '同代码（摘要不同）');
+    assert.equal(deltaText({...same, buildMatch: true}), '同代码');
+    assert.equal(deltaText({...same, memberCodeRev: 'b'.repeat(40), codeRevMatch: false}),
+                 '代码版本不同，需更新');
+    assert.equal(deltaText({memberBuild: 'old', hubBuild: 'new', buildMatch: false}),
+                 '需更新：old → new');
     assert.equal(deltaText({memberBuild: 'new', hubBuild: 'new', buildMatch: true, summaryMatch: false}),
                  '构建一致，摘要不同');
     assert.equal(deltaText({memberBuild: 'new', hubBuild: 'new', buildMatch: true, summaryMatch: true}),

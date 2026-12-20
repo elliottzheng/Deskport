@@ -69,7 +69,7 @@ psutil 实时快照。无参数。
 
 | 字段 | 说明 |
 |---|---|
-| `build` | 部署时间戳或开发缓存戳，用于静态资源 `?v=__BUILD__` 与发布序号；同一代码重复部署可以不同 |
+| `build` | 非 git 部署取部署时间戳；git 仓库取短 HEAD（dirty 时追加启动时间戳），用于静态资源 `?v=__BUILD__` 与发布序号 |
 | `commit` | git 完整 HEAD hash；非 git 部署读取 `.deploy-version`，旧格式没有则为 `""` |
 | `codeRev` | 跨实例代码版本：干净时为 `commit`，dirty 时为 `<commit>-dirty`；未知时为 `""` |
 | `dirty` | 工作树是否有未提交改动；旧部署按 `false` |

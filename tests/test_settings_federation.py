@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import config
-from modules import federation
+from modules import fed_update, federation
 
 
 @pytest.fixture()
@@ -190,6 +190,23 @@ def test_federation_api_requires_login(tmp_path, monkeypatch):
     app.config.update(TESTING=True)
     with app.test_client() as c:
         assert c.get('/api/settings/federation').status_code == 401
+
+
+@pytest.mark.parametrize('member,expected', [
+    ({'build': 'member-build', 'commit': 'a' * 40}, ('codeRev', True, False, False)),
+    ({'build': 'hub-build', 'commit': 'b' * 40}, ('codeRev', False, True, True)),
+    ({'build': 'hub-build'}, ('build', None, True, False)),
+    ({'build': 'old-build'}, ('build', None, False, True)),
+])
+def test_update_delta_prefers_code_rev(member, expected):
+    hub = {'build': 'hub-build', 'commit': 'a' * 40}
+    update = {'build': 'hub-build', 'title': '同一摘要', 'urgency': 'normal'}
+    info = dict(member, applied={'title': '同一摘要', 'urgency': 'normal'})
+    delta = fed_update._memberDelta(info, update, hub)
+    assert (delta['compareBy'], delta['codeRevMatch'], delta['buildMatch'],
+            delta['needsUpdate']) == expected
+    assert delta['hubCodeRev'] == 'a' * 40
+    assert delta['memberCodeRev'] == member.get('commit', '')
 
 
 def test_federation_dashboard_shows_code_version():

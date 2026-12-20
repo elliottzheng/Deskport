@@ -161,8 +161,8 @@ web 重启任务无感存活）与 `agentNodes[]`（远端 node：`name`/`url`/`
 
 兼容与迁移：
 
-- 旧纯时间戳文件继续作为 `build` 使用，`commit` / `codeRev` 为空，页面显示“未知”，不会把时间戳伪装成 git 版本。
-- git 仓库（含 worktree 的 `.git` 文件）始终以当前 HEAD 和 git 状态为准，忽略 `.deploy-version` 里的代码标识；文件中的 `build` 仍可作为缓存戳。因此开发目录残留的旧 `.deploy-version` 不会再误导代码版本判断，也无需手动删除。
+- 非 git 部署中的旧纯时间戳文件继续作为 `build` 使用，`commit` / `codeRev` 为空，页面显示“未知”，不会把时间戳伪装成 git 版本。
+- git 仓库（含 worktree 的 `.git` 文件）完全忽略 `.deploy-version`，始终以当前 HEAD 和 git 状态为准；`build` 取短 HEAD，dirty 时追加进程启动时间戳。因此开发目录残留的旧 `.deploy-version` 不会再误导版本判断，也无需手动删除。
 - 重新执行部署或联邦推送后，非 git 实例会补齐 JSON 元数据。部署冒烟会核对部署后的 `commit`。
 
 ## 升级

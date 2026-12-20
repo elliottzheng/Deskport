@@ -170,19 +170,31 @@ def _memberNodes(remote):
         return [], '成员执行点不可达: %s' % exc
 
 
-def _memberDelta(info, hubUpdate):
+def _memberDelta(info, hubUpdate, hubVersion):
     applied = info.get('applied') if isinstance(info.get('applied'), dict) else {}
+    hubBuild = str(hubUpdate.get('build') or hubVersion.get('build') or '')
     memberBuild = str(info.get('build') or '')
     appliedBuild = str(applied.get('summaryBuild') or applied.get('build') or '')
-    buildMatch = bool(memberBuild and memberBuild == hubUpdate.get('build'))
+    buildMatch = bool(hubBuild and memberBuild and hubBuild == memberBuild)
+    hubCode, memberCode = codeRevOf(hubVersion), codeRevOf(info)
+    if hubCode and memberCode:
+        compareBy = 'codeRev'
+        codeRevMatch = hubCode == memberCode
+        versionMatch = codeRevMatch
+    else:
+        compareBy = 'build' if hubBuild and memberBuild else ''
+        codeRevMatch = None
+        versionMatch = buildMatch if compareBy else False
     summaryMatch = (applied.get('title') == hubUpdate.get('title')
                     and applied.get('urgency') == hubUpdate.get('urgency'))
-    return {'hubBuild': hubUpdate.get('build') or '', 'memberBuild': memberBuild,
-            'buildMatch': buildMatch, 'hubTitle': hubUpdate.get('title') or '',
+    return {'hubBuild': hubBuild, 'memberBuild': memberBuild,
+            'buildMatch': buildMatch, 'hubCodeRev': hubCode, 'memberCodeRev': memberCode,
+            'codeRevMatch': codeRevMatch, 'compareBy': compareBy,
+            'versionMatch': versionMatch, 'hubTitle': hubUpdate.get('title') or '',
             'hubUrgency': hubUpdate.get('urgency') or '',
             'appliedBuild': appliedBuild, 'appliedTitle': applied.get('title') or '',
             'appliedUrgency': applied.get('urgency') or '', 'summaryMatch': summaryMatch,
-            'needsUpdate': bool(memberBuild) and (not buildMatch or not summaryMatch)}
+            'needsUpdate': bool(compareBy) and (not versionMatch or not summaryMatch)}
 
 
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
@@ -224,7 +236,8 @@ def hubStatus():
                'codeRev': codeRevOf(member), 'dirty': member.get('dirty') is True,
                'enabled': bool(member.get('enabled')), 'applied': member.get('applied') or {},
                'error': why, 'relation': comparison['relation'],
-               'relationLabel': comparison['label'], 'delta': _memberDelta(member, hubUpdate)}
+               'relationLabel': comparison['label'],
+               'delta': _memberDelta(member, hubUpdate, hub)}
         row['nodes'], row['nodesError'] = _memberNodes(remote) if not why else ([], why)
         if mid:
             row['status'], row['statusError'] = _memberStatus(remote)

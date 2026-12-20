@@ -12,7 +12,17 @@
         return node && node.health ? node.health : '健康未知';
     }
     function deltaText(delta) {
-        if (!delta || !delta.memberBuild) { return '构建未知'; }
+        if (!delta) { return '版本未知'; }
+        const byCode = delta.compareBy === 'codeRev'
+            || (delta.compareBy !== 'build' && delta.hubCodeRev && delta.memberCodeRev);
+        if (byCode) {
+            const codeMatch = delta.codeRevMatch === true
+                || (delta.codeRevMatch == null && delta.hubCodeRev === delta.memberCodeRev);
+            if (!codeMatch) { return '代码版本不同，需更新'; }
+            if (!delta.summaryMatch) { return '同代码（摘要不同）'; }
+            return delta.buildMatch ? '同代码' : '同代码（构建戳不同）';
+        }
+        if (!delta.memberBuild || !delta.hubBuild) { return '构建未知'; }
         if (!delta.buildMatch) { return '需更新：' + delta.memberBuild + ' → ' + delta.hubBuild; }
         if (!delta.summaryMatch) { return '构建一致，摘要不同'; }
         return '构建与摘要一致';
