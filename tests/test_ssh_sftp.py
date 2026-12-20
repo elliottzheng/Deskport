@@ -6,12 +6,13 @@ import posixpath
 import stat as statMod
 import zipfile
 from contextlib import contextmanager
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import paramiko
 import pytest
 
-from modules import ssh_sftp_base, ssh_sftp_transfer
+from modules import agent_tunnel, ssh_sftp_base, ssh_sftp_transfer
 
 
 class _WriteHandle:
@@ -280,3 +281,58 @@ def test_list_file_path_is_404_not_500(sftp_env, monkeypatch):
     resp = client.post('/api/ssh/sftp/list', json={'hostId': 'h', 'path': '/a.txt'})
     assert resp.status_code == 404
     assert '不存在' in resp.get_json()['error']
+
+
+def test_remote_script_cleanup_backs_off_after_each_failure(monkeypatch):
+    class FailingSftp:
+        calls = 0
+
+        def remove(self, path):
+            self.calls += 1
+            raise OSError('busy')
+
+    sleeps = []
+    monkeypatch.setattr(agent_tunnel.time, 'sleep', lambda sec: sleeps.append(sec))
+    sftp = FailingSftp()
+    agent_tunnel._removeRemoteScript(sftp, '/tmp/script.ps1')
+    assert sftp.calls == 3
+    assert sleeps == [0.1, 0.1, 0.1]
+
+
+def test_windows_timeout_waits_for_process_exit(monkeypatch):
+    events = []
+
+    class Channel:
+        def __init__(self, name, readyAfter):
+            self.name, self.ready_after, self.polls = name, readyAfter, 0
+            self.command = ''
+
+        def exec_command(self, command):
+            self.command = command
+            events.append((self.name, 'exec'))
+
+        def exit_status_ready(self):
+            self.polls += 1
+            return self.polls > self.ready_after
+
+        def recv_exit_status(self):
+            events.append((self.name, 'exit'))
+            return 0
+
+        def close(self):
+            events.append((self.name, 'close'))
+
+    kill, wait = Channel('kill', 1), Channel('wait', 2)
+    channels = iter([kill, wait])
+    transport = SimpleNamespace(open_session=lambda timeout: next(channels))
+    sleeps = []
+    monkeypatch.setattr(agent_tunnel.time, 'sleep', lambda sec: sleeps.append(sec))
+    agent_tunnel._killRemoteGroup(transport, 99, windows=True)
+    assert kill.command == 'taskkill /PID 99 /T /F'
+    assert '-EncodedCommand' in wait.command
+    waitScript = __import__('base64').b64decode(
+        wait.command.split('-EncodedCommand ', 1)[1]).decode('utf-16-le')
+    assert 'Get-Process -Id 99' in waitScript and 'Wait-Process -Id 99' in waitScript
+    assert sleeps == [0.05, 0.05, 0.05]
+    assert events.index(('kill', 'close')) < events.index(('wait', 'exec'))
+    assert events[-2:] == [('wait', 'exit'), ('wait', 'close')]
