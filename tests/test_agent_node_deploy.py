@@ -254,3 +254,45 @@ def test_error_redacts_generated_token(remote, cfgfile, monkeypatch):
     assert job['state'] == 'failed'
     assert token not in job['error'] and token not in json.dumps(deploy._public(job))
     assert '<redacted:' in job['error']
+
+def test_job_limit_evicts_oldest_completed_and_accepts_twenty_first(client, cfgfile, remote, monkeypatch):
+    class DummyThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(deploy.threading, 'Thread', DummyThread)
+    for index in range(deploy.MAX_JOBS):
+        deploy._jobs['old-%d' % index] = {
+            'state': 'ok', 'nodeName': 'n%d' % index, 'error': None,
+            'steps': [], 'secrets': [],
+        }
+    response = client.post('/api/settings/agent-nodes/deploy', json={'hostId': 'h1'})
+    assert response.status_code == 202, response.get_data(as_text=True)
+    assert len(deploy._jobs) == deploy.MAX_JOBS
+    assert 'old-0' not in deploy._jobs and 'old-1' in deploy._jobs
+    jobId = response.get_json()['jobId']
+    assert deploy._jobs[jobId]['state'] == 'running'
+    assert client.get('/api/settings/agent-nodes/deploy/' + jobId).status_code == 200
+
+
+def test_redeploy_preserves_manual_node_fields(remote, cfgfile, monkeypatch):
+    token = 'redeploy-token-' + 'z' * 30
+    remote[0]['files']['/home/alice/.deskport-agent-node/token'] = (token + '\n').encode()
+    config.setAgentNodes([{
+        'name': 'linux-node', 'url': 'http://10.0.0.8:8622', 'token': 'old-token',
+        'via': '', 'remote': '', 'models': ['manual-model'], 'model': 'manual-model',
+        'maxRunning': 7,
+    }])
+    monkeypatch.setattr(deploy.agent_nodes, 'nodeRequest',
+                        lambda *a, **k: (200, {'models': ['health-model'],
+                                               'defaultModel': 'health-model'}))
+    job, state, fake = run(remote)
+    assert job['state'] == 'ok', job['error']
+    node = config.getAgentNodes()[0]
+    assert node['token'] == token
+    assert node['maxRunning'] == 7
+    assert node['models'] == ['manual-model']
+    assert node['model'] == 'manual-model'

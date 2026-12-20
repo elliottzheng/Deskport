@@ -4,12 +4,9 @@ import json, os, posixpath, re, secrets, shlex, threading, tomllib
 from collections import OrderedDict
 from datetime import date, datetime, time as dtTime
 from urllib.parse import urlparse
-
 from flask import Blueprint, jsonify, request
-
 import config
 from modules import agent_nodes, sensitive_values, ssh_hosts
-
 blueprint = Blueprint('agent_node_deploy', __name__)
 MAX_JOBS = 20
 STEPS = ('预检', '准备 kimi', '同步 kimi 配置', '部署 agent_node', '启动服务', '登记执行点')
@@ -17,7 +14,6 @@ _jobs = OrderedDict()
 _activeHosts = {}
 _lock = threading.RLock()
 _registrationLock = threading.RLock()
-
 class DeployError(RuntimeError): pass
 def register(parent):
     parent.register_blueprint(blueprint)
@@ -35,12 +31,11 @@ def _step(job, name, state, message=''):
     step['state'], step['message'] = state, message
 def _pruneLocked():
     for jobId in list(_jobs):
-        if len(_jobs) <= MAX_JOBS:
+        if len(_jobs) < MAX_JOBS:
             break
         if _jobs[jobId]['state'] != 'running':
             del _jobs[jobId]
     if len(_jobs) >= MAX_JOBS: raise DeployError('部署作业已达上限，请稍后重试')
-
 @blueprint.route('/api/settings/agent-nodes/deploy', methods=['POST'])
 def startDeploy():
     data = request.get_json(force=True, silent=True) or {}
@@ -326,6 +321,9 @@ def _register(node, health):
         if current is None:
             nodes.append(entry)
         else:
+            entry['maxRunning'] = current.get('maxRunning')
+            entry['models'] = list(current.get('models') or entry['models'])
+            entry['model'] = current.get('model') or entry['model']
             nodes[nodes.index(current)] = entry
         config.setAgentNodes(nodes)
     sensitive_values.invalidate()
