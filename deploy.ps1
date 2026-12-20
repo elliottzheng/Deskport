@@ -68,8 +68,10 @@ function Say($msg) { Write-Output ("[deploy] " + $msg) }
 function Get-CodeVersion([string]$root) {
     $git = 'C:\Program Files\Git\cmd\git.exe'
     if (-not (Test-Path $git)) { $git = (Get-Command git.exe -ErrorAction SilentlyContinue).Source }
-    $commit = (& $git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or -not $commit) { throw 'git HEAD not found' }
+    $gitOutput = @(& $git -C $root rev-parse HEAD 2>$null)
+    $gitExitCode = $LASTEXITCODE
+    $commit = if ($gitOutput.Count -gt 0) { [string]$gitOutput[0] } else { '' }
+    if ($gitExitCode -ne 0 -or -not $commit) { throw 'git HEAD not found' }
     $status = & $git -C $root status --porcelain 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
     return @{ commit = [string]$commit; dirty = [bool]$status }
