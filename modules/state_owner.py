@@ -11,9 +11,9 @@ TaskRepository / feedback / leads 等存储时，若发现锁被其它存活进�
 退出（含被 kill）即释放，所以 watchdog 重启时旧进程一走锁就没了，不会留
 删不掉的文件锁；锁文件里的 pid 只用于错误消息与人工排查。
 
-本进程身份三态（进程内一次性判定，_mode 粘住）：
+本进程身份三态（owner/reader 判定后粘住，open 每次复核锁）：
     owner   web 本尊：acquire() 成功，持锁到进程结束；
-    open    没取过锁、探测时锁空闲：照常读写（单进程脚本/测试的现状）；
+    open    探测时锁空闲：照常读写；后续写入口重新探测，避免其它进程后来持锁仍被双写；
     reader  探测时锁被其它进程持有：只读，写操作抛异常。
 
 线上启动顺序不变：watchdog 重启时旧 web 先退出（端口独占同样要求），锁
@@ -124,12 +124,12 @@ def acquire():
 
 
 def adopt():
-    """非 web 进程首次碰状态存储时判定身份（幂等，_mode 粘住）。"""
+    """非 web 进程碰状态存储时判定身份；open 每次复核，owner/reader 粘住。"""
     global _mode, _ownerPid
-    if _mode:
+    if _mode in ('owner', 'reader'):
         return _mode
     with _lock:
-        if _mode:
+        if _mode in ('owner', 'reader'):
             return _mode
         path = lockPath()
         handle = _tryLock(path)

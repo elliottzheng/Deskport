@@ -29,7 +29,7 @@ from flask import Blueprint, jsonify, request
 
 import config
 import modules.meta as meta
-from modules import events, tasks_store
+from modules import events
 
 _log = logging.getLogger('update-notes')
 blueprint = Blueprint('update_notes', __name__)
