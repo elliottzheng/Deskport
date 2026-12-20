@@ -17,7 +17,8 @@
     越权 403 {"error","need"}。
 
 端点:
-    GET /api/agent/hosts（只含 id/name/host/port，无凭据）；POST /api/agent/ssh/exec（node/host 同义见 nodeArg）
+    GET /api/agent/hosts（只含 id/name/host/port，无凭据）；POST /api/agent/ssh/exec
+    （command 或 scriptB64；node/host 同义见 nodeArg）
 
 配套路由（蓝图同源, 在 app.py 显式登记）:
     modules/agent_sftp.py          SFTP list/get/put（错误码、分块、原子写）
@@ -40,8 +41,9 @@ exec/sftp 的 detail 带 [令牌名] 前缀, task/upload 的 target 即令牌名
 import base64
 import hashlib
 import hmac
-import re
+import os
 import shlex
+import tempfile
 import time
 
 import paramiko
@@ -51,10 +53,16 @@ from urllib.parse import unquote
 import config
 from modules import capability, events
 from modules import ssh_hosts as hosts
+from modules.agent_tunnel import MAX_OUTPUT_BYTES, MAX_SCRIPT_BYTES, \
+    SCRIPT_INTERPRETERS
+from modules.fsutil import decodeBase64
+from modules.ssh_base import HostKeyChangedError
 
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 600
-MAX_OUTPUT_BYTES = 2 * 1024 * 1024
+MAX_SCRIPT_BODY_BYTES = 4 * ((MAX_SCRIPT_BYTES + 2) // 3) + 65536
+MAX_SCRIPT_ARGS = 16
+MAX_SCRIPT_ARG_BYTES = 4096
 
 blueprint = Blueprint('agent', __name__)
 
@@ -242,97 +250,88 @@ def parseTimeoutSec(data):
 
 
 def _buildExecScript(command, cwd):
-    """把用户命令包进服务端可控的外壳（cd / UTF-8 locale / setsid 进程组）。
-
-    用户命令经 base64 进入内层 eval——引号、heredoc、多行、NUL 之外的任意
-    内容都不会破坏外壳语法；外壳每一行都是服务端固定文本，不拼接用户输入。
-    setsid 让命令独立成进程组：超时可整组击杀；无 setsid 的系统退化为直跑。
-    """
-    b64 = base64.b64encode(command.encode('utf-8')).decode('ascii')
-    inner = ('printf "__PID__%%s\\n" "$$"; '
-             'eval "$(printf %%s %s | base64 -d)"' % b64)
-    quoted = shlex.quote(inner)
-    lines = ['export LANG=C.UTF-8 LC_ALL=C.UTF-8']
-    if cwd:
-        lines.append('cd -- ' + shlex.quote(cwd) + ' || exit')
-    lines.append('if command -v setsid >/dev/null 2>&1; then')
-    lines.append('  setsid -w bash -c ' + quoted)
-    lines.append('else')
-    lines.append('  bash -c ' + quoted)
-    lines.append('fi')
-    return '\n'.join(lines)
-
-
-def _killRemoteGroup(transport, pid):
-    """超时后整组击杀：先 TERM，1 秒后兜底 KILL（nohup 免被会话回收带走）。"""
-    if not pid:
-        return
-    try:
-        ch = transport.open_session(timeout=5)
-        ch.exec_command(
-            'kill -TERM -- -%d 2>/dev/null; '
-            'nohup sh -c \'sleep 1; kill -KILL -- -%d 2>/dev/null\' '
-            '>/dev/null 2>&1 &' % (pid, pid))
-        time.sleep(0.15)
-        ch.close()
-    except Exception:
-        pass
+    from modules.agent_tunnel import buildExecScript
+    return buildExecScript(command, cwd)
 
 
 def _execOnHost(hostEntry, command, timeoutSec, cwd=''):
-    """paramiko exec_command: 非 pty 通道, 轮询读双流, 到总时限掐断。
+    from modules.agent_tunnel import execOnHost
+    return execOnHost(hostEntry, command, timeoutSec, cwd)
 
-    stdin 立即 EOF（读 stdin 的命令不再挂起）；超时返回 exit=null 并整组
-    击杀远端进程；stdout 里的 __PID__ 标记行是外壳产物，出参前剥离。
-    """
-    client = hosts.getConnection(hostEntry)
-    transport = client.get_transport()
-    channel = transport.open_session(timeout=10)
-    channel.settimeout(1.0)
-    channel.exec_command(_buildExecScript(command, cwd))
-    channel.shutdown_write()
-    stdoutBuf = bytearray()
-    stderrBuf = bytearray()
-    deadline = time.monotonic() + timeoutSec
-    timedOut = False
-    while True:
-        got = False
-        if channel.recv_ready():
-            stdoutBuf += channel.recv(65536)
-            got = True
-        if channel.recv_stderr_ready():
-            stderrBuf += channel.recv_stderr(65536)
-            got = True
-        if channel.exit_status_ready() and not channel.recv_ready() \
-                and not channel.recv_stderr_ready():
-            break
-        if time.monotonic() >= deadline:
-            timedOut = True
-            pid = None
-            m = re.search(rb'__PID__(\d+)\r?\n', bytes(stdoutBuf))
-            if m:
-                pid = int(m.group(1))
-            _killRemoteGroup(transport, pid)
-            break
-        if not got:
-            time.sleep(0.05)
-    while channel.recv_ready():
-        stdoutBuf += channel.recv(65536)
-    while channel.recv_stderr_ready():
-        stderrBuf += channel.recv_stderr(65536)
-    # 剥离外壳打印的 PID 标记行
-    m = re.search(rb'__PID__(\d+)\r?\n', bytes(stdoutBuf))
-    pid = int(m.group(1)) if m else None
-    if m:
-        del stdoutBuf[m.start():m.end()]
-    exitCode = channel.recv_exit_status() if channel.exit_status_ready() else None
-    return {
-        'exit': None if timedOut else exitCode,
-        'out': bytes(stdoutBuf), 'err': bytes(stderrBuf),
-        'timedOut': timedOut, 'reason': 'timeout' if timedOut else '',
-        'pid': pid,
-        'truncated': max(len(stdoutBuf), len(stderrBuf)) > MAX_OUTPUT_BYTES,
-    }
+
+def _parseScript(data):
+    if str(data.get('command') or '').strip():
+        return None, 'command 与 scriptB64 只能给一个'
+    if not isinstance(data.get('scriptB64'), str):
+        return None, 'scriptB64 必须是 base64 字符串'
+    try:
+        script = decodeBase64(data.get('scriptB64'))
+    except (TypeError, ValueError):
+        return None, 'scriptB64 不是合法 base64'
+    if not script:
+        return None, '脚本不能为空'
+    if len(script) > MAX_SCRIPT_BYTES:
+        return None, '脚本超过上限 (%d bytes)' % MAX_SCRIPT_BYTES
+    if b'\x00' in script:
+        return None, '脚本含 NUL 字符'
+    interpreter = str(data.get('interpreter') or 'bash').strip().lower()
+    if interpreter not in SCRIPT_INTERPRETERS:
+        return None, 'interpreter 只能是 %s' % ' / '.join(SCRIPT_INTERPRETERS)
+    args = data.get('args')
+    if args is None:
+        args = []
+    if not isinstance(args, list) or len(args) > MAX_SCRIPT_ARGS:
+        return None, 'args 必须是最多 %d 项的字符串数组' % MAX_SCRIPT_ARGS
+    if any(not isinstance(arg, str) or '\x00' in arg for arg in args):
+        return None, 'args 每项必须是无 NUL 的字符串'
+    if sum(len(arg.encode('utf-8')) for arg in args) > MAX_SCRIPT_ARG_BYTES:
+        return None, 'args 总长度超过上限 (%d bytes)' % MAX_SCRIPT_ARG_BYTES
+    return {'script': script, 'interpreter': interpreter, 'args': args}, None
+
+
+def _scriptAuditDetail(script):
+    return ('script bytes=%d sha256=%s interpreter=%s args=%d'
+            % (len(script['script']), hashlib.sha256(script['script']).hexdigest(),
+               script['interpreter'], len(script['args'])))
+
+
+def _execScriptLocal(script, timeoutSec, cwd):
+    from modules.agent_local import execLocal
+    from modules.agent_tunnel import buildPowershellInvocation, scriptBytes
+    suffix = {'bash': '.sh', 'python3': '.py', 'powershell': '.ps1'}[script['interpreter']]
+    fd, path = tempfile.mkstemp(prefix='.deskport-script-', suffix=suffix)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(scriptBytes(script['script'], script['interpreter']))
+        if script['interpreter'] == 'powershell':
+            command = buildPowershellInvocation(path, script['args'])
+            shell = 'powershell'
+        else:
+            command = shlex.join([script['interpreter'],
+                                  path.replace('\\', '/'), *script['args']])
+            shell = 'bash'
+        return execLocal(command, timeoutSec, cwd, shell)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _execResponse(result, timeoutSec, encoding, node, started):
+    body = {'exit': result['exit'],
+            'timedOut': result['timedOut'], 'reason': result['reason'],
+            'outTruncated': result['truncated'],
+            'durationMs': int((time.monotonic() - started) * 1000),
+            'timeoutSec': timeoutSec, 'pid': result['pid'],
+            'node': node, 'host': node}
+    if encoding == 'base64':
+        body['outB64'] = base64.b64encode(result['out'][:MAX_OUTPUT_BYTES]).decode('ascii')
+        body['errB64'] = base64.b64encode(result['err'][:MAX_OUTPUT_BYTES]).decode('ascii')
+    else:
+        body['out'] = result['out'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
+        body['err'] = result['err'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
+    return jsonify(body)
 
 
 @blueprint.route('/api/agent/hosts')
@@ -353,18 +352,24 @@ def agentExec():
     if nodeErr is not None:
         return nodeErr
     from modules.agent_local import isLocalHost, localEnabled
-    if isLocalHost(node):
-        if not localEnabled():
-            return jsonify({'error': '主机不存在'}), 404
-        from modules.agent_local import agentLocalExec
-        return agentLocalExec()
+    local = isLocalHost(node)
+    if local and not localEnabled():
+        return jsonify({'error': '主机不存在'}), 404
+    scriptMode = 'scriptB64' in data
+    if scriptMode and request.content_length \
+            and request.content_length > MAX_SCRIPT_BODY_BYTES:
+        return jsonify({'error': '脚本请求体超过上限'}), 413
+    script, scriptErr = _parseScript(data) if scriptMode else (None, None)
+    if scriptErr:
+        return jsonify({'error': scriptErr}), 400
     rawCommand = data.get('command')
     command = str(rawCommand or '').strip()
+    if not scriptMode:
+        if not command:
+            return jsonify({'error': '缺少 command'}), 400
+        if isinstance(rawCommand, str) and '\x00' in rawCommand:
+            return jsonify({'error': 'command 含 NUL 字符'}), 400
     cwd = str(data.get('cwd') or '').strip()
-    if not command:
-        return jsonify({'error': '缺少 command'}), 400
-    if isinstance(rawCommand, str) and '\x00' in rawCommand:
-        return jsonify({'error': 'command 含 NUL 字符'}), 400
     if len(cwd) > 500:
         return jsonify({'error': 'cwd 过长'}), 400
     encoding = str(data.get('encoding') or 'text').lower()
@@ -373,35 +378,37 @@ def agentExec():
     timeoutSec, timeoutErr = parseTimeoutSec(data)
     if timeoutErr:
         return jsonify({'error': timeoutErr}), 400
+    if local and not scriptMode:
+        from modules.agent_local import agentLocalExec
+        return agentLocalExec()
 
-    hostEntry = resolveHost(node)
-    if hostEntry is None:
+    hostEntry = None if local else resolveHost(node)
+    if not local and hostEntry is None:
         from modules.agent_federation import execViaMember
         return execViaMember(agent, node) or unknownHostError()
-    hostName = hostEntry.get('name') or hostEntry.get('host') or ''
-
+    hostName = 'local' if local else (hostEntry.get('name') or hostEntry.get('host') or '')
+    detail = _scriptAuditDetail(script) if scriptMode else command[:160]
     started = time.monotonic()
     try:
-        result = _execOnHost(hostEntry, command, timeoutSec, cwd)
-    except paramiko.SSHException as e:
-        auditAgentAction(agent, 'agent.exec', hostName, 'fail', command[:160])
+        if scriptMode:
+            result = (_execScriptLocal(script, timeoutSec, cwd) if local else
+                      _execScriptOnHost(hostEntry, script, timeoutSec, cwd))
+        else:
+            result = _execOnHost(hostEntry, command, timeoutSec, cwd)
+    except HostKeyChangedError as e:
+        auditAgentAction(agent, 'agent.exec', hostName, 'fail', detail)
+        return jsonify({'error': str(e), 'hostKeyChanged': True}), 409
+    except (paramiko.SSHException, OSError) as e:
+        auditAgentAction(agent, 'agent.exec', hostName, 'fail', detail)
         return jsonify({'error': 'SSH 执行失败: %s' % e}), 502
-    durationMs = int((time.monotonic() - started) * 1000)
+    auditAgentAction(agent, 'agent.exec', hostName, result['reason'] or 'ok', detail)
+    return _execResponse(result, timeoutSec, encoding, hostName, started)
 
-    auditAgentAction(agent, 'agent.exec', hostName,
-                     result['reason'] or 'ok', command[:160])
-    body = {'exit': result['exit'],
-            'timedOut': result['timedOut'], 'reason': result['reason'],
-            'outTruncated': result['truncated'],
-            'durationMs': durationMs, 'timeoutSec': timeoutSec,
-            'pid': result['pid'], 'node': hostName, 'host': hostName}
-    if encoding == 'base64':
-        body['outB64'] = base64.b64encode(result['out'][:MAX_OUTPUT_BYTES]).decode('ascii')
-        body['errB64'] = base64.b64encode(result['err'][:MAX_OUTPUT_BYTES]).decode('ascii')
-    else:
-        body['out'] = result['out'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
-        body['err'] = result['err'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
-    return jsonify(body)
+
+def _execScriptOnHost(hostEntry, script, timeoutSec, cwd):
+    from modules.agent_tunnel import execScriptOnHost
+    return execScriptOnHost(hostEntry, script['script'], script['interpreter'],
+                            script['args'], timeoutSec, cwd)
 
 
 # ---------------------------------------------------------------- SFTP

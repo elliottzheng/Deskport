@@ -135,7 +135,7 @@ def test_create_failure_cleanup_only_removes_workspace(env):
 def test_session_thread_passes_cwd_to_client(env):
     """真跑 _sessionThread：客户端工厂拿到的是 cwd，不是 workspace。"""
     captured = {}
-
+    prompted = threading.Event()
     class FakeClient:
         def __init__(self, cwd, on_update=None, on_permission=None,
                      mode='auto', prompt_timeout=0):
@@ -148,6 +148,7 @@ def test_session_thread_passes_cwd_to_client(env):
 
         def prompt(self, text):
             captured['prompt'] = text
+            prompted.set()
             return {'stopReason': 'end'}
 
         def close(self):
@@ -168,9 +169,7 @@ def test_session_thread_passes_cwd_to_client(env):
                          args=(task, []), kwargs={'clientFactory': FakeClient},
                          daemon=True)
     t.start()
-    deadline = time.time() + 15   # psutil 进程基线在满载时可能超过 5 秒
-    while 'prompt' not in captured and time.time() < deadline:
-        time.sleep(0.02)
+    assert prompted.wait(30), task.get('error')
     assert captured['cwd'] == os.path.realpath(str(env.proj))
     assert captured['cwd'] != task['workspace']
     # cwd 与 workspace 分离时，首条 prompt 必须指路
@@ -179,7 +178,7 @@ def test_session_thread_passes_cwd_to_client(env):
     agent = env.repo.agentOf('cwd-thread')
     assert agent is not None
     agent['queue'].put({'type': 'close'})
-    t.join(5)
+    t.join(10)
     assert not t.is_alive()
     assert task['sessionId'] == 'session_' + 'a' * 32
 
@@ -187,11 +186,13 @@ def test_session_thread_passes_cwd_to_client(env):
 def test_session_thread_falls_back_to_workspace_without_cwd(env):
     """没给 cwd（含旧任务记录里没有该字段）→ 仍在 workspace 里跑。"""
     captured = {}
+    ready = threading.Event()
 
     class FakeClient:
         def __init__(self, cwd, on_update=None, on_permission=None,
                      mode='auto', prompt_timeout=0):
             captured['cwd'] = cwd
+            ready.set()
             self.stderr_lines = []
             self.replayCount = 0
 
@@ -218,17 +219,16 @@ def test_session_thread_falls_back_to_workspace_without_cwd(env):
                          args=(task, []), kwargs={'clientFactory': FakeClient},
                          daemon=True)
     t.start()
-    deadline = time.time() + 5
-    while 'cwd' not in captured and time.time() < deadline:
-        time.sleep(0.02)
+    assert ready.wait(30), task.get('error')
     assert captured['cwd'] == workspace
     agent = env.repo.agentOf('no-cwd-thread')
-    deadline = time.time() + 5
+    deadline = time.time() + 30
     while agent is None and time.time() < deadline:
         time.sleep(0.02)
         agent = env.repo.agentOf('no-cwd-thread')
+    assert agent is not None
     agent['queue'].put({'type': 'close'})
-    t.join(5)
+    t.join(10)
     assert not t.is_alive()
 
 

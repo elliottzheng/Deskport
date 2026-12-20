@@ -78,16 +78,25 @@ def load_durations():
 
 
 def save_durations(data):
-    """原子写：带 pid 的临时文件 + os.replace，多个运行同时写不互相踩
-    （后者覆盖前者，丢一次更新只是分组权重糙一点，不写坏文件）。"""
-    TMP.mkdir(exist_ok=True)
-    tmp = TMP / ('durations.%d.tmp' % os.getpid())
+    """缓存原子写：Windows 并发替换短暂锁定时重试；缓存失败不阻断测试结果。"""
+    tmp = None
     try:
+        TMP.mkdir(exist_ok=True)
+        tmp = TMP / ('durations.%d.tmp' % os.getpid())
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1,
                                   sort_keys=True), encoding='utf-8')
-        os.replace(tmp, DURATIONS)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, DURATIONS)
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    except OSError as exc:
+        print('[warn] durations 缓存写入失败，已忽略: %s' % exc, file=sys.stderr)
     finally:
-        if tmp.exists():
+        if tmp is not None and tmp.exists():
             try:
                 tmp.unlink()
             except OSError:
