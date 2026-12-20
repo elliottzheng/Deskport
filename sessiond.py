@@ -1,23 +1,20 @@
 # -*- coding: utf-8 -*-
-"""会话守护进程 — 本机终端与远程 SSH 各自独立的一个小服务。
+"""sessiond front：本机终端与 SSH 的薄代理。
 
-    python sessiond.py local   # ConPTY 终端会话 (sessiondUrl)
-    python sessiond.py ssh     # paramiko SSH 会话 (sshSessiondUrl)
-
-两者只共享 termcore 的会话注册表代码, 但进程、端口、令牌、日志完全独立:
-重启其中一个不会影响另一个。web 只做代理, 浏览器仍然只连 6789。
+会话本体在 session_broker.py 中；重启本进程不会杀死 ConPTY/SSH 会话。
 """
 import hmac
 import logging
 import os
 import sys
 
+import requests
 from flask import Flask, jsonify, request
 from flask_sock import Sock
 
 import config
 import modules.internal_api as internal_api
-from modules import termcore
+from modules.sessionproxy import _proxyWs
 
 KIND = (sys.argv[1] if len(sys.argv) > 1 else 'local').strip().lower()
 if KIND not in ('local', 'ssh'):
@@ -32,20 +29,13 @@ def _setupLogging():
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter(
         '%(asctime)s %(levelname)s [%(name)s] %(message)s', '%Y-%m-%d %H:%M:%S'))
-    names = ('termcore', 'localterm') if KIND == 'local' else ('termcore', 'ssh')
-    for name in names:
-        logger = logging.getLogger(name)
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
+    logger = logging.getLogger('sessiond-front')
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
 
 
 _setupLogging()
-
-if KIND == 'local':
-    from modules import terminal as terminalModule
-else:
-    from modules import ssh as sshModule
 
 
 @app.before_request
@@ -53,60 +43,92 @@ def tokenGuard():
     if request.path == '/health':
         return None
     token = config.getSessiondToken(KIND)
-    supplied = (request.headers.get(internal_api.TOKEN_HEADER)
-                or request.args.get('token') or '')
+    supplied = request.headers.get(internal_api.TOKEN_HEADER) or ''
     if not token or not hmac.compare_digest(token, supplied):
         return jsonify({'error': 'forbidden'}), 403
     return None
 
 
+def _brokerBase():
+    return internal_api.brokerBase(KIND)
+
+
+def _brokerHeaders():
+    return internal_api.brokerHeaders(KIND)
+
+
+def _brokerHealth():
+    base = _brokerBase()
+    if not base:
+        return None
+    try:
+        resp = requests.get(base + '/health', timeout=1)
+        return resp.json() if resp.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _proxyJson(path, method='GET'):
+    base = _brokerBase()
+    if not base:
+        return jsonify({'error': '会话 broker 不可用'}), 503
+    try:
+        resp = requests.request(method, base + path, headers=_brokerHeaders(),
+                                params=request.args, timeout=5)
+    except requests.RequestException as e:
+        return jsonify({'error': '会话 broker 不可用: %s' % e}), 503
+    try:
+        return jsonify(resp.json()), resp.status_code
+    except ValueError:
+        return jsonify({'error': resp.text[:200]}), resp.status_code
+
+
 @app.route('/health')
 def health():
+    broker = _brokerHealth()
     return jsonify({'ok': True, 'kind': KIND, 'pid': os.getpid(),
-                    'proto': internal_api.PROTO,
-                    'sessions': len(termcore.listSessions(kind='local' if KIND == 'local' else 'ssh'))})
+                    'proto': internal_api.PROTO, 'front': True,
+                    'brokerOk': bool(broker),
+                    'sessions': int((broker or {}).get('sessions') or 0)})
 
 
 if KIND == 'local':
     @sock.route('/ws/terminal')
     def wsTerminal(ws):
-        return terminalModule.wsLocalTerminal(ws)
+        base = _brokerBase()
+        if not base:
+            from modules.sessionproxy import _fail
+            _fail(ws, '会话 broker 不可用')
+            return
+        url = internal_api.brokerWsUrl(KIND, request.query_string.decode('utf-8', 'replace'))
+        return _proxyWs(ws, url, _brokerHeaders())
 
     @app.route('/sessions')
     def sessions():
-        return jsonify({'sessions': termcore.listSessions(kind='local')})
+        return _proxyJson('/sessions')
 else:
     @sock.route('/ws/ssh')
     def wsSsh(ws):
-        return sshModule.wsSshTerminal(ws)
+        base = _brokerBase()
+        if not base:
+            from modules.sessionproxy import _fail
+            _fail(ws, '会话 broker 不可用')
+            return
+        url = internal_api.brokerWsUrl(KIND, request.query_string.decode('utf-8', 'replace'))
+        return _proxyWs(ws, url, _brokerHeaders())
 
     @app.route('/sessions')
     def sessions():
-        return jsonify({'sessions': termcore.listSessions(kind='ssh')})
+        return _proxyJson('/sessions')
 
     @app.route('/disconnect', methods=['POST'])
     def disconnectHost():
-        """结束该主机的全部 SSH 会话并断开连接 (对应 web 的 /api/ssh/disconnect)。"""
-        data = request.get_json(force=True, silent=True) or {}
-        hostId = request.args.get('hostId') or data.get('hostId') or ''
-        killed = 0
-        for item in termcore.listSessions(kind='ssh'):
-            if item.get('hostId') == hostId:
-                session = termcore.getSession(item['id'])
-                if session is not None:
-                    termcore.terminateSession(session)
-                    killed += 1
-        sshModule.dropConnection(hostId)
-        return jsonify({'ok': True, 'killed': killed})
+        return _proxyJson('/disconnect', 'POST')
 
 
 @app.route('/sessions/<sessionID>', methods=['DELETE'])
 def killSession(sessionID):
-    session = termcore.getSession(sessionID)
-    if session is None:
-        return jsonify({'error': '会话不存在'}), 404
-    termcore.terminateSession(session)
-    return jsonify({'ok': True})
+    return _proxyJson('/sessions/%s' % sessionID, 'DELETE')
 
 
 def _port():
@@ -115,5 +137,5 @@ def _port():
 
 if __name__ == '__main__':
     port = _port()
-    print('[sessiond:%s] listening on 127.0.0.1:%d, token=***' % (KIND, port), flush=True)
+    print('[sessiond-front:%s] listening on 127.0.0.1:%d' % (KIND, port), flush=True)
     app.run(host='127.0.0.1', port=port, debug=False, threaded=True)

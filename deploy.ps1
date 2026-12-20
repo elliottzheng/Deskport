@@ -237,7 +237,7 @@ if ($dirty) { Say 'WARNING: git working tree is dirty' }
 Say ("code version: " + $codeVersion.commit + $(if ($dirty) { '-dirty' } else { '' }))
 
 Say 'py_compile...'
-$pyFiles = @('app.py', 'sessiond.py', 'watchdog.py') + (Get-ChildItem (Join-Path $src 'modules\*.py') | ForEach-Object { $_.FullName })
+$pyFiles = @('app.py', 'sessiond.py', 'session_broker.py', 'watchdog.py') + (Get-ChildItem (Join-Path $src 'modules\*.py') | ForEach-Object { $_.FullName })
 & $py -m py_compile @pyFiles
 if ($LASTEXITCODE -ne 0) { Say 'py_compile failed'; exit 1 }
 
@@ -359,6 +359,11 @@ if (-not (Update-SummaryBuild (Join-Path $dst 'update-summary.json') $stamp)) {
     Say 'update summary build bind failed'; exit 1
 }
 Say ('update summary bound build=' + $stamp)
+
+# session broker 持有 ConPTY/SSH 会话；先确保 broker 在线，再重启 front。
+# 已运行的 broker 会由自身重复实例检查直接退出，不会打断会话。
+Start-Vbs 'start-session-broker-local.vbs'
+Start-Vbs 'start-session-broker-ssh.vbs'
 
 $localChanged = $false
 $sshChanged = $false

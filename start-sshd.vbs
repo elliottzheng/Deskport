@@ -1,4 +1,4 @@
-' ssh session daemon launcher (sessiond.py ssh)
+' ssh session front launcher (sessiond.py ssh; sessions live in broker)
 ' Started at logon via Startup shortcut; independent from web and locald.
 Dim shell, fso, appDir, pyPath, logPath, http, portInUse
 Set shell = CreateObject("WScript.Shell")
