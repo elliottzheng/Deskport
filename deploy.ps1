@@ -65,6 +65,19 @@ $sshFiles = @('sessiond.py') + ($allModules | Where-Object { $localOnly -notcont
 
 function Say($msg) { Write-Output ("[deploy] " + $msg) }
 
+function Get-CodeVersion([string]$root) {
+    $commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $commit) { throw 'git HEAD not found' }
+    $status = & git -C $root status --porcelain 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
+    return @{ commit = [string]$commit; dirty = [bool]$status }
+}
+
+function Write-DeployVersion([string]$path, [string]$build, $version) {
+    $meta = [ordered]@{ build = $build; commit = [string]$version.commit; dirty = [bool]$version.dirty }
+    Set-Content -Path $path -Value ($meta | ConvertTo-Json -Compress) -Encoding ASCII
+}
+
 # 代理/部署进程是否跑在平台会话里 (祖先链含 sessiond.py)
 function Test-InsideSessiond {
     $procId = $PID
@@ -198,8 +211,10 @@ Say ("target=" + $dst)
 if (-not (Test-Path $dst)) { Say 'target not found'; exit 1 }
 if (-not (Test-Path $py)) { Say 'venv python not found in dev'; exit 1 }
 
-$dirty = & git status --porcelain 2>$null
+try { $codeVersion = Get-CodeVersion $src } catch { Say $_.Exception.Message; exit 1 }
+$dirty = $codeVersion.dirty
 if ($dirty) { Say 'WARNING: git working tree is dirty' }
+Say ("code version: " + $codeVersion.commit + $(if ($dirty) { '-dirty' } else { '' }))
 
 Say 'py_compile...'
 $pyFiles = @('app.py', 'sessiond.py', 'watchdog.py') + (Get-ChildItem (Join-Path $src 'modules\*.py') | ForEach-Object { $_.FullName })
@@ -318,8 +333,8 @@ $rc = $LASTEXITCODE
 Say ("sync exit=" + $rc)
 if ($rc -ge 8) { Say 'sync failed'; exit 1 }
 
-# 发布戳：meta.BUILD 优先读取它, 保证静态资源 ?v= 每次发布都变化
-Set-Content -Path (Join-Path $dst '.deploy-version') -Value $stamp -Encoding ASCII
+# 发布戳与代码版本分开：build 用于静态资源缓存，commit 用于跨实例比对
+Write-DeployVersion (Join-Path $dst '.deploy-version') $stamp $codeVersion
 
 $localChanged = $false
 $sshChanged = $false
@@ -374,6 +389,10 @@ if (-not $SkipSmoke) {
         Say ("smoke build=" + $version.build + " inbox=" + $inbox.StatusCode +
              " services=" + $summary.services.Count)
         if (-not $version.build) { $smokeOk = $false }
+        if ($version.commit -ne [string]$codeVersion.commit) {
+            Say ("smoke code version mismatch: " + $version.commit + " != " + $codeVersion.commit)
+            $smokeOk = $false
+        }
         if ($inbox.StatusCode -ne 200) { $smokeOk = $false }
         if ($null -eq $term.sessions) { $smokeOk = $false }
         foreach ($svc in $summary.services) {

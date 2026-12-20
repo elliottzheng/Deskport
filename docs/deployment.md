@@ -145,6 +145,26 @@ web 重启任务无感存活）与 `agentNodes[]`（远端 node：`name`/`url`/`
 
 测试依赖（dev 组）：pytest、websocket-client、pyflakes。
 
+## 版本标识（build / commit）
+
+- `build`：部署时间戳或开发环境缓存戳，只用于静态资源 `?v=__BUILD__` 缓存失效和发布序号；同一份代码重复部署可以有不同的 `build`。
+- `commit`：git 完整 HEAD hash；`codeRev` 在 dirty 工作树时追加 `-dirty`，是跨实例判断“是否同一份代码”的权威标识。同一干净 commit 的部署、git 拉取和联邦推送成员返回相同 `codeRev`。
+- `dirty`：当前代码是否有未提交改动；旧部署缺该字段时按 `false` 处理。
+
+非 git 部署把元数据写入安装根目录的 `.deploy-version`，格式为 JSON：
+
+```json
+{"build":"20261219-101500","commit":"0123456789abcdef0123456789abcdef01234567","dirty":false}
+```
+
+`deploy.ps1` 从源仓库 `git rev-parse HEAD` / `git status --porcelain` 取值；联邦更新由 bundle 的 `_manifest.json` 带入，`tools/fed_apply.py` 落盘时写入成员目录。`.deploy-version` 仍不进入联邦包。
+
+兼容与迁移：
+
+- 旧纯时间戳文件继续作为 `build` 使用，`commit` / `codeRev` 为空，页面显示“未知”，不会把时间戳伪装成 git 版本。
+- git 仓库（含 worktree 的 `.git` 文件）始终以当前 HEAD 和 git 状态为准，忽略 `.deploy-version` 里的代码标识；文件中的 `build` 仍可作为缓存戳。因此开发目录残留的旧 `.deploy-version` 不会再误导代码版本判断，也无需手动删除。
+- 重新执行部署或联邦推送后，非 git 实例会补齐 JSON 元数据。部署冒烟会核对部署后的 `commit`。
+
 ## 升级
 
 改 `pyproject.toml` 后执行 `uv sync`，`uv.lock` 随之更新并入库。运行 `python -m pytest tests -q` 与 `python tools/check_structure.py` 后再发布。agent node 的升级不走本流程（不在 deploy.ps1 重启清单内），见上文「agent node（front/worker）」一节。

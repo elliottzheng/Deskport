@@ -32,6 +32,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import zipfile
 from urllib.parse import quote
@@ -86,17 +87,21 @@ def _packFiles(base):
 
 
 def buildBundle(force=False):
-    """把当前安装目录打成 zip（带 _manifest.json）; 按构建号缓存在状态目录。"""
+    """把当前安装目录打成 zip（带 _manifest.json）; 按构建号+代码版本缓存。"""
     base = meta.BASE_DIR
     build = meta.BUILD
     safe = ''.join(c for c in build if c.isalnum() or c in '-_.')[:60] or 'build'
+    code = ''.join(c for c in meta.CODEREV if c.isalnum() or c in '-_.')[:16]
+    if code:
+        safe += '-' + code
     path = os.path.join(update_notes.updDir(), 'bundle-%s.zip' % safe)
     if os.path.isfile(path) and not force:
         return path, build, update_notes.sha256File(path)
 
     files = _packFiles(base)
-    manifest = {'build': build, 'generatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
-                'files': {}}
+    manifest = {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+                'dirty': meta.DIRTY,
+                'generatedAt': time.strftime('%Y-%m-%d %H:%M:%S'), 'files': {}}
     tmp = path + '.tmp'
     with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:
         for rel in files:
@@ -142,6 +147,49 @@ def _memberStatus(remote):
         return {}, '成员不可达: %s' % exc
 
 
+def codeRevOf(info):
+    info = info or {}
+    codeRev = str(info.get('codeRev') or '').strip()
+    if codeRev:
+        return codeRev
+    commit = str(info.get('commit') or '').strip()
+    return commit + ('-dirty' if commit and info.get('dirty') is True else '')
+
+
+def _buildOrder(value):
+    value = str(value or '').strip()
+    return value if re.fullmatch(r'\d{8}-\d{6}', value) else ''
+
+
+def compareVersions(hub, member):
+    """代码版本优先；旧成员缺 commit 时回退构建戳。"""
+    hubCode, memberCode = codeRevOf(hub), codeRevOf(member)
+    hubBuild = str((hub or {}).get('build') or '').strip()
+    memberBuild = str((member or {}).get('build') or '').strip()
+    if hubCode and memberCode:
+        if hubCode == memberCode:
+            label = '同代码（构建戳不同）' if hubBuild != memberBuild else '同代码'
+            return {'relation': 'same', 'label': label}
+        order = (_buildOrder(hubBuild), _buildOrder(memberBuild))
+        if all(order):
+            if order[1] < order[0]:
+                return {'relation': 'behind', 'label': '落后本机（代码版本不同）'}
+            if order[1] > order[0]:
+                return {'relation': 'ahead', 'label': '领先本机（代码版本不同）'}
+        return {'relation': 'different', 'label': '代码版本不同（先后未知）'}
+    if not hubBuild or not memberBuild:
+        return {'relation': 'unknown', 'label': '版本信息不足，无法比较'}
+    if hubBuild == memberBuild:
+        return {'relation': 'same-build', 'label': '构建号一致（代码版本未知）'}
+    order = (_buildOrder(hubBuild), _buildOrder(memberBuild))
+    if all(order):
+        if order[1] < order[0]:
+            return {'relation': 'behind', 'label': '落后本机（按构建戳）'}
+        if order[1] > order[0]:
+            return {'relation': 'ahead', 'label': '领先本机（按构建戳）'}
+    return {'relation': 'different', 'label': '构建号不同（代码版本未知）'}
+
+
 # ---------------------------------------------------------------- 中枢面
 
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
@@ -160,27 +208,34 @@ def updateConfig():
                                          update_notes.source() or '-'),
                request.remote_addr or '')
     return jsonify({'enabled': update_notes.enabled(),
-                    'source': update_notes.source(),
-                    'build': meta.BUILD})
+                    'source': update_notes.source(), **meta.versionFields()})
 
 
 @blueprint.route('/api/settings/federation/update-status', methods=['GET'])
 def hubStatus():
-    """中枢看板: 本机构建号 + 每台成员的构建号/开关/最近一次落盘状态。
+    """中枢看板: 本机代码版本 + 每台成员的代码版本/构建号/落盘状态。
 
     hubUpdate = 本机当前版本的更新摘要（成员缺什么）；row.applied =
     成员当前版本自己声明的摘要（它有什么）——两相对照就是差距。"""
     mid = (request.args.get('id') or '').strip()
     remotes = [federation.findRemote(mid)] if mid else federation.remotes()
-    out = {'hubBuild': meta.BUILD, 'hubUpdate': update_notes.currentSummary(),
-           'members': []}
+    hub = meta.versionFields()
+    out = {'hubBuild': hub['build'], 'hubCommit': hub['commit'],
+           'hubCodeRev': hub['codeRev'], 'hubDirty': hub['dirty'],
+           'hubUpdate': update_notes.currentSummary(), 'members': []}
     for remote in [r for r in remotes if r]:
         info, why = _memberInfo(remote)
+        member = info or {}
+        comparison = ({'relation': 'unreachable', 'label': why} if why
+                      else compareVersions(hub, member))
         row = {'id': remote['id'], 'name': remote['name'],
-               'build': (info or {}).get('build') or '',
-               'enabled': bool((info or {}).get('enabled')),
-               'applied': (info or {}).get('applied') or {},
-               'error': why}
+               'build': member.get('build') or '',
+               'commit': member.get('commit') or '',
+               'codeRev': codeRevOf(member), 'dirty': member.get('dirty') is True,
+               'enabled': bool(member.get('enabled')),
+               'applied': member.get('applied') or {},
+               'error': why, 'relation': comparison['relation'],
+               'relationLabel': comparison['label']}
         if mid:
             row['status'], row['statusError'] = _memberStatus(remote)
         out['members'].append(row)
@@ -207,7 +262,10 @@ def hubPush():
         with open(path, 'rb') as fh:
             r = requests.post(remote['base'] + '/api/federation/update',
                               headers=headers,
-                              data={'build': build, 'sha256': sha,
+                              data={'build': build, 'commit': meta.COMMIT,
+                                    'codeRev': meta.CODEREV,
+                                    'dirty': 'true' if meta.DIRTY else 'false',
+                                    'sha256': sha,
                                     'title': str(upd.get('title') or '')[:200],
                                     'urgency': str(upd.get('urgency') or 'normal'),
                                     'summaryText': str(upd.get('summary') or '')[:600],
@@ -226,7 +284,8 @@ def hubPush():
                'ok' if r.status_code < 300 else str(r.status_code),
                'build=%s %.1fMB %s' % (build, sizeMB, payload.get('error') or ''),
                request.remote_addr or '')
-    out = {'build': build, 'sha256': sha, 'size': os.path.getsize(path),
+    out = {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+           'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
            'member': payload, 'update': upd}
     return jsonify(out), (200 if r.status_code < 300 else r.status_code)
 

@@ -199,7 +199,8 @@
             </p>
             <p class="settings-hint" v-else>它当前没有广播外部应用（或按白名单全部被拒）。</p>
             <div class="fed-update-row">
-                <span class="fed-update-build">构建：<code>{{ remoteBuild(r) || '未知' }}</code>
+                <span class="fed-update-build">构建：<code>{{ remoteBuild(r) || '未知' }}</code><br>
+                    代码：<code :title="remoteCodeRev(r)">{{ shortCodeRev(remoteCodeRev(r)) || '未知' }}</code>
                     <em v-if="remoteUpdateHint(r)">{{ remoteUpdateHint(r) }}</em></span>
                 <button type="button" class="btn btn-secondary"
                         :id="'fed-remote-' + r.id + '-update'"
@@ -253,7 +254,7 @@
         <label class="field-label">自拉源（可选，zip 直链；GitHub zipball 也行）</label>
         <input class="input" v-model.trim="updSource" placeholder="https://…/archive/refs/heads/main.zip"
                spellcheck="false" id="fed-update-source">
-        <p class="settings-hint">本机构建：<code>{{ fedHubBuild || '未知' }}</code>。自拉源留空 = 只收中枢推送；填了也不会自动定时拉，需中枢或你自己触发（下一步再做定时）。</p>
+        <p class="settings-hint">本机构建：<code>{{ fedHubBuild || '未知' }}</code>；代码版本：<code :title="fedHubCodeRev">{{ shortCodeRev(fedHubCodeRev) || '未知' }}</code>。自拉源留空 = 只收中枢推送；填了也不会自动定时拉，需中枢或你自己触发（下一步再做定时）。</p>
         <p v-if="updMsg" class="settings-ok">{{ updMsg }}</p>
         <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
             {{ updBusy ? '保存中…' : '保存联邦更新设置' }}

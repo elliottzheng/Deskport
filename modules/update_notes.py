@@ -83,7 +83,7 @@ def validate(summary):
     return ''
 
 
-def pendingFromForm(form, build):
+def pendingFromForm(form, build, commit='', dirty=False):
     """推送方带来的摘要字段收敛成 status 里的 pending 条目（都可选，
     缺省 normal/web-only——摘要正文以包里的 update-summary.json 为准）。"""
     urgency = str(form.get('urgency') or '').strip().lower()
@@ -92,7 +92,9 @@ def pendingFromForm(form, build):
     restart = str(form.get('restart') or '').strip().lower()
     if restart not in RESTARTS:
         restart = 'web-only'
-    return {'build': str(build or ''), 'title': str(form.get('title') or '')[:200],
+    dirty = dirty is True or str(form.get('dirty') or '').strip().lower() == 'true'
+    return {'build': str(build or ''), 'commit': str(commit or ''),
+            'dirty': dirty, 'title': str(form.get('title') or '')[:200],
             'urgency': urgency, 'restart': restart,
             'summaryText': str(form.get('summaryText') or '')[:600]}
 
@@ -258,8 +260,7 @@ def _resumeSoon():
 
 @blueprint.route('/api/federation/update/info', methods=['GET'])
 def memberInfo():
-    return jsonify({'enabled': enabled(),
-                    'build': meta.BUILD,
+    return jsonify({'enabled': enabled(), **meta.versionFields(),
                     'installDir': meta.BASE_DIR,
                     'canApply': os.path.isfile(os.path.join(meta.BASE_DIR, 'tools',
                                                            'fed_apply.py')),
@@ -271,7 +272,7 @@ def memberInfo():
 @blueprint.route('/api/federation/update/status', methods=['GET'])
 def memberStatus():
     state = readStatus()
-    state['build'] = meta.BUILD
+    state.update(meta.versionFields())
     state['enabled'] = enabled()
     return jsonify(state)
 
@@ -321,8 +322,14 @@ def memberReceive():
         return jsonify({'error': '不是有效的 Deskport 更新包: %s' % exc}), 400
     if not build:
         build = str(manifest.get('build') or '')
+    commit = str(request.form.get('commit') or request.args.get('commit')
+                 or manifest.get('commit') or '').strip()
+    dirty = (request.form.get('dirty') or request.args.get('dirty')
+             or manifest.get('dirty') or False)
+    dirty = dirty is True or str(dirty).strip().lower() == 'true'
+    codeRev = commit + ('-dirty' if commit and dirty else '')
 
-    pending = pendingFromForm(request.form, build)
+    pending = pendingFromForm(request.form, build, commit, dirty)
     busy = pending['urgency'] != 'critical' and inflightCount() > 0
     if busy:
         writeStatus(state='waiting-idle', pending=pending,
@@ -331,7 +338,8 @@ def memberReceive():
         events.log('files.federation.update', '联邦更新', 'deferred',
                    'build=%s 忙，等空闲（%s）' % (build, pending['urgency']),
                    request.remote_addr or '')
-        return jsonify({'accepted': True, 'build': build, 'deferred': True,
+        return jsonify({'accepted': True, 'build': build, 'commit': commit,
+                        'codeRev': codeRev, 'dirty': dirty, 'deferred': True,
                         'reason': URGENCY_LABELS[pending['urgency']]}), 202
 
     writeStatus(pending=pending)
@@ -343,7 +351,9 @@ def memberReceive():
                'build=%s pid=%d from=%s' % (build, proc.pid,
                                             request.headers.get('X-Deskport-From', '')),
                request.remote_addr or '')
-    return jsonify({'accepted': True, 'build': build, 'helperPid': proc.pid}), 202
+    return jsonify({'accepted': True, 'build': build, 'commit': commit,
+                    'codeRev': codeRev, 'dirty': dirty,
+                    'helperPid': proc.pid}), 202
 
 
 def register(app):

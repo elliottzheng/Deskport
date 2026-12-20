@@ -25,6 +25,9 @@ def makeTree(tmp_path, monkeypatch):
         json.dumps(SUMMARY, ensure_ascii=False), encoding='utf-8')
     monkeypatch.setattr(fed_update.meta, 'BASE_DIR', str(root))
     monkeypatch.setattr(fed_update.meta, 'BUILD', 'b-test-2')
+    monkeypatch.setattr(fed_update.meta, 'COMMIT', 'a' * 40)
+    monkeypatch.setattr(fed_update.meta, 'CODEREV', 'a' * 40)
+    monkeypatch.setattr(fed_update.meta, 'DIRTY', False)
     monkeypatch.setattr(config, 'stateDir', lambda: str(tmp_path / 'state'))
     return root
 
@@ -66,13 +69,15 @@ def test_validate_rejects_missing_or_wrong():
 
 def test_pending_from_form_defaults_and_caps():
     p = update_notes.pendingFromForm({}, 'b1')
-    assert p == {'build': 'b1', 'title': '', 'urgency': 'normal',
-                 'restart': 'web-only', 'summaryText': ''}
+    assert p == {'build': 'b1', 'commit': '', 'dirty': False, 'title': '',
+                 'urgency': 'normal', 'restart': 'web-only', 'summaryText': ''}
     long = 'x' * 900
     p2 = update_notes.pendingFromForm(
         {'urgency': 'CRITICAL', 'title': long, 'summaryText': long}, 'b2')
     assert p2['urgency'] == 'critical'          # 大写收敛
     assert len(p2['title']) == 200 and len(p2['summaryText']) == 600
+    p3 = update_notes.pendingFromForm({}, 'b3', 'c' * 40, True)
+    assert p3['commit'] == 'c' * 40 and p3['dirty'] is True
 
 
 def test_validator_tool_rejects_missing(tmp_path, capsys):
@@ -188,9 +193,23 @@ def test_info_carries_applied_and_pending(env, monkeypatch):
     data = r.get_json()
     assert data['applied']['title'] == '测试更新批次'
     assert data['pending']['build'] == 'next'
+    assert data['commit'] == 'a' * 40 and data['codeRev'] == 'a' * 40
+    assert data['dirty'] is False
 
 
 def test_member_status_still_served(env):
     r = env['c'].get('/api/federation/update/status')
     assert r.status_code == 200
-    assert r.get_json()['build'] == 'b-test-2'
+    body = r.get_json()
+    assert body['build'] == 'b-test-2'
+    assert body['commit'] == 'a' * 40 and body['codeRev'] == 'a' * 40
+    assert body['dirty'] is False
+
+
+def test_received_bundle_pending_carries_manifest_commit(env):
+    r = pushBundle(env['c'])
+    assert r.status_code == 202
+    body = r.get_json()
+    assert body['commit'] == 'a' * 40 and body['codeRev'] == 'a' * 40
+    assert body['dirty'] is False
+    assert update_notes.readStatus()['pending']['commit'] == 'a' * 40

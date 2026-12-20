@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """版本、运行状态与诊断 — /api/version、/api/diagnostics。
 
-BUILD 同时用于页面静态资源缓存戳 (HTML 里的 __BUILD__ 占位)。
+build 是部署/静态资源缓存戳；commit 是 git HEAD，codeRev 在 dirty 时追加标记，
+用于跨实例判断是否同一份代码。非 git 部署从 .deploy-version 读取代码版本。
 """
 import datetime
 import io
+import json
 import os
 import platform
 import subprocess
@@ -23,38 +25,82 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STARTED_AT = time.time()
 
 
-def _build():
-    # prod 部署时写入 .deploy-version：git 在 prod 不更新，靠它保证每次发布
-    # 静态资源 URL 的 ?v= 都变化，避免 immutable 缓存把新 JS 挡在门外
+def _dirtyValue(value):
+    if value is True:
+        return True
+    if value is False or value is None:
+        return False
+    return str(value).strip().lower() in ('1', 'true', 'yes')
+
+
+def _readDeploy(base):
     try:
-        with open(os.path.join(BASE_DIR, '.deploy-version'), encoding='utf-8') as f:
-            stamp = f.read().strip()
-        if stamp:
-            return stamp
+        with open(os.path.join(base, '.deploy-version'), encoding='utf-8') as f:
+            raw = f.read().strip()
     except OSError:
-        pass
+        return {'build': '', 'commit': '', 'dirty': False}
+    if not raw:
+        return {'build': '', 'commit': '', 'dirty': False}
     try:
-        out = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'],
-                             cwd=BASE_DIR, capture_output=True, text=True,
-                             timeout=3, creationflags=0x08000000)
-        value = (out.stdout or '').strip()
-        if value:
-            dirty = subprocess.run(['git', 'status', '--porcelain'],
-                                   cwd=BASE_DIR, capture_output=True, text=True,
-                                   timeout=3, creationflags=0x08000000)
-            if (dirty.stdout or '').strip():
-                # dev 每次启动换一个缓存戳，避免浏览器/Service Worker 拿着旧 JS 测新代码
-                value += '-dirty-' + str(int(STARTED_AT))
-            return value
+        data = json.loads(raw)
+    except ValueError:
+        return {'build': raw, 'commit': '', 'dirty': False}
+    if not isinstance(data, dict):
+        return {'build': raw, 'commit': '', 'dirty': False}
+    return {'build': str(data.get('build') or '').strip(),
+            'commit': str(data.get('commit') or '').strip(),
+            'dirty': _dirtyValue(data.get('dirty'))}
+
+
+def _gitVersion(base):
+    flags = 0x08000000 if os.name == 'nt' else 0
+    try:
+        out = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=base,
+                             capture_output=True, text=True, timeout=3,
+                             creationflags=flags)
+        commit = (out.stdout or '').strip()
+        if not commit:
+            return '', False
+        dirty = subprocess.run(['git', 'status', '--porcelain'], cwd=base,
+                               capture_output=True, text=True, timeout=3,
+                               creationflags=flags)
+        return commit, bool((dirty.stdout or '').strip())
     except (OSError, subprocess.SubprocessError):
-        pass
+        return '', False
+
+
+def _fallbackBuild(base):
     try:
-        return str(int(os.path.getmtime(os.path.join(BASE_DIR, 'app.py'))))
+        return str(int(os.path.getmtime(os.path.join(base, 'app.py'))))
     except OSError:
         return 'dev'
 
 
-BUILD = _build()
+def versionInfo(baseDir=None):
+    base = baseDir or BASE_DIR
+    deploy = _readDeploy(base)
+    build, commit, dirty = deploy['build'], deploy['commit'], deploy['dirty']
+    if os.path.exists(os.path.join(base, '.git')):
+        commit, dirty = _gitVersion(base)
+        if not build:
+            build = commit[:7] if commit else ''
+            if dirty and build:
+                build += '-dirty-' + str(int(STARTED_AT))
+    if not build:
+        build = _fallbackBuild(base)
+    codeRev = commit + ('-dirty' if commit and dirty else '')
+    return {'build': build, 'commit': commit, 'codeRev': codeRev, 'dirty': dirty}
+
+
+_VERSION = versionInfo()
+BUILD = _VERSION['build']
+COMMIT = _VERSION['commit']
+CODEREV = _VERSION['codeRev']
+DIRTY = _VERSION['dirty']
+
+
+def versionFields():
+    return {'build': BUILD, 'commit': COMMIT, 'codeRev': CODEREV, 'dirty': DIRTY}
 
 
 def _daemons():
@@ -92,7 +138,7 @@ def register(app):
     @app.route('/api/version')
     def version():
         return jsonify({
-            'build': BUILD,
+            **versionFields(),
             'startedAt': datetime.datetime.fromtimestamp(STARTED_AT)
                                     .strftime('%Y-%m-%d %H:%M:%S'),
             'uptimeSeconds': int(time.time() - STARTED_AT),
@@ -142,7 +188,7 @@ def register(app):
             health = internal_api.health(kind, timeout=1.5)
             sessions[kind] = (health or {}).get('sessions')
         return jsonify({
-            'build': BUILD,
+            **versionFields(),
             'python': sys.version,
             'platform': platform.platform(),
             'pid': os.getpid(),

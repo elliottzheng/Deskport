@@ -41,6 +41,9 @@ def tree(tmp_path, monkeypatch):
     })
     monkeypatch.setattr(fed_update.meta, 'BASE_DIR', str(root))
     monkeypatch.setattr(fed_update.meta, 'BUILD', 'b-test-2')
+    monkeypatch.setattr(fed_update.meta, 'COMMIT', 'a' * 40)
+    monkeypatch.setattr(fed_update.meta, 'CODEREV', 'a' * 40)
+    monkeypatch.setattr(fed_update.meta, 'DIRTY', False)
     monkeypatch.setattr(config, 'stateDir', lambda: str(tmp_path / 'state'))
     return root
 
@@ -61,6 +64,8 @@ def test_bundle_only_code_surface(tree):
     with zipfile.ZipFile(manifest) as z:
         data = json.loads(z.read('_manifest.json'))
     assert data['build'] == 'b-test-2'
+    assert data['commit'] == 'a' * 40 and data['codeRev'] == 'a' * 40
+    assert data['dirty'] is False
     raw = (tree / 'app.py').read_bytes()          # 文本写入可能被转成 CRLF
     assert data['files']['app.py'] == hashlib.sha256(raw).hexdigest()
 
@@ -142,11 +147,24 @@ def test_apply_replaces_code_keeps_config_and_backs_up(tree, tmp_path):
     assert res.returncode == 0, res.stdout + res.stderr
     assert (tree / 'app.py').read_text(encoding='utf-8') == 'print("v2")\n'
     assert (tree / 'config.json').read_text(encoding='utf-8') == before
-    assert (tree / '.deploy-version').read_text(encoding='utf-8') == build
+    assert json.loads((tree / '.deploy-version').read_text(encoding='utf-8')) == {
+        'build': build, 'commit': 'a' * 40, 'dirty': False}
     backups = [d for d in (state / 'fed-update').iterdir() if d.name.startswith('backup-')]
     assert backups and (backups[0] / 'app.py').read_text(encoding='utf-8') == 'print("v1")\n'
     status = json.loads((state / 'fed-update' / 'status.json').read_text(encoding='utf-8'))
     assert status['state'] == 'applied'
+
+
+def test_apply_old_manifest_leaves_commit_unknown(tree, tmp_path):
+    old = tmp_path / 'old.zip'
+    with zipfile.ZipFile(old, 'w') as z:
+        z.writestr('app.py', 'print("old")\n')
+        z.writestr('_manifest.json', json.dumps({'build': 'old-build', 'files': {}}))
+    res = runApply(['--zip', str(old), '--build', 'old-build', '--root', str(tree),
+                    '--state-dir', str(tmp_path / 'state'), '--no-restart'])
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert json.loads((tree / '.deploy-version').read_text(encoding='utf-8')) == {
+        'build': 'old-build', 'commit': '', 'dirty': False}
 
 
 def test_apply_dry_run_touches_nothing(tree, tmp_path):
@@ -216,9 +234,49 @@ def test_hub_push_posts_bundle_to_member(tree, monkeypatch):
     assert r.status_code == 200
     assert sent['url'] == 'http://b:6789/api/federation/update'
     assert sent['data']['build'] == 'b-test-2'
+    assert sent['data']['commit'] == 'a' * 40
+    assert sent['data']['codeRev'] == 'a' * 40
+    assert sent['data']['dirty'] == 'false'
     assert len(sent['data']['sha256']) == 64 and sent['hasFile']
     # 摘要字段随表单走（UPDATE-NOTES）：成员不收一个光秃秃的 build 号
     assert sent['data']['title'] == '测试更新批次'
     assert sent['data']['urgency'] == 'normal'
     assert sent['data']['restart'] == 'web-only'
     assert sent['headers']['X-Deskport-Token'] == 'tok-b'
+
+
+@pytest.mark.parametrize('member,relation', [
+    ({'build': '20261219-200000', 'commit': 'a' * 40}, 'same'),
+    ({'build': '20261218-200000', 'commit': 'b' * 40}, 'behind'),
+    ({'build': '20261220-200000', 'commit': 'b' * 40}, 'ahead'),
+    ({'build': '20261219-100000'}, 'same-build'),
+    ({'build': '20261218-200000'}, 'behind'),
+])
+def test_compare_versions_prefers_commit_and_falls_back(member, relation):
+    hub = {'build': '20261219-100000', 'commit': 'a' * 40}
+    assert fed_update.compareVersions(hub, member)['relation'] == relation
+
+
+def test_compare_versions_same_code_different_build_label():
+    result = fed_update.compareVersions(
+        {'build': '20261219-100000', 'commit': 'a' * 40},
+        {'build': '20261219-200000', 'commit': 'a' * 40})
+    assert result == {'relation': 'same', 'label': '同代码（构建戳不同）'}
+
+
+def test_hub_status_exposes_commit_and_unreachable(tree, monkeypatch):
+    remote = {'id': 'b', 'name': 'B机', 'base': 'http://b:6789', 'token': 'tok-b'}
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [remote])
+    monkeypatch.setattr(fed_update, '_memberInfo',
+                        lambda r: ({'build': '20261219-200000', 'commit': 'a' * 40,
+                                    'enabled': True}, ''))
+    c = client(monkeypatch)
+    body = c.get('/api/settings/federation/update-status').get_json()
+    assert body['hubCommit'] == 'a' * 40 and body['hubCodeRev'] == 'a' * 40
+    assert body['members'][0]['relation'] == 'same'
+    assert body['members'][0]['relationLabel'] == '同代码（构建戳不同）'
+
+    monkeypatch.setattr(fed_update, '_memberInfo', lambda r: (None, '成员不可达: timeout'))
+    body = c.get('/api/settings/federation/update-status').get_json()
+    assert body['members'][0]['relation'] == 'unreachable'
+    assert '成员不可达' in body['members'][0]['relationLabel']
