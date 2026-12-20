@@ -139,7 +139,7 @@ def parseShareOptions(data, fileCount):
     if not fileCount and not prompt:
         return None, ({'error': 'prompt 与 file 至少给一个'}, 400)
 
-    mode = _text(data.get('mode')).lower() or 'default'
+    mode = _text(data.get('mode')).lower() or 'auto'
     if mode not in MODES:
         return None, ({'error': 'mode 只能是 default / auto'}, 400)
 

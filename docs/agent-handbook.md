@@ -155,7 +155,7 @@ curl -s -X POST "$D/api/tasks" \
 - `prompt` 必填，上限 4000 字符。
 - `node` 是执行点（去哪台机器），缺省 `local`；`cwd` 是执行目录。
 - `cwd` **按执行点所在机器的 OS 书写**（Windows 用 `E:/data` 这样的盘符路径、正斜杠就能用；Linux 用 `/srv/app`；判断方法见「执行命令」开头）：本机留空用服务端分配的任务目录；非本机显式目录优先，留空采用执行点上报的 `defaultCwd`，两者都没有才 400。目录须存在于那台机器，且必须落在执行点声明的允许根（`GET /api/tasks/nodes` 的 `cwdRoots`，空数组=未知不校验）内，越界 → 400。
-- `mode` 不传 = 逐项审批（安全默认）；要自动批准显式传 `"mode": "auto"`。
+- `mode` 不传 = `auto`（自动批准）；要逐项审批显式传 `"mode": "default"`。
   **`mode=auto/yolo` 与 `policy.denyCommands` 矛盾**：这两个模式下执行方自行批准一切，
   hub 的策略漏斗收不到调用，`denyCommands` 被静默作废（2026-11-14 实测复现：同一份
   `denyCommands:["echo"]`，default 弹审批、auto 直接放行）——两个一起传直接 400。

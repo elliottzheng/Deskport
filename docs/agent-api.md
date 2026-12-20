@@ -177,7 +177,7 @@ POST /api/agent/share           (scope=share, multipart/form-data)
   node     可选；缺省 local；也可填 agent node 或联邦成员
   cwd      可选；远端留空采用该执行点上报的 defaultCwd，没有则 400
   model    可选；建新任务时的模型（须在该执行点的 models 里）
-  mode     可选 default|auto（缺省 default = 逐项审批）
+  mode     可选 default|auto（缺省 auto = 自动批准）
   title    可选；建新任务时的标题（≤40 字；留空按 prompt 自动生成）
   organize 可选 none|folder（缺省 none）；folder = 新建文件夹装附件
   folderName 可选；folder 模式缺省 share-<YYYYMMDD-HHmm>，重名自动 (2)
@@ -431,7 +431,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/tasks | 任务列表 + `running`/`queued` 计数（全局实数）、`limit`（缺省上限）与 `nodes[]`（各执行点 `{name, running, limit}`，按执行点计数） |
-| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`；本机 `cwd` 缺省任务目录，远端缺省采用节点 `defaultCwd`；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
+| POST | /api/tasks | 建任务 → 202 `{task, paths, titleSource}`；入参 `{prompt, node, cwd, mode, model, effort, paths, attachments, title?}`，`node` 缺省 `local`；`mode` 缺省 `auto`；本机 `cwd` 缺省任务目录，远端缺省采用节点 `defaultCwd`；`effort`（off/low/medium/high/xhigh/max）按执行点模型 `support_efforts` 校验，不支持 400 带可选值 |
 | GET | /api/tasks/<id> | 任务详情 `{task}`：`status`/`model`/`effort`/`workspace`/`cwd`/`context{used,max}`/`commands`/`lastSeq`/`currentTool`/`queuedMessages`/`backgroundProcs`/`memoryMB`；`?events=1` 附带最近 500 条事件 |
 | PATCH | /api/tasks/<id> | 改名 `{title}`（网页会话与令牌均可；令牌只能改它建的或绑主管名下的）→ `{ok, title, titleSource, task}` |
 | GET | /api/tasks/<id>/events?after=N | 增量事件（`since` 等价接受） |
@@ -539,8 +539,7 @@ DELETE /api/agent/ssh/sessions/<sid>
     进入 hub 任务卡的 error/事件。
   - 范围：工作线仍拒绝联邦执行点（含复合节点）；工作项项目节点仍只支持
     `local` 或有 SSH 通道的 agent node，复合节点不作为项目节点接入。
-- `mode`：不传 = `default`（**逐项审批**，安全默认）；要自动批准必须显式
-  `auto`；另有 `plan` / `yolo`；
+- `mode`：不传 = `auto`（**自动批准**）；要逐项审批显式传 `default`；另有 `plan` / `yolo`；
 - **标题（`title`，可选，批次 T）**：≤40 字（超长截断，换行折成空格），给了就用
   它、任务记 `titleSource=given`；**留空自动生成**（`titleSource=derived`）：
   取提示词第一行非空文本 → 剥开头的【…】[…]、Markdown `#`/`-`/`*`/`>`、序号

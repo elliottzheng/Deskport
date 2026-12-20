@@ -188,8 +188,8 @@ def createTaskResponse(data, start=True):
             return error, 400 if code == 404 else code
         node = task_node.federationNodeName(member['name'], info['name'])
         agent_nodes.cacheNodeInfo(node, info)
-    # 不传 mode 时逐项审批（安全默认）——要自动批准必须显式传 auto
-    mode = (data.get('mode') or 'default').lower()
+    # 不传 mode 时自动批准；要逐项审批显式传 default
+    mode = (data.get('mode') or 'auto').lower()
     if mode not in ('auto', 'default', 'plan', 'yolo'):
         return ({'error': 'mode 只能是 auto / default / plan / yolo'}), 400
     model = str(data.get('model') or '').strip()

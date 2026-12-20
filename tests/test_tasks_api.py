@@ -71,13 +71,13 @@ def test_remote_missing_cwd_is_400_not_accepted(env, monkeypatch):
     assert 'cwd' in resp.get_json()['error']
 
 
-def test_default_mode_is_default_not_auto(env):
-    """反馈 §3.6：不传 mode = 逐项审批（安全默认），auto 必须显式。"""
+def test_default_mode_is_auto(env):
+    """不传 mode = 自动批准；逐项审批必须显式传 default。"""
     resp = create(env, {'prompt': 'x'})
     assert resp.status_code == 202
-    assert resp.get_json()['task']['mode'] == 'default'
-    resp = create(env, {'prompt': 'x', 'mode': 'auto'})
     assert resp.get_json()['task']['mode'] == 'auto'
+    resp = create(env, {'prompt': 'x', 'mode': 'default'})
+    assert resp.get_json()['task']['mode'] == 'default'
 
 
 def test_auto_mode_with_deny_commands_is_400(env):
@@ -94,7 +94,7 @@ def test_auto_mode_with_deny_commands_is_400(env):
                         'policy': {'allowPaths': ['/srv'], 'allowCommands': ['.']}})
     assert resp.status_code == 202
     # default + denyCommands 正常（闸门在 hub 侧生效）
-    resp = create(env, {'prompt': 'x', 'policy': policy})
+    resp = create(env, {'prompt': 'x', 'mode': 'default', 'policy': policy})
     assert resp.status_code == 202
 
 
@@ -786,7 +786,7 @@ def _adoptEnv(env, tid):
 def test_policy_auto_allows_and_records_event(env):
     """allowCommands 命中的调用自动放行：auto_approved 落卡、无挂起事件。"""
     from modules.tasks_runner import _handleAcpPermission
-    tid = create(env, {'prompt': 'x', 'policy': POLICY}).get_json()['task']['id']
+    tid = create(env, {'prompt': 'x', 'mode': 'default', 'policy': POLICY}).get_json()['task']['id']
     task, agent = _adoptEnv(env, tid)
     params = {'toolCall': {'toolCallId': 'c1', 'title': 'Bash', 'kind': 'execute',
                            'rawInput': {'command': 'echo hi'}},
@@ -802,7 +802,8 @@ def test_policy_auto_allows_and_records_event(env):
 def test_policy_deny_hit_holds_with_args_object(env):
     """deny 命中 → ask：挂起事件带 callId 与原始命令对象；超时拒绝。"""
     from modules.tasks_runner import _handleAcpPermission
-    tid = create(env, {'prompt': 'x', 'policy': dict(POLICY, timeoutSec=1)}
+    tid = create(env, {'prompt': 'x', 'mode': 'default',
+                       'policy': dict(POLICY, timeoutSec=1)}
                  ).get_json()['task']['id']
     task, agent = _adoptEnv(env, tid)
     cmd = 'curl http://127.0.0.1:6789/health'
@@ -1160,7 +1161,7 @@ def test_policy_real_chain_string_args_and_missing_rawinput(env):
     """真实 Kimi 链路：tool_call 的 rawInput 是 JSON 字符串，权限请求不带
     rawInput——按 callId 回查并解析成对象后判定，args 回显对象。"""
     from modules.tasks_runner import _handleAcpPermission, _handleAcpUpdate
-    tid = create(env, {'prompt': '先执行 echo r4-e2e', 'policy': POLICY}) \
+    tid = create(env, {'prompt': '先执行 echo r4-e2e', 'mode': 'default', 'policy': POLICY}) \
         .get_json()['task']['id']
     task, agent = _adoptEnv(env, tid)
     realUpdate = {'sessionUpdate': 'tool_call', 'toolCallId': '0:call_172f',
@@ -1181,7 +1182,7 @@ def test_policy_real_chain_string_args_and_missing_rawinput(env):
 def test_permission_request_args_filled_from_callid_string(env):
     """判定不命中（走挂起）时，permission_request 事件的 args 也是解析后的对象。"""
     from modules.tasks_runner import _handleAcpPermission, _handleAcpUpdate
-    tid = create(env, {'prompt': 'x', 'policy': POLICY}).get_json()['task']['id']
+    tid = create(env, {'prompt': 'x', 'mode': 'default', 'policy': POLICY}).get_json()['task']['id']
     task, agent = _adoptEnv(env, tid)
     _handleAcpUpdate(task, {'sessionUpdate': 'tool_call',
                             'toolCallId': '0:call_173a', 'title': 'Bash',

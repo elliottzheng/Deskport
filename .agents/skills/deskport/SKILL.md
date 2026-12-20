@@ -128,7 +128,7 @@ POST /api/tasks
   `GET /api/tasks/nodes`（agent node / 联邦成员）。`cwd` = 执行目录：
   缺省 = Deskport 分配的任务目录。
 - 旧字段（引擎选择）已移除：传了直接 400，不会被忽略或映射。
-- `mode` 不传 = `default`（逐项审批，安全默认）；要自动批准显式传 `"mode": "auto"`。
+- `mode` 不传 = `auto`（自动批准）；要逐项审批显式传 `"mode": "default"`。
   **`mode=auto/yolo` 与 `policy.denyCommands` 矛盾**：这两个模式下执行方自行批准一切，
   hub 的策略漏斗收不到调用，denyCommands 被静默作废（2026-11-14 实测复现）——
   两个一起传直接 400。要"外推前必须停下审批"就用 `default`。
