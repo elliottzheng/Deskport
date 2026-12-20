@@ -5,7 +5,6 @@
 """
 import json
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -344,7 +343,7 @@ def test_session_thread_sends_and_records_baton(env):
                   workline={'id': wl['id'], 'rev': wl['rev']},
                   worklineBlock=block)
     record = []
-
+    prompted = threading.Event()
     class Client:
         def __init__(self, cwd, on_update=None, on_permission=None,
                      mode='auto', prompt_timeout=0, model=''):
@@ -355,6 +354,7 @@ def test_session_thread_sends_and_records_baton(env):
 
         def prompt(self, text, timeout=None):
             record.append(text)
+            prompted.set()
             return {'stopReason': 'end_turn'}
 
         def set_mode(self, mode):
@@ -368,17 +368,19 @@ def test_session_thread_sends_and_records_baton(env):
 
         def shutdown(self):
             pass
-
-    threading.Thread(target=runner._sessionThread, args=(task, []),
-                     kwargs={'clientFactory': Client}, daemon=True).start()
-    for _ in range(100):
-        if record:
-            break
-        time.sleep(0.05)
+    t = threading.Thread(target=runner._sessionThread, args=(task, []),
+                         kwargs={'clientFactory': Client}, daemon=True)
+    t.start()
+    assert prompted.wait(30), task.get('error')
     assert record and 'THREAD-MARKER' in record[0]
     users = [e['text'] for e in task['events'] if e.get('type') == 'user']
     assert 'THREAD-MARKER' in users[0]
     assert '不要使用后台任务' in users[0]
+    agent = env.repo.agentOf(task['id'])
+    if agent is not None:
+        agent['queue'].put({'type': 'close'})
+    t.join(10)
+    assert not t.is_alive()
 
 
 # ---------------------------------------------------------------- 纯函数
