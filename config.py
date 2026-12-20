@@ -291,8 +291,18 @@ def _sharedToken(path):
 
 
 def getSessiondToken(kind='local'):
-    r"""web 与对应守护进程的共享令牌; 首次调用原子创建, 两个服务各自独立。"""
+    r"""web 与对应 front 的共享令牌; 首次调用原子创建, 两个服务各自独立。"""
     return _sharedToken(statePath('sessiond_token_' + kind))
+
+
+def sessiondBrokerPortPath(kind='local'):
+    """local/ssh broker 的端口文件路径。"""
+    return statePath('sessiond-brokers/' + kind + '.port')
+
+
+def getSessiondBrokerToken(kind='local'):
+    r"""front 与对应 broker 的共享令牌; 首次调用原子创建, 两个 broker 各自独立。"""
+    return _sharedToken(statePath('sessiond_broker_token_' + kind))
 
 
 def getAgentNodeToken():

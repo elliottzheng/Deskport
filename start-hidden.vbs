@@ -44,7 +44,7 @@ RotateLog logPath, 10485760
 ' also brings up the two session daemons and the watchdog. Their own scripts
 ' check the port first, so repeated calls are harmless.
 Dim helper
-For Each helper In Array("start-locald.vbs", "start-sshd.vbs", "start-watchdog.vbs")
+For Each helper In Array("start-session-broker-local.vbs", "start-session-broker-ssh.vbs", "start-locald.vbs", "start-sshd.vbs", "start-watchdog.vbs")
     If fso.FileExists(appDir & "\" & helper) Then
         shell.Run "wscript.exe """ & appDir & "\" & helper & """", 0, False
     End If

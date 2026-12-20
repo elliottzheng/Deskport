@@ -1,18 +1,18 @@
 {
   "build": "",
-  "title": "版本标识一致性与联邦批量更新看板",
+  "title": "sessiond front/broker 拆分",
   "urgency": "normal",
-  "restart": "web-only",
-  "summary": "将部署构建戳与代码版本分开：build 继续用于静态资源缓存和发布序号，commit/codeRev 作为跨实例判断同一份代码的权威标识。部署与联邦更新写入 JSON 元数据，git 仓库完全忽略残留 .deploy-version 并从 HEAD 生成 build；设置页按代码版本比较，旧成员缺 commit 时回退构建戳。同时保留摘要构建绑定、批量推送和成员内部执行点看板。需重启 web；守护进程随代码更新按需重启。",
+  "restart": "full",
+  "summary": "把 sessiond 拆成薄 front 与独立 session broker：ConPTY/SSH 会话、输出队列和回放缓冲由 broker 持有，front 只做认证和代理。上线后重启 web 或 sessiond front 不再中断终端/SSH 会话；首次切换会断开旧 front 持有的现有会话，需按维护窗口处理。broker 崩溃或整机重启仍会丢会话。",
   "changes": [
-    "modules/meta.py：解析新旧 .deploy-version，git 仓库忽略该文件并由 HEAD 生成 build/commit/codeRev/dirty",
-    "modules/update_notes.py：摘要构建绑定、三态过期判定与成员代码版本回执",
-    "modules/fed_update.py：bundle manifest、代码版本优先的 delta 比较、批量推送与成员节点看板",
-    "tools/fed_apply.py：落盘写入 JSON 元数据并保护 .deploy-version",
-    "deploy.ps1：写入 build/commit/dirty 与摘要 build，冒烟核对 commit",
-    "frontend/settings.html 与 settings-federation.js：代码版本、比较状态、过期警告和批量结果",
-    "tests：覆盖元数据、部署/落盘、bundle、比较规则、批量推送与看板",
-    "docs：补充版本格式、兼容迁移、API 与联邦更新说明"
+    "新增 session_broker.py：local/ssh broker 持有 ConPTY、SSH channel、会话注册表与回放缓冲",
+    "sessiond.py 退化为 front：broker 发现、令牌认证、HTTP/WS 代理与健康检查",
+    "config.py/internal_api.py：broker 端口文件、独立令牌、健康检查与 WS URL",
+    "start-hidden.vbs、watchdog.py、deploy.ps1：broker 自启、独立故障恢复与上线顺序",
+    "新增 start-session-broker-local.vbs / start-session-broker-ssh.vbs",
+    "modules/fed_update.py：联邦更新包纳入 broker 入口与启动脚本",
+    "tests：front 代理、broker 发现/令牌、本地终端 front 重启存活回归",
+    "docs：更新 sessiond/deployment/architecture 与 front/broker 设计"
   ],
   "commits": []
 }

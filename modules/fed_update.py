@@ -27,10 +27,11 @@ blueprint = Blueprint('fed_update', __name__)
 MB = 1024 * 1024
 PUSH_TIMEOUT = (5, 600)
 TOP_FILES = ('app.py', 'auth.py', 'config.py', 'config.example.json',
-             'sessiond.py', 'watchdog.py', 'pyproject.toml', 'uv.lock',
+             'sessiond.py', 'session_broker.py', 'watchdog.py', 'pyproject.toml', 'uv.lock',
              'update-summary.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
              'start-hidden.vbs', 'start-watchdog.vbs', 'start-locald.vbs',
-             'start-sshd.vbs', 'start-agentnode.vbs')
+             'start-sshd.vbs', 'start-agentnode.vbs',
+             'start-session-broker-local.vbs', 'start-session-broker-ssh.vbs')
 TOP_DIRS = ('modules', 'frontend', 'agent_node', 'tools', 'sdk')
 SKIP_DIRS = {'__pycache__', '.venv', '.git', '.wt', '.run', '.tmp', 'logs',
              'node_modules', '.pytest_cache', '.pytest-tmp', '.deploy-backup', '.agents'}

@@ -31,6 +31,15 @@ CHECKS = [
 ]
 
 
+def _brokerPort(kind):
+    try:
+        import json
+        with open(config.sessiondBrokerPortPath(kind), encoding='utf-8') as f:
+            return int(json.load(f).get('port') or 0)
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
 def _checks():
     """端口从 config.json 读取，与 web/sessiond 保持单一来源。"""
     ports = {
@@ -39,6 +48,11 @@ def _checks():
         'ssh': config.getSessiondPort('ssh'),
     }
     checks = [(name, url % ports[name], vbs) for name, url, vbs in CHECKS]
+    for kind, vbs in (('local', 'start-session-broker-local.vbs'),
+                      ('ssh', 'start-session-broker-ssh.vbs')):
+        checks.append(('%s-broker' % kind,
+                       'http://127.0.0.1:%d/health' % (_brokerPort(kind) or 0),
+                       vbs))
     nodePort = config.getLocalAgentNodePort()
     if nodePort:
         checks.append(('anode', 'http://127.0.0.1:%d/health' % nodePort,

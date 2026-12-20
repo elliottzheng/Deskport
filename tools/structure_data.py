@@ -11,7 +11,7 @@ BUDGET = {'.py': 400, '.js': 500, '.css': 500}
 # 现有超预算文件（上限 = 当前行数）；未列本表的新文件仍必须直接符合预算。
 LEGACY = {
     'modules/task_policy.py': 439,   # 2026-11-30 +4=敏感路径按未剥引号原文前置判定，堵 allowCommands:^ 绕过（反馈 415ffdb8）                # 2026-11-30 +3=env-dump 询问接线（正则表在 task_policy_readonly，反馈 f10b6e05）                # 审批边界判定（纯函数）；2026-11-15 合并 main（拆出 task_policy_pipe/task_policy_readonly）后新登记：L5 按名字批量杀进程内建询问（KILL_BY_NAME_RES/killByNameHit + evaluate 接线，policy 压不掉）
-    'config.py': 647,   # 全局配置聚合；2026-12-19 功能 5a +33=modelProbeTimeoutSec；功能 1a setAgentNodes +4=写回锁（规格批准）
+    'config.py': 657,   # 全局配置聚合；2026-12-20 sessiond broker +10=broker 端口/令牌 helper（设计批准）
     'modules/settings.py': 578,   # 2026-12-19 功能 1a 验收修复 + 一键部署蓝图装配（规格批准）
     # .agents/skills/deskport/{deskport,driver}.py 是发给外部智能体的「拷一个文件就能跑」
     # 客户端/驱动（零依赖、也能当 CLI），拆分会破坏这个约定——按单文件登记，只许变短。

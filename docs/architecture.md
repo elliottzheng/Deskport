@@ -178,7 +178,7 @@ detail 带 `[联邦:<来源>]` 前缀，`agent.task.*` 的 target 即
 
 ## 终端模块线程模型
 
-核心代码：`modules/termcore.py`（`TermSession`、`SessionRegistry`、ConPTY 后端、reader/reaper 线程）；`modules/wsproto.py` 是协议层（帧编解码与 `attachAndPump` 附着泵）；`modules/terminal.py` 只做本地 ConPTY 的装配与 HTTP 端点，SSH 侧复用同一套内核（`ssh_terminal.py` 提供 `SSHBackend`）。会话对象与 WS 连接解耦——**进程在 WS 断开后继续存活**，这是断线重连与回放的基础。涉及三类线程：
+核心代码：`modules/termcore.py`（`TermSession`、`SessionRegistry`、ConPTY 后端、reader/reaper 线程）；`modules/wsproto.py` 是协议层（帧编解码与 `attachAndPump` 附着泵）；`modules/terminal.py` 只做本地 ConPTY 的装配与 HTTP 端点，SSH 侧复用同一套内核（`ssh_terminal.py` 提供 `SSHBackend`）。这些会话对象现在由 `session_broker.py` 持有，`sessiond.py` 只是 front 代理；因此重启 front/web 不影响会话。会话对象与 WS 连接解耦——**进程在 WS 断开后继续存活**，这是断线重连与回放的基础。涉及三类线程：
 
 | 线程 | 数量 | 职责 |
 |---|---|---|

@@ -41,7 +41,7 @@ copy config.example.json config.json    # 填写密码
 | `aiCommand` | 自动 | 终端里启动的 AI CLI；空 = 探测 `omp` / `kimi`，都无则 `pwsh.exe` |
 | `decisionApiKey` | 空 | SiliconFlow Key；空则使用本地词面匹配 |
 | `pinnedApps` | `[]` | 控制台固定应用：开始菜单名或 `.exe/.lnk` 路径 |
-| `sessiondUrl` / `sshSessiondUrl` | `http://127.0.0.1:6791` / `6792` | 会话守护进程地址。**会话只在守护进程里跑，没有退回 web 进程内的兜底**（2026-11-17 事故：空值让升级重启连带杀掉全部本地会话）；守护进程不在时终端接口 502，由 watchdog 拉起 |
+| `sessiondUrl` / `sshSessiondUrl` | `http://127.0.0.1:6791` / `6792` | sessiond front 地址。front 只做代理，实际 ConPTY/SSH 会话在独立 broker 中；**没有退回 web 进程内的兜底**。front/broker 不在时终端接口 503，由 watchdog 拉起 |
 
 改密细节：
 
@@ -68,7 +68,7 @@ copy config.example.json config.json    # 填写密码
 `start-hidden.vbs` 会：
 
 - 以隐藏窗口（`WshShell.Run` 样式 0）启动 `app.py`，`cmd >> run.log` 追加日志；
-- 依次拉起 `start-locald.vbs`、`start-sshd.vbs`、`start-watchdog.vbs`；
+- 依次拉起 `start-session-broker-local.vbs`、`start-session-broker-ssh.vbs`、`start-locald.vbs`、`start-sshd.vbs`、`start-watchdog.vbs`；
 - 探测 `http://127.0.0.1:<port>/login`，已有实例时直接退出，避免双开。
 
 **不要改用 `WshShell.Exec`**：Exec 会给子进程分配可见控制台窗口。
@@ -94,6 +94,16 @@ $lnk.Save()
 ```
 
 两个实例的状态目录、端口、会话守护进程互不影响。`deploy.ps1` 假定源目录与目标目录是同级兄弟目录，按需使用或忽略。
+
+## 会话 front / broker
+
+`sessiond.py local|ssh` 是薄 front，`session_broker.py local|ssh` 持有 ConPTY/SSH 会话。broker 绑定回环随机端口，端口文件在 `%APPDATA%\<stateDir>\sessiond-brokers\`，front 自动发现。
+
+- 重启 web 或 front：会话存活，浏览器重连后回放。
+- 重启 broker：对应会话丢失，需要维护窗口。
+- 首次从旧 sessiond 切换需停旧 front、起 broker、再起新 front；旧活会话不能迁移。
+- front 升级只重启 front；broker 升级需单独安排窗口。
+- 详细架构与失败矩阵见 [sessiond.md](sessiond.md)。
 
 ## agent node（front/worker）
 

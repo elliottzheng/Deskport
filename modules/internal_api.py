@@ -9,6 +9,8 @@
 
 守护进程实现、web 代理、ssh 模块都不应再互相 import。
 """
+import json
+
 import requests
 
 import config
@@ -44,6 +46,46 @@ def token(kind):
 
 def headers(kind):
     return {TOKEN_HEADER: token(kind)}
+
+
+def brokerBase(kind):
+    """从 broker 端口文件解析回环地址；文件缺失/损坏时返回空串。"""
+    try:
+        with open(config.sessiondBrokerPortPath(kind), encoding='utf-8') as f:
+            port = int(json.load(f).get('port') or 0)
+        return 'http://127.0.0.1:%d' % port if port else ''
+    except (OSError, ValueError, TypeError):
+        return ''
+
+
+def brokerToken(kind):
+    return config.getSessiondBrokerToken(kind)
+
+
+def brokerHeaders(kind):
+    return {TOKEN_HEADER: brokerToken(kind)}
+
+
+def brokerWsUrl(kind, query=''):
+    base = brokerBase(kind)
+    if not base:
+        return ''
+    url = 'ws://' + base[len('http://'):] + wsPath(kind)
+    return url + (('?' + query) if query else '')
+
+
+def brokerHealth(kind, timeout=2):
+    base = brokerBase(kind)
+    if not base:
+        return None
+    try:
+        resp = requests.get(base + healthPath(kind), timeout=timeout)
+        data = resp.json() if resp.status_code == 200 else None
+        if isinstance(data, dict):
+            data.setdefault('kind', kind)
+        return data
+    except (requests.RequestException, ValueError):
+        return None
 
 
 def wsUrl(kind, query=''):
@@ -88,6 +130,7 @@ def services(timeout=1.5):
             'pid': (data or {}).get('pid'),
             'proto': (data or {}).get('proto', PROTO if data else None),
             'sessions': (data or {}).get('sessions'),
+            'brokerOk': (data or {}).get('brokerOk'),
             'url': base(kind),
         })
     return out
