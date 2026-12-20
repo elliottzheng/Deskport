@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import nodes from '../../frontend/assets/js/settings-nodes.js';
 
-const {view, rowView, statusText, testView, applyNodeTest, resultText, formPayload, maxRunningText, viaText} = nodes;
+const {view, rowView, statusText, testView, applyNodeTest, resultText, formPayload,
+       deployPayload, deployStatusView, deployResultText, maxRunningText, viaText} = nodes;
 
 test('view: 本机只读 + 远端列表 + SSH 主机选项，缺字段不白屏', () => {
     const v = view({
@@ -77,4 +78,27 @@ test('via 与并发上限显示：直连、隧道、继承、不限', () => {
     assert.equal(maxRunningText(null), '继承默认');
     assert.equal(maxRunningText(0), '不限');
     assert.equal(maxRunningText(4), '4');
+});
+
+test('deployPayload: 默认端口与两个开关，名称和主机去空白', () => {
+    assert.deepEqual(deployPayload({hostId: ' h1 ', name: ' n ', port: ''}), {
+        hostId: 'h1', name: 'n', port: 8622, syncKimiConfig: true, installKimi: true,
+    });
+    assert.deepEqual(deployPayload({hostId: 'h1', port: 9000,
+                                    syncKimiConfig: false, installKimi: false}), {
+        hostId: 'h1', name: '', port: 9000, syncKimiConfig: false, installKimi: false,
+    });
+});
+
+test('deployStatusView/deployResultText: 进度、成功与失败步骤可读', () => {
+    const running = deployStatusView({state: 'running', steps: [
+        {name: '预检', state: 'ok', message: 'Linux'},
+        {name: '启动服务', state: 'running', message: ''},
+    ]});
+    assert.equal(running.steps.length, 2);
+    assert.equal(deployResultText(running), '部署中… 启动服务');
+    assert.equal(deployResultText({state: 'ok', nodeName: 'n'}), '部署完成 · n');
+    assert.equal(deployResultText({state: 'failed', error: '权限不足', steps: [
+        {name: '启动服务', state: 'failed', message: '权限不足'},
+    ]}), '部署失败（启动服务）：权限不足');
 });

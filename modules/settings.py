@@ -11,9 +11,10 @@ import requests
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import device_auth, events, federation, federation_write, sensitive_values, ssh_hosts
+from modules import agent_node_deploy, device_auth, events, federation, federation_write, sensitive_values, ssh_hosts
 
 blueprint = Blueprint('settings', __name__)
+agent_node_deploy.register(blueprint)
 
 MAX_DIRS = 20
 MAX_BRAND = 24

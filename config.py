@@ -225,11 +225,15 @@ def getAgentNodes():
     return out
 
 
+_agentNodesLock = threading.RLock()
+
+
 def setAgentNodes(nodes):
     """写回远端执行点列表（保留其他配置键，原子写并热读生效）。"""
-    cfg = load()
-    cfg['agentNodes'] = list(nodes)
-    _save(cfg)
+    with _agentNodesLock:
+        cfg = load()
+        cfg['agentNodes'] = list(nodes)
+        _save(cfg)
 
 
 def _strList(raw):
