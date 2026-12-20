@@ -343,6 +343,9 @@
     <div class="card settings-card" id="fed-update-card">
         <div class="card-title">联邦更新</div>
         <p class="settings-note">本机作为成员时，允许别的 Deskport 把它<b>当前那一版代码</b>推过来并重启：先备份再覆盖，起不来自动回滚；<code>config.json</code>、<code>.venv</code>、日志与状态目录永不进包。缺省关闭——默认收包等于默认被远程改代码。</p>
+        <p v-if="fedUpdateStale" class="settings-hint settings-warn" id="fed-update-stale" role="status">
+            {{ fedUpdateReason }}。仍可推送，但成员会看到这份旧标题/摘要；请在部署后刷新看板确认。
+        </p>
         <label class="fed-check">
             <input type="checkbox" v-model="updEnabled" id="fed-update-enabled"> 接受联邦推送更新并重启
         </label>
@@ -354,6 +357,46 @@
         <button class="btn btn-primary settings-submit" @click="saveUpdateConfig" :disabled="updBusy">
             {{ updBusy ? '保存中…' : '保存联邦更新设置' }}
         </button>
+
+        <div class="settings-subhead">成员更新看板</div>
+        <p class="settings-hint" v-if="!fedRemotes.length">还没有联邦成员。先在「多机联邦」里添加并保存远端机器。</p>
+        <div v-else id="fed-update-members" class="fed-update-members">
+            <div v-for="r in fedRemotes" :key="r.id" class="fed-update-member">
+                <div class="fed-update-member-head">
+                    <strong>{{ r.name || r.id }}</strong>
+                    <span>构建 <code>{{ remoteBuild(r) || '未知' }}</code></span>
+                    <span :class="{ 'fed-update-off': !(fedBuilds[r.id] && fedBuilds[r.id].enabled) }">
+                        {{ fedBuilds[r.id] && fedBuilds[r.id].enabled ? '更新已开启' : '更新未开启/未知' }}
+                    </span>
+                </div>
+                <p class="settings-hint">{{ remoteDeltaText(r) }}</p>
+                <p class="settings-hint" v-if="remoteNodesError(r)">内部执行点：{{ remoteNodesError(r) }}</p>
+                <div v-else class="fed-update-nodes">
+                    <span v-for="node in remoteNodes(r)" :key="node.name || node.kind" class="fed-update-node">
+                        {{ node.name || node.kind }} · {{ nodeText(node) }}
+                    </span>
+                    <span v-if="!remoteNodes(r).length" class="settings-hint">内部执行点：未报告</span>
+                </div>
+            </div>
+        </div>
+        <button type="button" class="btn btn-primary settings-submit" id="fed-update-all"
+                :disabled="fedUpdateAllBusy || !fedRemotes.length" @click="pushUpdateAll">
+            {{ fedUpdateAllBusy ? '正在逐台推送…' : '推送到全部可达成员' }}
+        </button>
+        <p v-if="fedUpdateAllMsg" class="settings-ok" id="fed-update-all-msg" role="status" aria-live="polite">{{ fedUpdateAllMsg }}</p>
+        <div v-if="fedUpdateResults.length" id="fed-update-results" class="fed-update-results" aria-live="polite">
+            <div v-for="row in fedUpdateResults" :key="row.id" class="fed-update-result"
+                 :class="row.ok ? 'fed-update-result-ok' : 'fed-update-result-fail'">
+                <strong>{{ row.name || row.id }}</strong> · {{ row.ok ? '成功' : '失败' }}
+                <span v-if="row.error">{{ row.error }}</span>
+                <span v-else-if="row.member && row.member.deferred">成员忙，已收下并等待空闲</span>
+            </div>
+        </div>
+        <div v-if="fedUpdateSkipped.length" id="fed-update-skipped" class="fed-update-results" aria-live="polite">
+            <div v-for="row in fedUpdateSkipped" :key="row.id" class="fed-update-result">
+                跳过 {{ row.name || row.id }}：{{ row.reason }}
+            </div>
+        </div>
     </div>
     </section>
 

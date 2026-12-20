@@ -60,7 +60,11 @@ def test_bundle_only_code_surface(tree):
     manifest = fed_update.buildBundle(force=True)[0]
     with zipfile.ZipFile(manifest) as z:
         data = json.loads(z.read('_manifest.json'))
+        summary = json.loads(z.read('update-summary.json'))
     assert data['build'] == 'b-test-2'
+    assert summary['build'] == data['build']
+    assert summary['summaryBuild'] == '' and summary['summaryStale'] is True
+    assert summary['summaryReason']
     raw = (tree / 'app.py').read_bytes()          # 文本写入可能被转成 CRLF
     assert data['files']['app.py'] == hashlib.sha256(raw).hexdigest()
 
@@ -72,6 +76,15 @@ def test_bundle_cached_until_forced(tree):
     second = fed_update.buildBundle()
     assert first == second
     assert fed_update.buildBundle(force=True) != first or True   # 强制重打不炸
+    before = fed_update.buildBundle()[2]
+    summaryPath = tree / 'update-summary.json'
+    summary = json.loads(summaryPath.read_text(encoding='utf-8'))
+    summary['title'] = '同一构建下更新摘要'
+    summaryPath.write_text(json.dumps(summary, ensure_ascii=False), encoding='utf-8')
+    after = fed_update.buildBundle()[2]
+    assert before != after
+    with zipfile.ZipFile(fed_update.buildBundle()[0]) as z:
+        assert json.loads(z.read('update-summary.json'))['title'] == '同一构建下更新摘要'
 
 
 def client(monkeypatch):
@@ -222,3 +235,127 @@ def test_hub_push_posts_bundle_to_member(tree, monkeypatch):
     assert sent['data']['urgency'] == 'normal'
     assert sent['data']['restart'] == 'web-only'
     assert sent['headers']['X-Deskport-Token'] == 'tok-b'
+    body = r.get_json()
+    assert body['hubUpdateStale'] is True and '未绑定 build' in body['hubUpdateReason']
+    assert body['update']['summaryStale'] is True
+
+
+class FakeResp(object):
+    def __init__(self, status, payload):
+        self.status_code = status
+        self.payload = payload
+
+    def json(self):
+        return self.payload
+
+
+def fakeMembers(monkeypatch, states):
+    remotes = [{'id': mid, 'name': mid.upper() + '机', 'base': 'http://%s:6789' % mid,
+                'token': 'tok-' + mid} for mid in states]
+    posts = []
+
+    def fakeGet(url, **kw):
+        mid = url.split('/')[2].split(':')[0]
+        state = states[mid]
+        if url.endswith('/api/federation/update/info'):
+            if state == 'off':
+                raise fed_update.requests.ConnectionError('offline')
+            return FakeResp(200, {'build': 'old', 'enabled': state != 'disabled',
+                                  'applied': {'title': '旧摘要', 'urgency': 'optional'}})
+        raise AssertionError(url)
+
+    def fakePost(url, **kw):
+        mid = url.split('/')[2].split(':')[0]
+        posts.append(mid)
+        if states[mid] == 'fail':
+            return FakeResp(500, {'error': 'boom'})
+        return FakeResp(202, {'accepted': True, 'deferred': mid == 'a'})
+
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [dict(r) for r in remotes])
+    monkeypatch.setattr(fed_update.requests, 'get', fakeGet)
+    monkeypatch.setattr(fed_update.requests, 'post', fakePost)
+    return posts
+
+
+def test_update_all_reachable_members(tree, monkeypatch):
+    posts = fakeMembers(monkeypatch, {'a': 'ok', 'b': 'ok'})
+    r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert posts == ['a', 'b'] and body['skipped'] == []
+    assert [x['id'] for x in body['results']] == ['a', 'b']
+    assert all(x['ok'] and x['error'] is None and x['member'] for x in body['results'])
+    assert body['results'][0]['member']['deferred'] is True
+    assert body['hubUpdateStale'] is True
+
+
+def test_update_all_skips_and_continues_after_failure(tree, monkeypatch):
+    posts = fakeMembers(monkeypatch, {'a': 'ok', 'b': 'off', 'c': 'disabled', 'd': 'fail'})
+    audit = []
+    monkeypatch.setattr(fed_update.events, 'log', lambda *args: audit.append(args))
+    r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert posts == ['a', 'd']
+    assert [(x['id'], x['ok']) for x in body['results']] == [('a', True), ('d', False)]
+    assert body['results'][1]['error'] == 'boom'
+    assert {x['id']: x['code'] for x in body['skipped']} == {'b': 'unreachable', 'c': 'disabled'}
+    assert any(x[0] == 'settings.federation.update-all' for x in audit)
+
+
+def test_update_all_concurrent_member_is_not_pushed_twice(tree, monkeypatch):
+    posts = fakeMembers(monkeypatch, {'a': 'ok'})
+    assert fed_update._beginPush('a')
+    try:
+        r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
+    finally:
+        fed_update._endPush('a')
+    body = r.get_json()
+    assert posts == [] and body['results'][0]['ok'] is False
+    assert '已在推送中' in body['results'][0]['error']
+
+
+def test_update_status_nodes_delta_and_detail(tree, monkeypatch):
+    remote = {'id': 'a', 'name': 'A机', 'base': 'http://a:6789', 'token': 'tok-a'}
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [remote])
+
+    def fakeGet(url, **kw):
+        if url.endswith('/api/federation/update/info'):
+            return FakeResp(200, {'build': 'old', 'enabled': True,
+                                  'applied': {'title': '旧摘要', 'urgency': 'optional'}})
+        if '/api/tasks/nodes' in url:
+            return FakeResp(200, {'nodes': [
+                {'name': 'local', 'kind': 'local', 'modelStatus': {
+                    'm1': {'usable': True}, 'm2': {'usable': False}}},
+                {'name': 'worker', 'kind': 'agent', 'via': 'ssh'}]})
+        if url.endswith('/api/federation/update/status'):
+            return FakeResp(200, {'state': 'waiting-idle', 'pending': {'build': 'b-test-2'}})
+        raise AssertionError(url)
+
+    monkeypatch.setattr(fed_update.requests, 'get', fakeGet)
+    c = client(monkeypatch)
+    body = c.get('/api/settings/federation/update-status').get_json()
+    row = body['members'][0]
+    assert body['hubUpdateStale'] is True
+    assert row['delta']['memberBuild'] == 'old' and row['delta']['buildMatch'] is False
+    assert row['delta']['summaryMatch'] is False and row['delta']['needsUpdate'] is True
+    assert row['nodes'][0]['health'] == '1 可用 / 1 不可用 / 0 未确认'
+    assert row['nodes'][1]['health'] == '未探测' and row['nodesError'] == ''
+    detail = c.get('/api/settings/federation/update-status?id=a').get_json()['members'][0]
+    assert detail['status']['state'] == 'waiting-idle'
+
+
+def test_update_status_nodes_failure_degrades(tree, monkeypatch):
+    remote = {'id': 'a', 'name': 'A机', 'base': 'http://a:6789', 'token': 'tok-a'}
+    monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [remote])
+
+    def fakeGet(url, **kw):
+        if url.endswith('/api/federation/update/info'):
+            return FakeResp(200, {'build': 'old', 'enabled': True, 'applied': {}})
+        raise fed_update.requests.ConnectionError('nodes offline')
+
+    monkeypatch.setattr(fed_update.requests, 'get', fakeGet)
+    r = client(monkeypatch).get('/api/settings/federation/update-status')
+    assert r.status_code == 200
+    row = r.get_json()['members'][0]
+    assert row['build'] == 'old' and row['nodes'] == [] and 'nodes offline' in row['nodesError']
