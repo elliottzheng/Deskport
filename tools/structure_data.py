@@ -11,7 +11,8 @@ BUDGET = {'.py': 400, '.js': 500, '.css': 500}
 # 行数），之后只能变短; 未列本表的新文件仍必须直接符合预算。
 LEGACY = {
     'modules/task_policy.py': 439,   # 2026-11-30 +4=敏感路径按未剥引号原文前置判定，堵 allowCommands:^ 绕过（反馈 415ffdb8）                # 2026-11-30 +3=env-dump 询问接线（正则表在 task_policy_readonly，反馈 f10b6e05）                # 审批边界判定（纯函数）；2026-11-15 合并 main（拆出 task_policy_pipe/task_policy_readonly）后新登记：L5 按名字批量杀进程内建询问（KILL_BY_NAME_RES/killByNameHit + evaluate 接线，policy 压不掉）
-    'config.py': 603,   # 全局配置聚合（读取/热改/默认值/迁移），拆分会散落语义；2026-11-14 +32=主管收件箱两个阈值 leadWakeMergeSec/leadIdleSec（批次 P3）；2026-11-15 +38=批次 L 三个阈值 leadResponseSec/autoResumeAfterRestart/toolStallSec；+17=主管审批限期 leadApprovalGraceSec（批次 A）
+    'config.py': 614,   # 全局配置聚合；2026-12-19 +11=执行点写回锁与 setAgentNodes（规格批准）
+    'modules/settings.py': 571,   # 2026-12-19：执行点 CRUD/测试与部署路由装配（规格批准）
     # .agents/skills/deskport/{deskport,driver}.py 是发给外部智能体的「拷一个文件就能跑」
     # 客户端/驱动（零依赖、也能当 CLI），拆分会破坏这个约定——按单文件登记，只许变短。
     '.agents/skills/deskport/deskport.py': 907,   # 2026-11-30 +18=stdin UTF-8 解码 + -I 模式 sys.path（反馈 4cf95a35）   # 2026-11-30 +2=--fork（task --session 的 fork 副本入口，反馈 77933914）；+1=_unmangle 提模块级供 wi.py --spec 复用（反馈 8530447f）；+4=task --effort（反馈 5c717b66）；单文件客户端（见上注）；2026-11-13 加 task/tasks/wait；2026-11-14 +34=技能包版本协商（自报 X-Deskport-Skill-Version、收 stale 标记并提醒重拉）；2026-11-15 合并批次 A/SR 与 D：+91=主管通信子命令 lead/inbox/report + close/approve（派活收件箱汇报之外，主管关下属与批审批也要在 A1-6 边界内，例 11 无人干预实测要用）+ 库方法（批次 A A2），+39=lead --register 自助成为外部主管与 register_lead 库方法（批次 SR，两侧 lead 子命令合一：不带参查看、--register 注册），+11=inboxAck 收件箱确认 + create_task/CLI 的 --title 标题字段（批次 D，服务端批次 T 起接收），+4=task --session 接回原会话继续干活（kimiSessionId + fork=false，返工/复验复用执行方），+8=answer 命令（L2 答复下属提问）；2026-11-26 +28=平级协调 CLI registry/message（反馈 803b1422：端点早已可用，但外部智能体按 --help 判定"平台没这能力"，绕了一大圈）
@@ -23,7 +24,7 @@ LEGACY = {
                                                   # （批次 C 把各模块的私有名收进来，批次 H 加
                                                   # onBehalfOfKwargs，批次 J 加 nodeArg）——只减不增，
                                                   # 下一步把主机解析与入参归一拆成独立小模块
-    'modules/agent_nodes.py': 618,                # 节点注册+隧道+引擎注册一体；2026-12-17 +3=pendingTools 透传（3e620007③）+19=410 统一接续 payload 保真（3e620007②）；3e620007① 续接 fork=False/超时 300 不增行；2026-12-06 +5=陈旧审批 404 忽略（a9374d9b）
+    'modules/agent_nodes.py': 638,                # 节点注册+隧道+引擎注册一体；2026-12-19 +20=设置页健康探测限时且不重试；2026-12-17 +3=pendingTools 透传+19=410 接续保真
     'modules/agent_sessions.py': 443, 'modules/leads_inbox.py': 445, 'modules/leads_api.py': 409,  # leads_inbox：2026-11-30 +40=failure 落定（resolveFailure + entryResolved 泛化，反馈 c8ab80c6/3e731a4a）；主管收件箱（存储+触发点+sweeper+端点一体），11-15 +20=escalation 落定（entryResolved + inbox resolved 字段）；11-15 N1 拆回预算内（down notice 瘦身 liveDownEntries 与无动静提示 idleNotice 移归 lead_notices，启动补标内联进 bindApp），下次改先拆；2026-11-15 批 G1：+2=URGENT_KINDS 增加 task_judgment/result_missing（需判断的结果与缺结果立即唤醒）；sessions：持久会话（bash 常驻通道）管理｜leads_api：主管管理面 + 令牌通道自查/自助注册，2026-11-15 合并批次 A（+16=托管主管停用/删除即吊销专属令牌）与批次 SR（+114=POST /api/agent/lead 自助成为主管 + 认领历史任务）后 409，下次改先拆
     'modules/tasks_api.py': 1097,   # 2026-12-01 +8=审批可选 seq/permKey 精确匹配，兼容 requestId-only（反馈 c4899f3e）                  # 2026-11-30 +16=waiting 直 wake 前查节点活性（True/未知排队）+ close 用 kimiSessionId 兜底释放（反馈 deb5de03/db1a1f25）                  # 2026-11-30 +21=事件清除端点 POST /api/tasks/<id>/events/<seq>/redact（反馈 f10b6e05）                  # 2026-11-30 +8=effort 字段与校验（反馈 5c717b66）；任务 API 面最大，拆分需配回归；2026-11-14 +12=收件箱关闭触发点 + by 记名（补 4，批次 P3）；+18=wait timeout 契约整改（P3b 退回：0/负数显式回 1s，helper+两条回归）；2026-11-15 +16=建卡与启动分步（start 参数 + startTask，批次 A）+ 审批决定者 by（A4-4）；+21=answer 端点（L2）+ cancel 响应 nodeStillRunning（L4）；+14=批次 DR：排空期间消息只排队不开轮（deliverMessage）+ 远端 fork:false 接管未关闭占用 409 + close 终态后统一释放节点会话（原仅强杀分支）
     'modules/tasks_runner.py': 944,               # 任务执行编排；+17=lastTurn 空转标记（11-13）；+5=清死审批标记（11-14，P0-3）；+39=收件箱四个触发点+finalLen+by 记名（11-14，批次 P3）；+2=drain 转发 by（11-14，批次 P3b）；2026-11-15 +12=流式参数后到补丁行（tool_args_patch 落 jsonl，删空转 save）；+18=残片首帧也回填（_needsBackfill(args, argsText)：已落卡空/非法 JSON 且后到合法 JSON 才补，含 U 批实测 "{\"command\": " 半截形状）（批次 PS1）；+15=审批先上交主管（A4：notice→escalation 调用 + grace 限期 + 结果事件 by）+6=流式残片参数让位完整快照（例 11 实测：byCall 首帧 "{" 挡住 streamed，边界内命令被误挂起）（批次 A）；+80=批次 L：L2 提问路径（_isAskUserQuestion/perm.question/队首当答复/answerPermission）+ L4 清 _toolStall；+10=批 PS2 削峰：chunk 路径去 save（lastText 轮末随关键变迁落盘）+ 五处非关键 save 改 touch（commands/contextHigh×2/lastTurn/liveFrom/resuming）；+11=批次 DR（合并 PS2 后净增，按合并后实际行数核对）：_promptOnce 排空闸门（关闭则跳过本轮）与四个调用点守卫、_drainQueuedMessages 排空即留队、startSession 接回重试包装、resume 看门狗排空不计时
@@ -37,7 +38,7 @@ LEGACY = {
 }
 
 SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp', '.wt'}  # pytest basetemp：测试现造文件，非源码
-FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_sftp', 'agent_sftp_write',
+FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_node_deploy', 'agent_sftp', 'agent_sftp_write',
             'agent_sessions', 'agent_share', 'agent_skill_files', 'agent_tunnel', 'command', 'command_view', 'control',
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',
             'files_federation', 'files_pins', 'files_transfer', 'lead_notices', 'leads_api', 'leads_announce', 'leads_escalation', 'leads_hosted', 'leads_inbox', 'leads_store',
@@ -71,6 +72,7 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('agent_skill_files', 'agent_api'),    # 技能包附件路由复用守卫/蓝图
     ('agent_upload', 'agent_api'),         # 手机上传复用守卫/scope/蓝图
     ('agent_nodes', 'agent_tunnel'),  # 远端执行点经 HTTP 隧道访问（tunnelPort/dropTunnelsFor）
+    ('agent_node_deploy', 'agent_nodes'),  # 一键部署复用节点寻址与健康探测
     ('agent_nodes', 'task_node'),     # task_node 是执行点(node/cwd)语义的唯一出处, 各特性只读消费
     ('agent_nodes', 'tasks_runner'),  # 本地/联邦引擎的会话线程委托 tasks_runner 跑 ACP
     ('agent_share', 'task_node'),     # 执行点语义（同上）
@@ -194,7 +196,8 @@ ALLOWED_WINDOW = {'WPFeedback', 'WPFeedbackCapture', 'WPFeedbackPanel',   # 反�
                   'WPShareForm', 'WPSettingsLeads', 'WPTasksLeads', 'WPTasksOverview', 'WPTasksResult', 'WPWorkItems',  # 批次 S 主管卡片/任务页筛选 + 批次 U 指挥台一屏（纯函数有 node 单测）
                   'WPTasksBoot',   # 批次 F3：指挥台启动兜底（tasks-boot.js，run/fail 有 node 单测）
                   # 设置页「我的权限」卡片（settings-capability.js，view/kindText 有 node 单测；mixin 把三态和 loadCapability 挂进 settings.js）
-                  'WPSettingsCapability', 'WPFeedbackMine', 'WPSettingsFeedback'}   # 批次 F1 后两个：反馈「我的反馈」页签 + 设置页「反馈」处理卡片（纯函数有 node 单测）
+                  'WPSettingsCapability', 'WPFeedbackMine', 'WPSettingsFeedback',
+                  'WPSettingsNodes'}   # 设置页执行点管理与一键部署（纯函数有 node 单测）
 # 跨模块私有接缝存量白名单（批次 C, C2/C4）: (使用方, 提供方) → 私有名集合。
 # 规则: 跨模块 import 不得出现单下划线前缀（引私有名 / 公有名起私有别名都算）。
 # 本表登记的是「同包内部接缝」——提供方是使用方所在家族的共享底座, 私有助手

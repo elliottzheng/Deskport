@@ -146,13 +146,17 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
 ## 七、扩展方式（加成员的固定动作）
 
 - **加一个执行点（机器）**：
-  1. 目标机安装并登录 kimi CLI；
-  2. 拷贝 `agent_node/` 目录；
-  3. `python3 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token`
-     （文件不存在自动生成）；自启：Linux 用 crontab `@reboot` + setsid，
-     Windows 用 `start-agentnode.vbs` + watchdog；
-  4. 中枢 `config.json` 的 `agentNodes[]` 登记一条（防火墙过滤时填
-     `via` 走 SSH 隧道）。
+  1. 推荐：设置页「执行点 → 从 SSH 主机一键部署」。选择已保存的 Linux SSH
+     主机，可填节点名/端口、是否自动安装 kimi、是否同步 hub kimi 配置；
+  2. 部署在后台线程执行：预检 → kimi → 同步配置（剔除 hooks）→ SFTP 上传
+     `agent_node/` → 复用/生成 token → systemd 或 `setsid/nohup + @reboot
+     crontab` → 远端与中枢健康检查 → 登记 `agentNodes[]`；
+  3. 直连 8 秒不通时自动改用 `via=<SSH hostId>` 的 SSH 隧道；两者都不通则作业失败，
+     中枢配置保持原样。页面轮询步骤进度，成功后刷新执行点列表；
+  4. 手工方式仍可用：目标机安装并登录 kimi、拷贝 `agent_node/`，运行
+     `python3 agent_node.py --port 8622 --token-file ~/.deskport-agent-node/token`，
+     再在中枢 `config.json` 的 `agentNodes[]` 登记一条（防火墙过滤时填 `via`）。
+     首期一键部署只支持 Linux；systemd 需 root 或 `sudo -n`，否则降级用户 crontab。
 - **加一个指挥者（智能体）**：分发 token，再把技能包整包链接给它——
   `GET /api/agent/skills/deskport/pack.zip`（带令牌）解开就是一个技能目录，
   里面的 `.deskport.json` 已填好地址；也可以单个文件自举（`GET /api/agent/skills`）。
@@ -170,7 +174,8 @@ deskport 条目改写成 `http://127.0.0.1:<front端口>/api/sessions/<sid>/mcp`
 | node 入口（front 默认 / `--worker` 内部模式） | `agent_node/agent_node.py` |
 | SSH 隧道传输层 | `modules/agent_tunnel.py` |
 | HTTP 客户端 + 执行点分派注册 + 节点 API | `modules/agent_nodes.py` |
-| 任务编排（生命周期骨架 + factory hook） | `modules/tasks_runner.py` |
+| SSH 主机一键部署作业 + 登记编排 | `modules/agent_node_deploy.py` |
+| 任务编排（生命周期 skeleton + factory hook） | `modules/tasks_runner.py` |
 | 任务路由（含任务 SSE） | `modules/tasks_api.py` |
 | 历史回退客户端（web 内 stdio，已停用） | `modules/kimi_acp.py` |
 | 客户端契约 / 事件契约 | `modules/contracts.py`（AcpClient / TaskEvent） |

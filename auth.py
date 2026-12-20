@@ -254,6 +254,22 @@ def register(app):
             if path.startswith('/api/agent/'):
                 return jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401
             # /api/tasks 未命中令牌 → 落到下方统一 401
+        # 执行点设置面：规格允许网页会话/全权令牌；受限令牌仍 403。
+        # 其余 /api/settings/* 管理面继续只认网页会话。
+        if (path == '/api/settings/agent-nodes'
+                or path.startswith('/api/settings/agent-nodes/')):
+            from modules import agent_api as agentModule
+            agent = agentModule.agentFromRequest()
+            if agent is not None:
+                denied = agentModule.scopeDenied(agent, agentModule.SCOPE_FULL)
+                if denied is not None:
+                    return denied
+                g.agentTokenName = agent.get('name') or ''
+                g.agentOnBehalfOf = str(agent.get('onBehalfOf') or '')
+                g.agentLead = str(agent.get('lead') or '')
+                if g.agentLead:
+                    leads_store.touch(g.agentLead)
+                return None
         # 批次 G1：任务会话令牌（X-Deskport-Session-Token）只放行结果提交两处
         # ——/api/mcp 与 /api/tasks/<id>/result；令牌与任务的绑定在端点再校验
         if path.startswith('/api/mcp') or (path.startswith('/api/tasks/')

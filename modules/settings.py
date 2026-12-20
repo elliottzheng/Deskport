@@ -4,16 +4,18 @@ import os
 import re
 import secrets
 import socket
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import device_auth, events, federation, federation_write
+from modules import agent_node_deploy, device_auth, events, federation, federation_write
+from modules import sensitive_values, ssh_hosts
 
 blueprint = Blueprint('settings', __name__)
+agent_node_deploy.register(blueprint)
 
 MAX_DIRS = 20
 MAX_BRAND = 24
@@ -253,6 +255,242 @@ def grantFullAccess():
                     'local': {'files': not revoke, 'filesWrite': not revoke},
                     'member': member, 'memberCode': code,
                     'error': None if ok else (member.get('error') or '成员拒绝')})
+
+
+# ---------------------------------------------------------------- 执行点
+AGENT_NODE_NAME_MAX = 24
+AGENT_NODE_CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
+
+
+def _sshHostOptions():
+    return [{'id': str(h.get('id') or ''), 'name': str(h.get('name') or '')}
+            for h in ssh_hosts.repo.all() if h.get('id')]
+
+
+def _findSshHost(via):
+    for host in ssh_hosts.repo.all():
+        if str(host.get('id') or '') == via:
+            return host
+    wanted = via.lower()
+    for host in ssh_hosts.repo.all():
+        if str(host.get('name') or '').strip().lower() == wanted:
+            return host
+    return None
+
+
+def _publicAgentNode(node):
+    return {'name': str(node.get('name') or ''),
+            'url': str(node.get('url') or ''),
+            'via': str(node.get('via') or ''),
+            'remote': str(node.get('remote') or ''),
+            'models': list(node.get('models') or []),
+            'model': str(node.get('model') or ''),
+            'maxRunning': node.get('maxRunning'),
+            'tokenSet': bool(node.get('token'))}
+
+
+def _agentNodeSettings():
+    local = config.getLocalAgentNode()
+    return {'nodes': [_publicAgentNode(n) for n in config.getAgentNodes()],
+            'local': _publicAgentNode(local) if local is not None else None,
+            'machines': _sshHostOptions()}
+
+
+def _agentNodeText(value, label):
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise ValueError('%s需为字符串' % label)
+    return value.strip()
+
+
+def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
+    if not isinstance(data, dict):
+        raise ValueError('请求体必须是对象')
+    if current is None or 'name' in data:
+        rawName = data.get('name') or ''
+        if not isinstance(rawName, str):
+            raise ValueError('名称需为字符串')
+        if AGENT_NODE_CTRL_RE.search(rawName):
+            raise ValueError('名称不能含控制字符')
+        name = rawName.strip()
+        if not name and (requireName or current is not None):
+            raise ValueError('名称需为 1-%d 个字符' % AGENT_NODE_NAME_MAX)
+    else:
+        name = current['name']
+    if len(name) > AGENT_NODE_NAME_MAX:
+        raise ValueError('名称需为 1-%d 个字符' % AGENT_NODE_NAME_MAX)
+    if current is None or 'url' in data:
+        url = _agentNodeText(data.get('url'), '地址')
+        if not url:
+            raise ValueError('地址不能为空')
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc \
+                or any(c.isspace() for c in url):
+            raise ValueError('地址需为完整的 http:// 或 https:// URL')
+    else:
+        url = current['url']
+    via = _agentNodeText(data.get('via'), 'via') \
+        if current is None or 'via' in data else current['via']
+    if via and _findSshHost(via) is None:
+        raise ValueError('via 必须是当前 SSH 主机库存在的 id 或名称: %s' % via)
+    remote = _agentNodeText(data.get('remote'), 'remote') \
+        if current is None or 'remote' in data else current['remote']
+    if remote:
+        host, sep, port = remote.rpartition(':')
+        if not sep or not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+            raise ValueError('remote 需为 host:port（端口 1-65535）')
+    token = current.get('token', '') if current is not None else ''
+    if 'token' in data:
+        rawToken = data.get('token')
+        if rawToken is None:
+            rawToken = ''
+        if not isinstance(rawToken, str):
+            raise ValueError('token 需为字符串')
+        if rawToken.strip():
+            token = rawToken
+    rawModels = data.get('models', current.get('models', []) if current else [])
+    if rawModels is None:
+        rawModels = []
+    if not isinstance(rawModels, list) or any(not isinstance(m, str) for m in rawModels):
+        raise ValueError('models 需为字符串数组')
+    models = []
+    for item in rawModels:
+        text = item.strip()
+        if text and text not in models:
+            models.append(text)
+    model = _agentNodeText(data.get('model'), 'model') \
+        if current is None or 'model' in data else current['model']
+    rawMax = data.get('maxRunning', current.get('maxRunning') if current else None)
+    if rawMax is None or rawMax == '':
+        maxRunning = None
+    elif isinstance(rawMax, bool) or not isinstance(rawMax, int) or rawMax < 0:
+        raise ValueError('maxRunning 需为整数 ≥0 或空（0=不限）')
+    else:
+        maxRunning = rawMax
+    return {'name': name, 'url': url, 'token': token, 'via': via,
+            'remote': remote, 'models': models, 'model': model,
+            'maxRunning': maxRunning}
+
+
+def _agentNodeDuplicated(nodes, name, exceptName=None):
+    return any(n['name'] == name and n['name'] != exceptName for n in nodes)
+
+
+def _agentNodeReservedName(name):
+    return str(name or '').strip().lower() == 'local'
+
+
+def _safeAgentNodeError(error, node):
+    text = str(error)
+    token = str(node.get('token') or '')
+    if token:
+        text = text.replace(token, '<redacted:agentNodes.%s.token>'
+                            % (node.get('name') or '?'))
+    return sensitive_values.redactText(text)
+
+
+@blueprint.route('/api/settings/agent-nodes', methods=['GET'])
+def getAgentNodeSettings():
+    return jsonify(_agentNodeSettings())
+
+
+@blueprint.route('/api/settings/agent-nodes', methods=['POST'])
+def createAgentNode():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        node = _cleanAgentNode(data, requireName=True, requireUrl=True)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    nodes = config.getAgentNodes()
+    if _agentNodeReservedName(node['name']):
+        return jsonify({'error': '执行点名称不能使用本机保留名: local'}), 409
+    if _agentNodeDuplicated(nodes, node['name']):
+        return jsonify({'error': '执行点名称重复: %s' % node['name']}), 409
+    nodes.append(node)
+    config.setAgentNodes(nodes)
+    sensitive_values.invalidate()
+    return jsonify({'ok': True, 'node': _publicAgentNode(node)})
+
+
+@blueprint.route('/api/settings/agent-nodes/test', methods=['POST'])
+def testAgentNode():
+    from modules import agent_nodes
+    data = request.get_json(force=True, silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求体必须是对象'}), 400
+    try:
+        name = _agentNodeText(data.get('name'), '名称')
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    saved = agent_nodes.findNode(name) if name else None
+    explicit = any(k in data for k in ('url', 'token', 'via', 'remote'))
+    if name and saved is None and not explicit:
+        return jsonify({'error': '执行点不存在: %s' % name}), 404
+    if not explicit and saved is None:
+        return jsonify({'error': '请提供已保存执行点名称或完整连接参数'}), 400
+    try:
+        node = _cleanAgentNode(data, current=saved, requireUrl=True) \
+            if explicit else dict(saved)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    try:
+        status, health = agent_nodes.nodeRequest(node, 'GET', '/health', timeout=8,
+                                                 retry=False)
+    except Exception as exc:
+        return jsonify({'ok': False, 'models': [], 'defaultModel': '',
+                        'modelCount': 0, 'os': '', 'shells': [],
+                        'defaultCwd': '', 'error': _safeAgentNodeError(exc, node)})
+    health = health if isinstance(health, dict) else {}
+    rawModels = health.get('models')
+    models = [str(m) for m in rawModels if isinstance(m, str)] \
+        if isinstance(rawModels, list) else []
+    rawShells = health.get('shells')
+    shells = [str(s) for s in rawShells if isinstance(s, str)] \
+        if isinstance(rawShells, list) else []
+    ok = status == 200
+    error = None
+    if not ok:
+        detail = str(health.get('error') or '')
+        error = '节点返回 HTTP %s%s' % (status, ': ' + detail if detail else '')
+        error = _safeAgentNodeError(error, node)
+    return jsonify({'ok': ok, 'models': models,
+                    'defaultModel': str(health.get('defaultModel') or ''),
+                    'modelCount': len(models), 'os': str(health.get('os') or ''),
+                    'shells': shells, 'defaultCwd': str(health.get('defaultCwd') or ''),
+                    'error': error})
+
+
+@blueprint.route('/api/settings/agent-nodes/<path:name>', methods=['PUT', 'PATCH'])
+def updateAgentNode(name):
+    data = request.get_json(force=True, silent=True) or {}
+    nodes = config.getAgentNodes()
+    current = next((n for n in nodes if n['name'] == name), None)
+    if current is None:
+        return jsonify({'error': '执行点不存在: %s' % name}), 404
+    try:
+        node = _cleanAgentNode(data, current=current)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    if _agentNodeReservedName(node['name']):
+        return jsonify({'error': '执行点名称不能使用本机保留名: local'}), 409
+    if _agentNodeDuplicated(nodes, node['name'], exceptName=current['name']):
+        return jsonify({'error': '执行点名称重复: %s' % node['name']}), 409
+    nodes[nodes.index(current)] = node
+    config.setAgentNodes(nodes)
+    sensitive_values.invalidate()
+    return jsonify({'ok': True, 'node': _publicAgentNode(node)})
+
+
+@blueprint.route('/api/settings/agent-nodes/<path:name>', methods=['DELETE'])
+def deleteAgentNode(name):
+    nodes = config.getAgentNodes()
+    current = next((n for n in nodes if n['name'] == name), None)
+    if current is None:
+        return jsonify({'error': '执行点不存在: %s' % name}), 404
+    config.setAgentNodes([n for n in nodes if n['name'] != name])
+    sensitive_values.invalidate()
+    return jsonify({'ok': True})
 
 
 # ---------------------------------------------------------------- 登录设备

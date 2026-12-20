@@ -16,6 +16,18 @@
   - 多机联邦：本机联邦令牌（留空 = 关闭联邦，别的机器再也进不来）+ 远端列表（id / 名称 / 地址 / 对方联邦令牌 / 接收策略：`terminal` 合并终端会话、`files` 只读浏览成员文件、`filesWrite` 允许写成员文件、`apps` 外接应用白名单）。每台远端卡片上有一个「只读 / 可写 / 未接文件」标识，`filesWrite` 的勾选框在 `files` 未勾选时禁用。
   - 联邦可写目录：成员端写根白名单（见下节），可增删；列表为空时页面明确写出「带 `X-Deskport-From` 的联邦转发写请求一律 403」，加载中/加载失败时只说「没加载出来」，绝不下"一律拒绝"的安全结论。
   - 给外部智能体：只读卡片，显示 `http://<当前地址>/api/agent/handbook` 与复制按钮。这条 URL 是**公开**的接入手册（无需令牌，令牌另行发放）；`config.handbookEnabled=false` 时该端点连同公开工具箱 `GET /api/agent/tools`（手册「工具箱」一节指向的客户端/驱动下载地址）一起 404，卡片仍显示地址但不保证可用。
+  - 执行点：本机 node 只读；远端 node 可新增、编辑、删除与测试。另可从一个已保存的 SSH 主机一键部署 Linux node，填写可选节点名/端口、是否自动安装 kimi、是否同步 hub kimi 配置；提交后轮询步骤进度，成功刷新列表，失败显示失败步骤与原因。
+
+## 执行点与 SSH 一键部署
+
+`agentNodes[]` 是远端 node 的注册表。管理面只返回 `tokenSet`，令牌明文不回显；编辑时留空表示保留原值。名称 1–24 字、不可重名，`local` 是本机保留名；`via` 必须是 SSH 主机库中的 id 或名称，`remote` 为 `host:port`。
+
+一键部署入口为 `POST /api/settings/agent-nodes/deploy`，作业在内存中保留最近 20 个，同一 SSH 主机同时只允许一个作业。流程为：Linux/Python≥3.11/kimi 预检 → 必要时安装并校验 kimi → 同步配置（已有配置先备份，剔除 `[[hooks]]`，权限 600）→ SFTP 上传 `agent_node/` 的 `.py`/README → 复用或生成远端令牌 → systemd 优先，无权限时 `setsid/nohup + @reboot crontab` → 远端 `/health` → 中枢直连 8 秒，失败后经 SSH 隧道重试 → 健康成功才写 `agentNodes[]`。
+
+- 支持边界：首期只支持 Linux；systemd 需要 root 或 `sudo -n`，否则降级到用户 crontab。目标机需有 `curl` 与 Python≥3.11。
+- 重名策略：同名且同机（同 URL 主机/端口或同 `via`）可更新；异机重名在改动远端前拒绝。
+- 安全：令牌只走远端 token 文件与中枢配置，不进进程参数、步骤消息或日志；同步配置只在内存中剔除 hooks，响应不含配置内容。
+- 失败残留：健康失败不写中枢配置；远端已上传的文件、已安装的 kimi 或已启动服务可能保留，重试会复用 token 并覆盖更新。
 
 ## 联邦写（一）：成员端可写目录
 
@@ -64,6 +76,13 @@
 | GET | `/api/settings/agent-tokens` | — | `{tokens: [{id, name, scopes, createdAt}]}`；绝不含 hash 或明文 |
 | POST | `/api/settings/agent-tokens` | `{name, scopes?}` | `{id, token, name, scopes}`；`token` 明文只在这一次响应出现 |
 | DELETE | `/api/settings/agent-tokens/<id>` | — | `{ok: true}`；不存在 404 |
+| GET | `/api/settings/agent-nodes` | — | `{local?, nodes[], machines[]}`；远端节点只回 `tokenSet` |
+| POST | `/api/settings/agent-nodes` | `{name, url, token?, via?, remote?, models?, model?, maxRunning?}` | `{ok, node}`；名称重复/保留名 409 |
+| POST | `/api/settings/agent-nodes/test` | `{name}` 或完整连接参数 | `{ok, models[], defaultModel, modelCount, os, shells[], defaultCwd, error}`；健康探测总等待 8 秒 |
+| PUT/PATCH | `/api/settings/agent-nodes/<name>` | 部分字段 | `{ok, node}`；令牌留空保留原值 |
+| DELETE | `/api/settings/agent-nodes/<name>` | — | `{ok: true}` |
+| POST | `/api/settings/agent-nodes/deploy` | `{hostId, name?, port?, syncKimiConfig?, installKimi?}` | `202 {jobId}`；同主机重复作业 409 |
+| GET | `/api/settings/agent-nodes/deploy/<jobId>` | — | `{state, steps[], nodeName, error}`；不存在/过期 404 |
 | GET | `/api/settings/uploadTargets` | — | `{targets: [{id, name, path}], builtinId: "phone"}` |
 | POST | `/api/settings/uploadTargets` | `{targets: [{id?, name, path}]}` | `{ok: true, targets[], builtinId}` |
 
@@ -87,6 +106,7 @@
 - 公开工具箱：`GET /api/agent/tools`、`GET /api/agent/tools/<name>` 与整包 `GET /api/agent/skill.zip`（`modules/agent_tools.py`）同样**不在鉴权守卫内**，单文件白名单四个文件（`deskport.py` / `driver.py` / `driver.example.json` / `COLLABORATION.md`，源在 `.agents/skills/deskport/`，不复制）；整包六个条目实时组装（四个工具 + 按请求替换占位符的 `SKILL.md` + 生成的 `.deskport.json`，不含令牌），技能名写死 `deskport`。与手册**共用** `handbookEnabled` 开关——工具箱入口写在手册里，独立开关只会造出「手册关了、工具还公开」的半开状态。凭据安全由 `tests/test_agent_tools.py` 与 `tests/test_agent_skill_zip.py` 正则扫描公开内容把关。
 - 登录设备在 `modules/device_auth.py`：令牌只存 SHA-256，落在 `%APPDATA%\<stateDir>\devices.json`（**不进** `config.json`），mtime 缓存热读 + 原子写；与 `agentTokens` 同走 `agentFromRequest` 一个鉴权入口，设备令牌默认只有 `upload` scope。同设备名重登 = 换新令牌、旧令牌即刻失效；设备上限 20 台。`lastUsedAt`/`lastIp` 同秒节流回写，不逐次写盘。签发、自吊销、管理面吊销都落审计（`device.login` / `device.logout` / `device.revoke`）。
 - 智能体令牌在 `modules/agent_tokens.py`：管理面（GET/POST/DELETE `/api/settings/agent-tokens`）走网页会话，与设置页其他卡片一致；智能体/设备令牌打这些接口一律 401（`authGuard` 只对 `/api/agent/*`、`/api/tasks*`、`/api/worklines` 开放令牌通道）。明文 `secrets.token_urlsafe(32)` 只在 POST 响应出现一次，落盘的只有 `tokenHash`（SHA-256，`agent_api.tokenHash`）；列表视图 `_public()` 只给 `{id, name, scopes, createdAt}`。三档权限与 `agent_api.agentHasScope` 同语义：缺省 `scopes` = 全权（向后兼容手改配置的老令牌），显式只认 `["upload","share"]` / `["share"]`。令牌数量不设上限；吊销保护：`_isFull()` 识别全权令牌，只剩一条时拒绝删。审计 `agent.token.created` / `agent.token.revoked`。
+- 执行点：`config.getAgentNodes()` / `setAgentNodes()` 原子维护 `agentNodes[]`；设置面网页会话与全权令牌可访问，受限令牌 403。`modules/agent_node_deploy.py` 在守护线程中执行部署，`OrderedDict` 保留最近 20 个作业；登记前先做直连/SSH 隧道健康探测，成功后才写配置。`modules/agent_nodes.py` 的 `nodeRequest(..., retry=False)` 为设置页探测提供 8 秒总上限。
 - 上传目标：内置 `phone` 读 `phoneUploadDir`（缺省 `<fallbackDir>\手机上传`，并自动并入 `inboxDirs`）；自定义存 `config.json` 的 `uploadTargets[]`，`config.getUploadTargets()` 合并后返回（非法条目静默跳过）。`path` 只留服务端——下发 App 的 `GET /api/agent/upload/targets` 与 `device/login` 响应只给 `id` + `name`，路径不出网。
 - 多机联邦：`config.getFederationToken()` / `setFederationToken()`、`config.getRemotes()` / `setRemotes()`；`remotes[].token` 必须等于远端 `config.json` 的 `federationToken`。联邦请求带 `X-Deskport-Token`，`authGuard` 第一道就放行（不依赖 cookie，因此没有 CSRF 面）；该令牌同时经智能体令牌通道按 `full` 放行（`/api/agent/*`、`/api/tasks*`，2026-11-13 批次 FD）——拿到联邦令牌等于拿到那台机器的完整控制权（含任意命令执行），请只发给自己的 Deskport 实例，泄露即更换（留空 = 关闭联邦）。`terminal` 缺省 `true`、`files` 缺省 `false`（浏览成员文件比接终端更敏感）、`filesWrite` 缺省 `false`（写成员文件再敏感一层；`files=true` 仍只读）、`apps` 缺省 `[]`（`["*"]` 全收）。`GET` 响应里的 `machines` / `fileMachines` / `discoveredApps` 是给设置页下拉与白名单提示用的派生视图；`fileMachines` 每项带 `{id, name, filesWrite}`（本机恒 `true`），文件页据此决定横幅与写操作是否可用。成员端的 `federationRoots`（写根白名单，空 = 带 `X-Deskport-From` 的联邦转发写一律 403）由 `config.load()['federationRoots']` 直读 + `config.setFederationRoots()` 维护，生效值取 `modules/federation_write.roots()`（归一化、去重、截断），设置页入口是 `POST /api/settings/federation/roots`（`GET /api/settings/federation` 的 `roots` 返回同一个生效值；同接口带 `{"allowAll": true}` 可一键开启「完全文件访问」，此时根白名单不生效，见 federation-files.md §1.1）；`federationUploadMaxMB`（缺省 2048）仍直接写在成员机 `config.json`。详见 [federation-files.md](federation-files.md)。
 - `getInboxDirs()`：开关关闭返回空；开启且显式配置目录时只返回存在的目录；开启且目录为空时调用 `defaultInboxDirs()` 返回软件默认目录。
