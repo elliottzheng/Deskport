@@ -11,8 +11,8 @@ BUDGET = {'.py': 400, '.js': 500, '.css': 500}
 # 现有超预算文件（上限 = 当前行数）；未列本表的新文件仍必须直接符合预算。
 LEGACY = {
     'modules/task_policy.py': 439,   # 2026-11-30 +4=敏感路径按未剥引号原文前置判定，堵 allowCommands:^ 绕过（反馈 415ffdb8）                # 2026-11-30 +3=env-dump 询问接线（正则表在 task_policy_readonly，反馈 f10b6e05）                # 审批边界判定（纯函数）；2026-11-15 合并 main（拆出 task_policy_pipe/task_policy_readonly）后新登记：L5 按名字批量杀进程内建询问（KILL_BY_NAME_RES/killByNameHit + evaluate 接线，policy 压不掉）
-    'config.py': 643,   # 全局配置聚合（读取/热改/默认值/迁移）；2026-12-19 功能 5a +33=modelProbeTimeoutSec 读取/范围校验；功能 1a +7=setAgentNodes（规格批准更新上限）
-    'modules/settings.py': 577,   # 2026-12-19 功能 1a +8 验收修复：local 保留名与健康探测禁用重试（规格批准更新上限）
+    'config.py': 647,   # 全局配置聚合；2026-12-19 功能 5a +33=modelProbeTimeoutSec；功能 1a setAgentNodes +4=写回锁（规格批准）
+    'modules/settings.py': 578,   # 2026-12-19 功能 1a 验收修复 + 一键部署蓝图装配（规格批准）
     # .agents/skills/deskport/{deskport,driver}.py 是发给外部智能体的「拷一个文件就能跑」
     # 客户端/驱动（零依赖、也能当 CLI），拆分会破坏这个约定——按单文件登记，只许变短。
     '.agents/skills/deskport/deskport.py': 907,   # 2026-11-30 +18=stdin UTF-8 解码 + -I 模式 sys.path（反馈 4cf95a35）   # 2026-11-30 +2=--fork（task --session 的 fork 副本入口，反馈 77933914）；+1=_unmangle 提模块级供 wi.py --spec 复用（反馈 8530447f）；+4=task --effort（反馈 5c717b66）；单文件客户端（见上注）；2026-11-13 加 task/tasks/wait；2026-11-14 +34=技能包版本协商（自报 X-Deskport-Skill-Version、收 stale 标记并提醒重拉）；2026-11-15 合并批次 A/SR 与 D：+91=主管通信子命令 lead/inbox/report + close/approve（派活收件箱汇报之外，主管关下属与批审批也要在 A1-6 边界内，例 11 无人干预实测要用）+ 库方法（批次 A A2），+39=lead --register 自助成为外部主管与 register_lead 库方法（批次 SR，两侧 lead 子命令合一：不带参查看、--register 注册），+11=inboxAck 收件箱确认 + create_task/CLI 的 --title 标题字段（批次 D，服务端批次 T 起接收），+4=task --session 接回原会话继续干活（kimiSessionId + fork=false，返工/复验复用执行方），+8=answer 命令（L2 答复下属提问）；2026-11-26 +28=平级协调 CLI registry/message（反馈 803b1422：端点早已可用，但外部智能体按 --help 判定"平台没这能力"，绕了一大圈）
@@ -40,7 +40,7 @@ LEGACY = {
 }
 
 SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp', '.wt'}  # pytest basetemp：测试现造文件，非源码
-FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_sftp', 'agent_sftp_write',
+FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_node_deploy', 'agent_sftp', 'agent_sftp_write',
             'agent_sessions', 'agent_share', 'agent_skill_files', 'agent_tunnel', 'command', 'command_view', 'control',
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',
             'files_federation', 'files_pins', 'files_transfer', 'lead_notices', 'leads_api', 'leads_announce', 'leads_escalation', 'leads_hosted', 'leads_inbox', 'leads_store',
@@ -74,6 +74,7 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('agent_skill_files', 'agent_api'),    # 技能包附件路由复用守卫/蓝图
     ('agent_upload', 'agent_api'),         # 手机上传复用守卫/scope/蓝图
     ('agent_nodes', 'agent_tunnel'),  # 远端执行点经 HTTP 隧道访问（tunnelPort/dropTunnelsFor）
+    ('agent_node_deploy', 'agent_nodes'),  # 一键部署复用节点寻址与健康探测
     ('agent_api', 'agent_tunnel'),    # exec/script 共用 SSH 传输层；API 只负责校验/路由/响应
     ('agent_nodes', 'task_node'),     # task_node 是执行点(node/cwd)语义的唯一出处, 各特性只读消费
     ('agent_nodes', 'tasks_runner'),  # 本地/联邦引擎的会话线程委托 tasks_runner 跑 ACP
