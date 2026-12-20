@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""应用设置：收件箱扫描开关与目录、多机联邦、登录设备管理。"""
+"""应用设置：收件箱、多机联邦、执行点、登录设备与上传目标。"""
 import os
 import re
 import secrets
@@ -11,8 +11,7 @@ import requests
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import agent_node_deploy, device_auth, events, federation, federation_write
-from modules import sensitive_values, ssh_hosts
+from modules import agent_node_deploy, device_auth, events, federation, federation_write, sensitive_values, ssh_hosts
 
 blueprint = Blueprint('settings', __name__)
 agent_node_deploy.register(blueprint)
@@ -258,6 +257,9 @@ def grantFullAccess():
 
 
 # ---------------------------------------------------------------- 执行点
+# agentNodes 是远端 node 的注册表；本机 node 只读。令牌只写不读，管理面
+# 响应一律用 _publicAgentNode，测试错误也显式替换当前令牌后再脱敏。
+
 AGENT_NODE_NAME_MAX = 24
 AGENT_NODE_CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
 
@@ -320,6 +322,7 @@ def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
         name = current['name']
     if len(name) > AGENT_NODE_NAME_MAX:
         raise ValueError('名称需为 1-%d 个字符' % AGENT_NODE_NAME_MAX)
+
     if current is None or 'url' in data:
         url = _agentNodeText(data.get('url'), '地址')
         if not url:
@@ -330,6 +333,7 @@ def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
             raise ValueError('地址需为完整的 http:// 或 https:// URL')
     else:
         url = current['url']
+
     via = _agentNodeText(data.get('via'), 'via') \
         if current is None or 'via' in data else current['via']
     if via and _findSshHost(via) is None:
@@ -340,6 +344,7 @@ def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
         host, sep, port = remote.rpartition(':')
         if not sep or not host or not port.isdigit() or not 1 <= int(port) <= 65535:
             raise ValueError('remote 需为 host:port（端口 1-65535）')
+
     token = current.get('token', '') if current is not None else ''
     if 'token' in data:
         rawToken = data.get('token')
@@ -349,10 +354,12 @@ def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
             raise ValueError('token 需为字符串')
         if rawToken.strip():
             token = rawToken
+
     rawModels = data.get('models', current.get('models', []) if current else [])
     if rawModels is None:
         rawModels = []
-    if not isinstance(rawModels, list) or any(not isinstance(m, str) for m in rawModels):
+    if not isinstance(rawModels, list) \
+            or any(not isinstance(m, str) for m in rawModels):
         raise ValueError('models 需为字符串数组')
     models = []
     for item in rawModels:
@@ -361,6 +368,7 @@ def _cleanAgentNode(data, current=None, requireName=False, requireUrl=False):
             models.append(text)
     model = _agentNodeText(data.get('model'), 'model') \
         if current is None or 'model' in data else current['model']
+
     rawMax = data.get('maxRunning', current.get('maxRunning') if current else None)
     if rawMax is None or rawMax == '':
         maxRunning = None
@@ -435,8 +443,7 @@ def testAgentNode():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     try:
-        status, health = agent_nodes.nodeRequest(node, 'GET', '/health', timeout=8,
-                                                 retry=False)
+        status, health = agent_nodes.nodeRequest(node, 'GET', '/health', timeout=8, retry=False)
     except Exception as exc:
         return jsonify({'ok': False, 'models': [], 'defaultModel': '',
                         'modelCount': 0, 'os': '', 'shells': [],

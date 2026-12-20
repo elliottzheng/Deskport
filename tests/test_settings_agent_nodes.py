@@ -74,7 +74,8 @@ def test_get_returns_local_and_remote_without_tokens(client, cfgfile):
     response = client.get('/api/settings/agent-nodes')
     assert response.status_code == 200
     body = response.get_json()
-    assert body['local']['name'] == 'local' and body['local']['tokenSet'] is True
+    assert body['local']['name'] == 'local'
+    assert body['local']['tokenSet'] is True
     assert body['nodes'][0]['tokenSet'] is True
     assert body['nodes'][0]['models'] == ['m1', 'm2']
     assert body['machines'] == [{'id': 'h1', 'name': '跳板机'}]
@@ -85,14 +86,35 @@ def test_get_returns_local_and_remote_without_tokens(client, cfgfile):
     assert TOKEN not in raw and LOCAL_TOKEN not in raw
 
 
-def test_create_duplicate_and_reserved_name(client, cfgfile):
+def test_create_roundtrip_and_response_never_echoes_token(client, cfgfile):
     response = create(client)
     assert response.status_code == 200, response.get_data(as_text=True)
     assert response.get_json()['node']['tokenSet'] is True
     assert TOKEN not in response.get_data(as_text=True)
-    assert create(client, url='http://10.0.0.3:8622').status_code == 409
-    assert create(client, name='local').status_code == 409
+    assert config.getAgentNodes()[0]['token'] == TOKEN
+    assert TOKEN not in sensitive_values.redactText('value=' + TOKEN)
+
+
+def test_duplicate_name_returns_409(client, cfgfile):
+    assert create(client).status_code == 200
+    response = create(client, url='http://10.0.0.3:8622')
+    assert response.status_code == 409
+    assert '重复' in response.get_json()['error']
     assert len(config.getAgentNodes()) == 1
+
+
+@pytest.mark.parametrize('name', ['local', 'LOCAL'])
+def test_local_reserved_name_rejected_on_create_and_update(client, cfgfile, name):
+    response = create(client, name=name)
+    assert response.status_code == 409
+    assert '保留名' in response.get_json()['error']
+    assert config.getAgentNodes() == []
+
+    assert create(client).status_code == 200
+    response = client.patch('/api/settings/agent-nodes/节点A', json={'name': name})
+    assert response.status_code == 409
+    assert '保留名' in response.get_json()['error']
+    assert config.getAgentNodes()[0]['name'] == '节点A'
 
 
 @pytest.mark.parametrize('changes', [
@@ -106,10 +128,11 @@ def test_create_duplicate_and_reserved_name(client, cfgfile):
 def test_create_validation_rejects_bad_input(client, cfgfile, changes):
     response = create(client, **changes)
     assert response.status_code == 400, changes
-    assert response.get_json()['error'] and config.getAgentNodes() == []
+    assert response.get_json()['error']
+    assert config.getAgentNodes() == []
 
 
-def test_update_preserves_token_and_delete(client, cfgfile):
+def test_update_blank_or_missing_token_preserves_and_new_token_replaces(client, cfgfile):
     assert create(client).status_code == 200
     response = client.patch('/api/settings/agent-nodes/节点A', json={
         'url': 'http://10.0.0.4:8622', 'token': '', 'maxRunning': None,
@@ -117,30 +140,53 @@ def test_update_preserves_token_and_delete(client, cfgfile):
     assert response.status_code == 200
     assert config.getAgentNodes()[0]['token'] == TOKEN
     assert config.getAgentNodes()[0]['maxRunning'] is None
+    assert TOKEN not in response.get_data(as_text=True)
+
+    response = client.put('/api/settings/agent-nodes/节点A', json={'model': 'm2'})
+    assert response.status_code == 200
+    assert config.getAgentNodes()[0]['token'] == TOKEN
+
     replacement = 'replacement-' + 'c' * 24
-    assert client.patch('/api/settings/agent-nodes/节点A',
-                        json={'token': replacement}).status_code == 200
+    response = client.patch('/api/settings/agent-nodes/节点A', json={'token': replacement})
+    assert response.status_code == 200
     assert config.getAgentNodes()[0]['token'] == replacement
     assert replacement not in response.get_data(as_text=True)
-    assert client.delete('/api/settings/agent-nodes/节点A').status_code == 200
+
+
+def test_update_rename_duplicate_and_missing(client, cfgfile):
+    assert create(client).status_code == 200
+    assert create(client, name='节点B').status_code == 200
+    response = client.patch('/api/settings/agent-nodes/节点A', json={'name': '节点B'})
+    assert response.status_code == 409
+    assert client.patch('/api/settings/agent-nodes/nope', json={'model': 'x'}).status_code == 404
+    assert client.delete('/api/settings/agent-nodes/nope').status_code == 404
+
+
+def test_delete_roundtrip(client, cfgfile):
+    assert create(client).status_code == 200
+    response = client.delete('/api/settings/agent-nodes/节点A')
+    assert response.status_code == 200
     assert config.getAgentNodes() == []
     assert client.delete('/api/settings/agent-nodes/节点A').status_code == 404
 
 
-def test_saved_node_test_success_and_no_retry(client, cfgfile, monkeypatch):
+def test_saved_node_test_success(client, cfgfile, monkeypatch):
     config.setAgentNodes([payload()])
     calls = []
 
     def fakeRequest(node, method, path, timeout=30, retry=True):
         calls.append((node, method, path, timeout, retry))
-        return 200, {'models': ['m1', 'm2'], 'defaultModel': 'm2', 'os': 'linux',
-                     'shells': ['bash'], 'defaultCwd': '/work'}
+        return 200, {'models': ['m1', 'm2'], 'defaultModel': 'm2', 'os': 'windows',
+                     'shells': ['bash', 'powershell'], 'defaultCwd': r'C:\work'}
 
     monkeypatch.setattr(agent_nodes, 'nodeRequest', fakeRequest)
     response = client.post('/api/settings/agent-nodes/test', json={'name': '节点A'})
     assert response.status_code == 200
     body = response.get_json()
-    assert body['ok'] is True and body['modelCount'] == 2
+    assert body == {'ok': True, 'models': ['m1', 'm2'], 'defaultModel': 'm2',
+                    'modelCount': 2, 'os': 'windows',
+                    'shells': ['bash', 'powershell'], 'defaultCwd': r'C:\work',
+                    'error': None}
     assert calls[0][1:] == ('GET', '/health', 8, False)
     assert calls[0][0]['token'] == TOKEN
     assert TOKEN not in response.get_data(as_text=True)
@@ -148,13 +194,28 @@ def test_saved_node_test_success_and_no_retry(client, cfgfile, monkeypatch):
 
 def test_test_failure_is_structured_and_redacts_token(client, cfgfile, monkeypatch):
     config.setAgentNodes([payload()])
+
+    def fakeRequest(*args, **kwargs):
+        raise RuntimeError('boom ' + TOKEN)
+
+    monkeypatch.setattr(agent_nodes, 'nodeRequest', fakeRequest)
+    response = client.post('/api/settings/agent-nodes/test', json={'name': '节点A'})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body['ok'] is False and body['modelCount'] == 0
+    assert TOKEN not in response.get_data(as_text=True)
+    assert '<redacted:' in body['error']
+
+
+def test_test_http_failure_uses_node_error_without_leaking_token(client, cfgfile, monkeypatch):
+    config.setAgentNodes([payload()])
     monkeypatch.setattr(agent_nodes, 'nodeRequest',
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom ' + TOKEN)))
+                        lambda *a, **k: (401, {'error': 'bad token ' + TOKEN}))
     response = client.post('/api/settings/agent-nodes/test', json={'name': '节点A'})
     body = response.get_json()
     assert response.status_code == 200 and body['ok'] is False
+    assert 'HTTP 401' in body['error']
     assert TOKEN not in response.get_data(as_text=True)
-    assert '<redacted:' in body['error']
 
 
 def test_test_accepts_unsaved_connection_fields(client, cfgfile, monkeypatch):
@@ -163,8 +224,43 @@ def test_test_accepts_unsaved_connection_fields(client, cfgfile, monkeypatch):
     response = client.post('/api/settings/agent-nodes/test', json={
         'url': 'http://10.0.0.9:8622', 'token': TOKEN,
     })
-    assert response.status_code == 200 and response.get_json()['ok'] is True
+    assert response.status_code == 200
+    assert response.get_json()['ok'] is True
     assert config.getAgentNodes() == []
+
+
+def test_test_with_via_uses_existing_tunnel_path(client, cfgfile, monkeypatch):
+    config.setAgentNodes([payload(via='h1', remote='127.0.0.1:8622')])
+    tunnel_calls, http_calls = [], []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({'models': ['m1'], 'defaultModel': 'm1'}).encode('utf-8')
+
+    def fakeTunnel(node):
+        tunnel_calls.append(node)
+        return 43210
+
+    def fakeOpen(req, timeout=30):
+        http_calls.append((req.full_url, timeout, dict(req.headers)))
+        return Response()
+
+    monkeypatch.setattr(agent_nodes, 'tunnelPort', fakeTunnel)
+    monkeypatch.setattr(agent_nodes._opener, 'open', fakeOpen)
+    response = client.post('/api/settings/agent-nodes/test', json={'name': '节点A'})
+    assert response.status_code == 200 and response.get_json()['ok'] is True
+    assert tunnel_calls[0]['via'] == 'h1'
+    assert http_calls[0][0] == 'http://127.0.0.1:43210/health'
+    assert http_calls[0][1] == 8
+    assert TOKEN not in response.get_data(as_text=True)
 
 
 def test_agent_node_settings_auth_allows_only_full_tokens(client, cfgfile):
@@ -179,6 +275,6 @@ def test_agent_node_settings_auth_allows_only_full_tokens(client, cfgfile):
     fresh = app.test_client()
     assert fresh.get('/api/settings/agent-nodes').status_code == 401
     assert fresh.get('/api/settings/agent-nodes',
-                     headers={'X-Agent-Token': full}).status_code == 200
+                      headers={'X-Agent-Token': full}).status_code == 200
     assert fresh.get('/api/settings/agent-nodes',
-                     headers={'X-Agent-Token': limited}).status_code == 403
+                      headers={'X-Agent-Token': limited}).status_code == 403

@@ -5,6 +5,26 @@
 (function () {
     'use strict';
 
+    function summaryWarning(stale, reason) {
+        return stale ? (reason || '更新摘要未绑定当前 build，可能属于旧构建') : '';
+    }
+    function nodeHealthText(node) {
+        return node && node.health ? node.health : '健康未知';
+    }
+    function deltaText(delta) {
+        if (!delta || !delta.memberBuild) { return '构建未知'; }
+        if (!delta.buildMatch) { return '需更新：' + delta.memberBuild + ' → ' + delta.hubBuild; }
+        if (!delta.summaryMatch) { return '构建一致，摘要不同'; }
+        return '构建与摘要一致';
+    }
+    function pushResultText(row) {
+        if (!row) { return ''; }
+        if (row.ok) {
+            return row.member && row.member.deferred ? '已收下，等空闲后应用' : '已受理，等它重启…';
+        }
+        return '失败: ' + (row.error || '未知原因');
+    }
+
     function mixin() {
         return {
             data() {
@@ -22,6 +42,12 @@
                     fedUpdating: {},
                     fedUpdateMsg: {},
                     fedUpdateInfo: null,   // 本机当前版本的更新摘要（缺什么/多急/断什么）
+                    fedUpdateStale: false,
+                    fedUpdateReason: '',
+                    fedUpdateAllBusy: false,
+                    fedUpdateAllMsg: '',
+                    fedUpdateResults: [],
+                    fedUpdateSkipped: [],
                     updEnabled: false,
                     updSource: '',
                     updBusy: false,
@@ -226,6 +252,8 @@
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok) { return; }
                     this.fedHubBuild = d.hubBuild || this.fedHubBuild;
+                    this.fedUpdateStale = d.hubUpdateStale === true;
+                    this.fedUpdateReason = d.hubUpdateReason || '';
                     this.fedUpdateInfo = d.hubUpdate && d.hubUpdate.title ? d.hubUpdate : null;
                     const map = {};
                     (d.members || []).forEach(m => { map[m.id] = m; });
@@ -255,12 +283,29 @@
                 const m = this.fedBuilds[r.id];
                 return m && m.build ? m.build : '';
             },
+            remoteNodes(r) {
+                const m = this.fedBuilds[r.id];
+                return m && Array.isArray(m.nodes) ? m.nodes : [];
+            },
+            remoteNodesError(r) {
+                const m = this.fedBuilds[r.id];
+                return m && m.nodesError ? m.nodesError : '';
+            },
+            nodeText(node) {
+                return nodeHealthText(node);
+            },
+            remoteDeltaText(r) {
+                const m = this.fedBuilds[r.id];
+                return deltaText(m && m.delta);
+            },
             remoteUpdateHint(r) {
                 const m = this.fedBuilds[r.id];
                 if (!m) { return ''; }
                 if (m.error) { return m.error; }
                 if (m.enabled === false) { return '对方没开联邦更新（那台机器的设置页里打开）'; }
-                if (m.build && this.fedHubBuild && m.build === this.fedHubBuild) { return '与本机一致'; }
+                if (m.build && this.fedHubBuild && m.build === this.fedHubBuild) {
+                    return m.delta && !m.delta.summaryMatch ? '构建一致，摘要不同' : '与本机一致';
+                }
                 return m.build ? '落后本机' : '';
             },
             // 落后成员才显示「这次更新带给它什么」（本机当前版本的摘要）
@@ -281,7 +326,9 @@
                       + '（' + this.urgencyLabel(this.fedUpdateInfo.urgency)
                       + '；对方忙时会等空闲，critical 才打断）'
                     : '';
+                const warning = summaryWarning(this.fedUpdateStale, this.fedUpdateReason);
                 if (!confirm('把本机当前版本推给「' + name + '」？' + what
+                             + (warning ? '\n警告：' + warning : '')
                              + '\n应用时那台机器网页会短暂中断（终端会话不断），失败会自动回滚。')) { return; }
                 this.fedUpdating = Object.assign({}, this.fedUpdating, { [r.id]: true });
                 this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [r.id]: '推送中…' });
@@ -302,6 +349,43 @@
                     this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [r.id]: '失败: ' + err.message });
                 } finally {
                     this.fedUpdating = Object.assign({}, this.fedUpdating, { [r.id]: false });
+                }
+            },
+            async pushUpdateAll() {
+                if (this.fedUpdateAllBusy || !this.fedRemotes.length) { return; }
+                const warning = summaryWarning(this.fedUpdateStale, this.fedUpdateReason);
+                if (!confirm('把本机当前版本推送给全部可达且已开启联邦更新的成员？'
+                             + (warning ? '\n警告：' + warning : '')
+                             + '\n逐台执行，单台失败不阻断其它成员。')) { return; }
+                this.fedUpdateAllBusy = true;
+                this.fedUpdateAllMsg = '正在逐台推送…';
+                try {
+                    const resp = await fetch('/api/settings/federation/update-all', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({}),
+                    });
+                    const d = await resp.json().catch(() => ({}));
+                    if (!resp.ok) { throw new Error(d.error || ('HTTP ' + resp.status)); }
+                    this.fedUpdateStale = d.hubUpdateStale === true;
+                    this.fedUpdateReason = d.hubUpdateReason || '';
+                    this.fedUpdateResults = d.results || [];
+                    this.fedUpdateSkipped = d.skipped || [];
+                    const ok = this.fedUpdateResults.filter(row => row.ok).length;
+                    const failed = this.fedUpdateResults.length - ok;
+                    this.fedUpdateAllMsg = '推送完成：成功 ' + ok + '，失败 ' + failed
+                        + '，跳过 ' + this.fedUpdateSkipped.length;
+                    const msgs = Object.assign({}, this.fedUpdateMsg);
+                    this.fedUpdateResults.forEach(row => {
+                        msgs[row.id] = pushResultText(row);
+                        if (row.ok) { this.pollUpdate(row.id); }
+                    });
+                    this.fedUpdateMsg = msgs;
+                    this.loadUpdateStatus();
+                } catch (err) {
+                    this.fedUpdateAllMsg = '推送失败: ' + err.message;
+                } finally {
+                    this.fedUpdateAllBusy = false;
                 }
             },
             async pollUpdate(id) {
@@ -329,5 +413,12 @@
         };
     }
 
-    window.WPSettingsFederation = { mixin: mixin };
+    if (typeof window !== 'undefined') {
+        window.WPSettingsFederation = { mixin: mixin, summaryWarning: summaryWarning,
+                                       nodeHealthText: nodeHealthText, deltaText: deltaText,
+                                       pushResultText: pushResultText };
+    }
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = {summaryWarning, nodeHealthText, deltaText, pushResultText};
+    }
 })();

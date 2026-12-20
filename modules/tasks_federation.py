@@ -2,24 +2,21 @@
 """联邦任务客户端：把联邦成员 Deskport 的任务模块当作执行点。
 
 AcpClient 契约的第三个实现（KimiAcp=stdio / RemoteAcpClient=node /
-FederationTaskClient=联邦成员中枢）。与前两者不同：会话编排完全发生在
-对端（对端自管 node/回退/stdio），本实现只做「代理镜像」——
-把对端任务事件翻译成 ACP update 喂回本机任务卡，把本机审批转发给对端。
-
-监督面语义：本机任务卡是对端任务的代理视图；对端中枢照常自监督。
+FederationTaskClient=联邦成员中枢）。会话编排发生在对端，本实现把对端
+任务事件翻译成 ACP update 喂回本机任务卡，把本机审批转发给对端。
 """
 import json
 import logging
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import federation_node_health, node_path
-from modules.agent_tunnel import tunnelPort, dropTunnelsFor
+from modules import federation_node_health, node_path, task_node
 
 log = logging.getLogger('federation-tasks')
 
@@ -32,18 +29,25 @@ blueprint = Blueprint('federation_tasks', __name__)
 
 @blueprint.route('/api/tasks/nodes')
 def nodesList():
-    from modules.agent_nodes import nodeModelEffortsMap, nodeModelsFor
+    from modules.agent_nodes import cacheNodeInfo, nodeModelEffortsMap, nodeModelsFor
     # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
 
-    def entry(name, via, kind):
-        models, defaultModel = nodeModelsFor(name)
-        plat = node_path.nodePlatform(name)
+    def entry(name, via, kind, info=None, member=''):
+        if info is None:
+            models, defaultModel = nodeModelsFor(name)
+            plat = node_path.nodePlatform(name)
+            efforts = nodeModelEffortsMap(name)
+        else:
+            models = list(info.get('models') or [])
+            defaultModel = str(info.get('defaultModel') or '')
+            plat = node_path.platformEntry(info)
+            efforts = dict(info.get('modelEfforts') or {})
         item = {'name': name, 'via': via, 'kind': kind,
                 'models': models, 'defaultModel': defaultModel,
                 'modelSelectable': bool(models or defaultModel),
-                'modelEfforts': nodeModelEffortsMap(name),
+                'modelEfforts': efforts,
                 'os': plat['os'], 'shells': plat['shells'],
                 'cwdRoots': plat['cwdRoots']}
         if plat['defaultCwd']:
@@ -51,6 +55,9 @@ def nodesList():
         if kind == 'federation':
             item['capabilities'] = ['exec', 'sftp:ro', 'sessions']
             item['hint'] = '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）'
+        elif kind == 'federation-agent':
+            item['member'] = member
+            item['hint'] = '联邦成员 %s 内的 agent node；任务、健康与探测经成员代理' % member
         if withStatus:
             from modules.model_availability import nodeModelStatus
             item.update(nodeModelStatus(name))
@@ -62,33 +69,66 @@ def nodesList():
     entry(local['name'] if local is not None else 'local', '', 'local')
     for member in config.getRemotes():
         entry(member['name'], 'federation', 'federation')
-    return jsonify({'nodes': nodes})
+        try:
+            status, listing = federation_node_health.fetchMemberNodes(
+                member, _memberCall, timeout=federation_node_health.MEMBER_NODES_TIMEOUT,
+                withStatus=withStatus)
+        except Exception:
+            continue
+        if status != 200:
+            continue
+        for info in federation_node_health.memberAgentNodes(listing):
+            name = task_node.federationNodeName(member['name'], info['name'])
+            cacheNodeInfo(name, info)
+            entry(name, 'federation', 'federation-agent', info, member['name'])
+    return jsonify({'nodes': nodes,
+                    'modelProbeTimeoutSec': config.getModelProbeTimeoutSec()})
 
 
-@blueprint.route('/api/tasks/nodes/<name>/probe', methods=['POST'])
+@blueprint.route('/api/tasks/nodes/<path:name>/probe', methods=['POST'])
 def nodeProbe(name):
-    """R4-10 手动触发模型可用性探测（models 缺省 = 该执行点声明全部）。
-
-    R5-4：自动探测默认关闭（config.modelProbe=false），只有显式调用本
-    路由才花 token。响应只回本次排队的清单 {node, queued, models}，
+    """手动触发模型探测；timeout 可覆盖本次超时，响应回显生效值。
     全量状态随后从 /api/tasks/nodes?modelStatus=1 读取。
     """
     from modules.model_availability import probeNodeModels
     data = request.get_json(force=True, silent=True) or {}
     models = data.get('models')
-    if models is not None and (not isinstance(models, list)
-                               or len(models) > 200
+    if models is not None and (not isinstance(models, list) or len(models) > 200
                                or any(not isinstance(m, str) for m in models)):
         return jsonify({'error': 'models 必须是字符串数组且不超过 200 项'}), 400
-    status, payload = probeNodeModels(name, models)
+    timeoutSec = data.get('timeout')
+    if timeoutSec is not None:
+        try:
+            timeoutSec = config.normalizeModelProbeTimeoutSec(timeoutSec)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+    status, payload = probeNodeModels(name, models, timeoutSec=timeoutSec)
     payload = payload or {}
-    return jsonify({'node': name,
-                    'queued': int(payload.get('queued') or 0),
-                    'models': payload.get('models') or []}), status
+    effectiveTimeout = (timeoutSec or payload.get('timeoutSec')
+                        or config.getModelProbeTimeoutSec())
+    if task_node.isFederationNode(name):
+        if 200 <= status < 300:
+            payload['timeoutSec'] = int(effectiveTimeout)
+        return jsonify(payload), status
+    return jsonify({'node': name, 'queued': int(payload.get('queued') or 0),
+                    'models': payload.get('models') or [],
+                    'timeoutSec': int(effectiveTimeout)}), status
 
 
-@blueprint.route('/api/tasks/nodes/<name>/health')
+@blueprint.route('/api/tasks/nodes/<path:name>/health')
 def nodeHealth(name):
+    if task_node.isFederationNode(name):
+        member, info, error, code = resolveFederationNode(name)
+        if error:
+            return jsonify(error), code
+        path = '/api/tasks/nodes/%s/health' % urllib.parse.quote(info['name'], safe='')
+        try:
+            status, data = _memberCall(member, 'GET', path, timeout=8)
+        except Exception as e:
+            return jsonify({'ok': False, 'error': str(e)[:200]}), 502
+        if status != 200:
+            return jsonify({'ok': False, 'error': '成员节点健康接口 HTTP %s' % status}), status
+        return jsonify(data), status
     if findNode(name) is not None:
         return _agentNodeHealth(name)
     member = findFederationMember(name)
@@ -134,6 +174,47 @@ def findFederationMember(name):
     return None
 
 
+def _nodeHints(member=None, listing=None):
+    from modules.agent_nodes import knownNodeNames
+    names = knownNodeNames()
+    local = config.getLocalAgentNode()
+    names.append(local['name'] if local is not None else task_node.LOCAL)
+    names += [m['name'] for m in config.getRemotes()]
+    if member is not None and listing is not None:
+        names += [task_node.federationNodeName(member['name'], n['name'])
+                  for n in federation_node_health.memberAgentNodes(listing)]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIMEOUT,
+                         withStatus=False):
+    """校验复合执行点并返回 (member, nodeInfo, errorPayload, status)。"""
+    parts = task_node.federationNodeParts(name)
+    if parts is None:
+        return None, None, {'error': '节点不是复合名'}, 400
+    member = findFederationMember(parts[0])
+    if member is None:
+        return None, None, {'error': '联邦成员不存在: %s' % parts[0],
+                            'nodes': _nodeHints()}, 404
+    try:
+        status, listing = federation_node_health.fetchMemberNodes(
+            member, _memberCall, timeout=timeout, withStatus=withStatus)
+    except Exception as e:
+        return None, None, {'ok': False, 'error': '联邦成员 %s 不可达: %s'
+                            % (member['name'], str(e)[:200])}, 502
+    if status != 200:
+        return None, None, {'ok': False, 'error': '联邦成员 %s 执行点列表 HTTP %s'
+                            % (member['name'], status)}, 502
+    info = federation_node_health.memberAgentNode(listing, parts[1])
+    if info is None:
+        return None, None, {'error': '成员内节点不存在: %s/%s' % (member['name'], parts[1]),
+                            'member': member['name'],
+                            'nodes': _nodeHints(member, listing)}, 404
+    from modules.agent_nodes import cacheNodeInfo
+    cacheNodeInfo(task_node.federationNodeName(member['name'], info['name']), info)
+    return member, info, None, 200
+
+
 def _memberCall(member, method, path, payload=None, timeout=20):
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8') \
         if payload is not None else None
@@ -157,7 +238,7 @@ class FederationTaskClient:
     def __init__(self, cwd, on_update=None, on_permission=None,
                  mode='auto', prompt_timeout=1800, member='', first_prompt='',
                  model='', effort='', policy=None, kimi_session_id='', fork=True,
-                 expects='', on_result=None):
+                 expects='', on_result=None, target_node=''):
         self.cwd = cwd                      # 不跨机；对端 workspace 自管
         self.on_update = on_update or (lambda update: None)
         self.on_permission = on_permission or (lambda params, rid: '')
@@ -171,6 +252,7 @@ class FederationTaskClient:
         self.expects = str(expects or '')   # 批次 G1：结构化结果要求透传对端
         self.prompt_timeout = prompt_timeout
         self.member = member
+        self.target_node = str(target_node or '').strip()
         self.first_prompt = first_prompt
         self.bid = ''                       # 对端任务 id
         self.stderr_lines = []
@@ -207,13 +289,14 @@ class FederationTaskClient:
             self._after = max((e.get('seq', 0)
                                for e in data.get('events') or []), default=0)
         else:
-            status, data = self._call(
-                'POST', '/api/tasks',
-                {'prompt': self.first_prompt, 'mode': self.mode,
-                 'model': self.model, 'effort': self.effort,
-                 'policy': self.policy,
-                 'kimiSessionId': self.kimi_session_id,
-                 'fork': self.fork, 'expects': self.expects}, timeout=120)
+            payload = {'prompt': self.first_prompt, 'mode': self.mode,
+                       'model': self.model, 'effort': self.effort,
+                       'policy': self.policy,
+                       'kimiSessionId': self.kimi_session_id,
+                       'fork': self.fork, 'expects': self.expects}
+            if self.target_node:
+                payload['node'] = self.target_node
+            status, data = self._call('POST', '/api/tasks', payload, timeout=120)
             if status != 202:
                 raise RuntimeError('联邦任务创建失败(%s): %s'
                                    % (status, data.get('error') or data))

@@ -492,16 +492,19 @@ def test_close_triggers_client_shutdown(env):
     tid = resp.get_json()['task']['id']
     with env.repo.lock:
         task = env.repo.get(tid)
-    threading.Thread(target=runner._sessionThread, args=(task, []),
-                     kwargs={'clientFactory': FakeClient},
-                     daemon=True).start()
-    for _ in range(60):
+    th = threading.Thread(target=runner._sessionThread, args=(task, []),
+                         kwargs={'clientFactory': FakeClient},
+                         daemon=True)
+    th.start()
+    for _ in range(300):
         with env.repo.lock:
             if task.get('status') == 'waiting':
                 break
         _time.sleep(0.1)
     resp = env.client.post('/api/tasks/%s/close' % tid, headers=H)
     assert resp.status_code == 200
+    th.join(10)
+    assert not th.is_alive(), 'close 后会话线程应完成回收'
     assert calls == ['close', 'shutdown']
 
 

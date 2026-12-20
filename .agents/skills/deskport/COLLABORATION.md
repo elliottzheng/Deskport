@@ -145,7 +145,7 @@
 ## 7. 测试
 
 - 迭代时只跑相关测试：`python tools/run_tests.py --files <文件…>` 或 `--changed`。
-- 交付前跑一次全量：`python tools/run_tests.py`（并行，约 1 分钟）。**禁止**直接串行 `pytest tests`
+- 交付前跑一次全量：`python tools/run_tests.py`（默认最多 4 路并行，约 3–5 分钟）。**禁止**直接串行 `pytest tests`
   ——要 6 分钟，会撞单条命令时限，被迫切段。【违反即退回】
 - 贴原始最后几行与条数核对（合计 = `--collect-only`），不许只写"通过"。
 

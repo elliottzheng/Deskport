@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """联邦成员的智能体面只读路由（反馈 1a847632）：node=<成员 id/name> 的
-sftp list/get、exec 与 kimi-sessions 查询由中枢代理到成员机的同名端点。
+sftp list/get、exec/script 与 kimi-sessions 查询由中枢代理到成员机的同名端点。
 
 背景：联邦成员此前只在 /api/tasks/nodes 可见，deskport.py --node <成员> 的
 ls/get/exec 与 kimi-sessions?node=<成员> 全部 404——要看一眼成员上某目录里
@@ -99,7 +99,7 @@ def _localPayload():
 
 
 def execViaMember(agent, node):
-    """exec 路由：node 是联邦成员 → 代理成员 /api/agent/ssh/exec；否则 None。"""
+    """exec/script 路由：透传 command 或 scriptB64；旧成员缺脚本入口时明确报错。"""
     member = findMember(node)
     if member is None:
         return None
@@ -109,8 +109,18 @@ def execViaMember(agent, node):
                                  .get('timeoutSec')), 1), MAX_EXEC_TIMEOUT)
     except (TypeError, ValueError):
         pass
-    return _relay(agent, 'agent.exec', member, 'POST', '/api/agent/ssh/exec',
-                  _localPayload(), readTimeout=timeoutSec)
+    payload = _localPayload()
+    response = _relay(agent, 'agent.exec', member, 'POST', '/api/agent/ssh/exec',
+                      payload, readTimeout=timeoutSec)
+    if 'scriptB64' in payload and response[1] == 400:
+        detail = str((response[0].get_json() or {}).get('error') or '')
+        if '缺少 command' in detail:
+            return jsonify({'error': '联邦成员 %s 不支持脚本执行（scriptB64），'
+                                     '请升级成员或改用 SSH 主机'
+                                    % (member.get('name') or ''),
+                            'code': 'member_script_unsupported',
+                            'member': member.get('name') or ''}), 502
+    return response
 
 
 def sftpViaMember(agent, node, op):

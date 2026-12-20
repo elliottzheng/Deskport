@@ -30,8 +30,8 @@
         body.mode = input.mode || 'default';
         body.model = input.model || '';
         var cwd = (input.cwd || '').trim();
-        // 本机留空不发 cwd 键，让服务端用任务目录；远端执行点必须带 cwd
-        // （空串也发，服务端据此给出"执行点需要 cwd"，不静默按本机跑）
+        // 本机留空不发 cwd 键，让服务端用任务目录；远端留空也发键，
+        // 服务端会采用执行点上报的 defaultCwd，没有缺省值才明确 400。
         if (cwd || node !== 'local') { body.cwd = cwd; }
         body.organize = input.organize ? 'folder' : 'none';
         body.folderName = (input.folderName || '').trim();

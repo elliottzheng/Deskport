@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 from types import SimpleNamespace
 
@@ -209,6 +210,114 @@ def test_hosts_listing_has_no_secrets(env, monkeypatch):
     assert resp.status_code == 200
     assert 'SECRET-KEY' not in body and 'hunter2' not in body
     assert resp.get_json()['hosts'][0]['name'] == 'ai-xmyz'
+
+
+# ---- scriptB64 exec ----
+
+def test_script_exec_success_and_audit_redaction(env, monkeypatch):
+    entries = [{'id': 'h1', 'name': 'x', 'host': '10.0.0.1', 'port': 22}]
+    monkeypatch.setattr(agent_api, 'hosts', makeFakeHostsModule(entries))
+    calls = []
+
+    def fakeScript(entry, script, timeoutSec, cwd):
+        calls.append({'entry': entry, 'script': script, 'timeoutSec': timeoutSec,
+                      'cwd': cwd})
+        return {'exit': 0, 'out': b'\xd6\xd0', 'err': b'\xa7\xe2',
+                'timedOut': False, 'reason': '', 'pid': 321, 'truncated': False}
+    monkeypatch.setattr(agent_api, '_execScriptOnHost', fakeScript)
+    raw = b'echo SECRET-SCRIPT-BODY'
+    resp = env.client.post('/api/agent/ssh/exec', headers={'X-Agent-Token': TOKEN},
+                           json={'host': 'x', 'scriptB64': base64.b64encode(raw).decode(),
+                                 'interpreter': 'python3', 'args': ['SECRET-ARG'],
+                                 'cwd': '/work', 'timeoutSec': 5, 'encoding': 'base64'})
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert base64.b64decode(body['outB64']) == b'\xd6\xd0'
+    assert base64.b64decode(body['errB64']) == b'\xa7\xe2'
+    assert calls == [{'entry': entries[0],
+                      'script': {'script': raw, 'interpreter': 'python3',
+                                 'args': ['SECRET-ARG']},
+                      'timeoutSec': 5, 'cwd': '/work'}]
+    detail = env.audit[-1]['detail']
+    assert 'SECRET-SCRIPT-BODY' not in detail and 'SECRET-ARG' not in detail
+    assert hashlib.sha256(raw).hexdigest() in detail and 'bytes=%d' % len(raw) in detail
+
+
+def test_script_validation_rejects_bad_inputs_without_execution(env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(agent_api, '_execScriptOnHost',
+                        lambda *a: calls.append(a))
+    valid = base64.b64encode(b'echo ok').decode()
+    badPayloads = [
+        {'scriptB64': '!!!'},
+        {'scriptB64': 1234},
+        {'scriptB64': ''},
+        {'scriptB64': base64.b64encode(b'x' * (agent_api.MAX_SCRIPT_BYTES + 1)).decode()},
+        {'scriptB64': valid, 'interpreter': 'sh'},
+        {'scriptB64': valid, 'args': 'not-a-list'},
+        {'scriptB64': valid, 'args': [1]},
+        {'scriptB64': valid, 'args': ['a\x00b']},
+        {'scriptB64': valid, 'command': 'echo conflict'},
+        {'scriptB64': base64.b64encode(b'a\x00b').decode()},
+    ]
+    for payload in badPayloads:
+        resp = env.client.post('/api/agent/ssh/exec',
+                               headers={'X-Agent-Token': TOKEN}, json=payload)
+        assert resp.status_code == 400, payload
+    assert calls == []
+
+
+def test_script_oversize_body_is_413(env, monkeypatch):
+    monkeypatch.setattr(agent_api, 'MAX_SCRIPT_BODY_BYTES', 32)
+    resp = env.client.post('/api/agent/ssh/exec', headers={'X-Agent-Token': TOKEN},
+                           json={'scriptB64': base64.b64encode(b'x' * 100).decode()})
+    assert resp.status_code == 413
+
+
+def test_script_local_bash_and_cleanup(env, monkeypatch):
+    import tempfile
+    realMkstemp = tempfile.mkstemp
+    paths = []
+
+    def tracked(*args, **kwargs):
+        fd, path = realMkstemp(*args, **kwargs)
+        paths.append(path)
+        return fd, path
+    monkeypatch.setattr(agent_api.tempfile, 'mkstemp', tracked)
+    resp = env.client.post('/api/agent/ssh/exec', headers={'X-Agent-Token': TOKEN},
+                           json={'node': 'local', 'interpreter': 'bash',
+                                 'scriptB64': base64.b64encode(
+                                     b'printf "local-%s" "$1"').decode(),
+                                 'args': ['ok']})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body['exit'] == 0
+    assert body['out'] == 'local-ok'
+    assert paths and all(not os.path.exists(path) for path in paths)
+
+
+def test_script_local_powershell_exit_and_utf8(env):
+    resp = env.client.post('/api/agent/ssh/exec', headers={'X-Agent-Token': TOKEN},
+                           json={'node': 'local', 'interpreter': 'powershell',
+                                 'scriptB64': base64.b64encode(
+                                     'Write-Output "中文-$($args[0])"; exit 7'.encode()
+                                 ).decode(), 'args': ['ok']})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body['exit'] == 7
+    assert '中文-ok' in body['out'] and '\ufffd' not in body['out']
+
+
+def test_script_ssh_failure_is_audited_without_body(env, monkeypatch):
+    entries = [{'id': 'h1', 'name': 'x', 'host': '10.0.0.1', 'port': 22}]
+    monkeypatch.setattr(agent_api, 'hosts', makeFakeHostsModule(entries))
+
+    def fail(*args):
+        raise paramiko.SSHException('SSH protocol banner')
+    monkeypatch.setattr(agent_api, '_execScriptOnHost', fail)
+    resp = env.client.post('/api/agent/ssh/exec', headers={'X-Agent-Token': TOKEN},
+                           json={'host': 'x', 'scriptB64': base64.b64encode(
+                               b'SECRET-SCRIPT-BODY').decode()})
+    assert resp.status_code == 502
+    assert 'SECRET-SCRIPT-BODY' not in env.audit[-1]['detail']
 
 
 # ---- 持久会话: 测试迁移至 tests/test_agent_sessions.py（真实 bash 通道桩） ----

@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """SSH 主机与连接：主机/凭据存储、known_hosts TOFU、连接注册表、主机 API。"""
 import base64
+import errno
 import io
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 from hashlib import sha256
@@ -109,6 +111,11 @@ class ConnectionRegistry:
     def __init__(self):
         self.lock = threading.Lock()
         self.connections = {}
+        self.hostLocks = {}
+
+    def lockFor(self, hostId):
+        with self.lock:
+            return self.hostLocks.setdefault(hostId, threading.Lock())
 
     def get(self, hostId):
         with self.lock:
@@ -133,6 +140,11 @@ class ConnectionRegistry:
 
 repo = HostRepository()
 registry = ConnectionRegistry()
+CONNECT_RETRIES = 2
+CONNECT_RETRY_BACKOFF_SEC = 0.2
+_RETRYABLE_ERRNOS = {errno.ECONNRESET, errno.ECONNABORTED, errno.ECONNREFUSED,
+                     errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH,
+                     errno.EPIPE}
 
 # ---- 主机存储 ----
 def _loadStore():
@@ -160,45 +172,70 @@ def _loadKey(keyPem, passphrase):
     raise paramiko.SSHException('无法解析私钥: ' + str(lastError))
 
 
+def _retryableConnectError(exc):
+    if isinstance(exc, (HostKeyChangedError, paramiko.AuthenticationException,
+                        paramiko.BadHostKeyException)):
+        return False
+    if isinstance(exc, (paramiko.SSHException, EOFError, ConnectionError,
+                        socket.timeout)):
+        return True
+    return isinstance(exc, OSError) and exc.errno in _RETRYABLE_ERRNOS
+
+
+def _connectOnce(hostEntry, authKey):
+    transport = None
+    try:
+        transport = paramiko.Transport((hostEntry['host'],
+                                        int(hostEntry.get('port') or 22)))
+        transport.start_client(timeout=CONNECT_TIMEOUT)
+        fingerprint = _fingerprint(transport.get_remote_server_key())
+        port = int(hostEntry.get('port') or 22)
+        stored = _knownFingerprint(hostEntry['host'], port)
+        if stored is None:
+            _saveKnownFingerprint(hostEntry['host'], port, fingerprint)
+        elif stored != fingerprint:
+            raise HostKeyChangedError('主机密钥已变更! 指纹: ' + fingerprint +
+                                      ' (原: ' + stored + ')。确认无中间人攻击后可重新信任。')
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client._transport = transport
+        if authKey is not None:
+            transport.auth_publickey(hostEntry['user'], authKey)
+        else:
+            transport.auth_password(hostEntry['user'], hostEntry.get('password'))
+        transport.set_keepalive(30)
+        registry.put(hostEntry['id'], client)
+        log.info('ssh connect host=%s user=%s@%s:%s fp=%s', hostEntry['id'],
+                 hostEntry['user'], hostEntry['host'], hostEntry.get('port'),
+                 fingerprint[:20])
+        return client
+    except Exception:
+        if transport is not None:
+            transport.close()
+        raise
+
+
 def _getConnection(hostEntry):
     hostId = hostEntry['id']
-    client = registry.get(hostId)
-    if client is not None:
-        transport = client.get_transport()
-        if transport is not None and transport.is_active():
-            return client
-        registry.pop(hostId)
-
-    # known_hosts TOFU: 先建立 transport 读取服务器主机密钥指纹
-    transport = paramiko.Transport((hostEntry['host'],
-                                     int(hostEntry.get('port') or 22)))
-    transport.start_client(timeout=CONNECT_TIMEOUT)
-    hostKey = transport.get_remote_server_key()
-    fingerprint = _fingerprint(hostKey)
-    stored = _knownFingerprint(hostEntry['host'], int(hostEntry.get('port') or 22))
-    if stored is None:
-        # 首次连接: 自动信任 (TOFU); 预检端点供前端展示确认
-        _saveKnownFingerprint(hostEntry['host'], int(hostEntry.get('port') or 22),
-                              fingerprint)
-    elif stored != fingerprint:
-        transport.close()
-        raise HostKeyChangedError('主机密钥已变更! 指纹: ' + fingerprint +
-                                  ' (原: ' + stored + ')。确认无中间人攻击后可重新信任。')
-
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client._transport = transport
-    username = hostEntry['user']
-    if hostEntry.get('authType') == 'key':
-        transport.auth_publickey(username, _loadKey(hostEntry.get('privateKey'),
-                                                    hostEntry.get('passphrase')))
-    else:
-        transport.auth_password(username, hostEntry.get('password'))
-    registry.put(hostId, client)
-    transport.set_keepalive(30)
-    log.info('ssh connect host=%s user=%s@%s:%s fp=%s', hostId,
-             username, hostEntry['host'], hostEntry.get('port'), fingerprint[:20])
-    return client
+    with registry.lockFor(hostId):
+        client = registry.get(hostId)
+        if client is not None:
+            transport = client.get_transport()
+            if transport is not None and transport.is_active():
+                return client
+            registry.drop(hostId)
+        authKey = None
+        if hostEntry.get('authType') == 'key':
+            authKey = _loadKey(hostEntry.get('privateKey'), hostEntry.get('passphrase'))
+        for attempt in range(CONNECT_RETRIES + 1):
+            try:
+                return _connectOnce(hostEntry, authKey)
+            except Exception as exc:
+                if not _retryableConnectError(exc) or attempt == CONNECT_RETRIES:
+                    raise
+                log.warning('ssh connect retry host=%s attempt=%d error=%s',
+                            hostId, attempt + 1, exc)
+                time.sleep(CONNECT_RETRY_BACKOFF_SEC * (attempt + 1))
 
 
 def dropConnection(hostId):

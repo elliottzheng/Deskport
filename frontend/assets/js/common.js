@@ -222,6 +222,19 @@
         return '/path';
     }
 
+    function taskCwd(node, value) {
+        var text = String(value || '').trim();
+        if (text) { return text; }
+        return node && node.defaultCwd ? String(node.defaultCwd) : '';
+    }
+
+    function taskCwdHint(node, value) {
+        if (String(value || '').trim()) { return ''; }
+        var fallback = taskCwd(node, '');
+        return fallback ? '留空将使用执行点缺省目录：' + fallback
+            : '该执行点未上报缺省目录，请填写远端工作目录。';
+    }
+
     // ---- 就地错误条（批次 U 返工）：行动失败在出错的那一行显示，几秒后自愈 ----
     // 错误袋是 Vue 实例 data 里的一个对象（field 名），按 key 存文案；同 key
     // 重复出现只留最新一条，ttl 到了自动消失（下次成功由调用方 clearError）。
@@ -259,6 +272,8 @@
         clearError: clearError,
         fullscreenToggle: fullscreenToggle,
         cwdExample: cwdExample,
+        taskCwd: taskCwd,
+        taskCwdHint: taskCwdHint,
         uploadBox: {
             open: uploadOpen,
             progress: uploadProgress,

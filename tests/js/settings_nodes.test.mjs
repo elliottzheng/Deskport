@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import nodes from '../../frontend/assets/js/settings-nodes.js';
 
-const {view, rowView, statusText, testView, resultText, formPayload,
+const {view, rowView, statusText, testView, applyNodeTest, resultText, formPayload,
        deployPayload, deployStatusView, deployResultText, maxRunningText, viaText} = nodes;
 
 test('view: 本机只读 + 远端列表 + SSH 主机选项，缺字段不白屏', () => {
@@ -18,6 +19,7 @@ test('view: 本机只读 + 远端列表 + SSH 主机选项，缺字段不白屏'
     assert.equal(v.local.maxRunningText, '不限');
     assert.equal(v.nodes[0].modelCount, 2);
     assert.equal(v.nodes[0].viaText, 'SSH h1 → 127.0.0.1:8622');
+    assert.deepEqual(v.machines, [{id: 'h1', name: '跳板机'}]);
     assert.deepEqual(view(null), {local: null, nodes: [], machines: []});
 });
 
@@ -38,6 +40,25 @@ test('连接状态与测试结果文案覆盖成功、失败、空态', () => {
     assert.equal(resultText(ok), '连接成功 · 2 个模型 · 默认 b · linux');
     assert.equal(resultText({state: 'error', error: '超时'}), '超时');
     assert.equal(resultText({state: 'idle'}), '');
+});
+
+test('applyNodeTest: 只更新测试结果，不污染节点的配置字段', () => {
+    const configured = {name: 'n', models: ['configured'], model: 'configured-default'};
+    const before = JSON.stringify(configured);
+    const tests = applyNodeTest({}, configured, {
+        ok: true, models: ['reported-a', 'reported-b'], defaultModel: 'reported-b',
+    });
+    assert.equal(JSON.stringify(configured), before);
+    assert.deepEqual(tests.n.models, ['reported-a', 'reported-b']);
+    assert.equal(tests.n.defaultModel, 'reported-b');
+    assert.deepEqual(configured.models, ['configured']);
+    assert.equal(configured.model, 'configured-default');
+});
+
+test('settings.html: 执行点脚本只引入一次', () => {
+    const html = readFileSync(new URL('../../frontend/settings.html', import.meta.url), 'utf8');
+    const matches = html.match(/<script src="\/assets\/js\/settings-nodes\.js\?v=__BUILD__"><\/script>/g) || [];
+    assert.equal(matches.length, 1);
 });
 
 test('formPayload: 模型去重、maxRunning 空值归一，token 原样交给服务端', () => {

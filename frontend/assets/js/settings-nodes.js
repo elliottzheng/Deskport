@@ -165,7 +165,12 @@
                         remote: node.remote, models: modelsText(node.models), model: node.model,
                         maxRunning: node.maxRunning === null ? '' : node.maxRunning,
                     };
+                    this.$nextTick(function () {
+                        const input = document.getElementById('agent-node-name');
+                        if (input) { input.focus(); }
+                    });
                 },
+                cancelNodeEdit() { this.resetNodeForm(); },
                 validateNodeForm() {
                     if (!this.nodeForm.name.trim()) { return '请填写执行点名称'; }
                     if (!this.nodeForm.url.trim()) { return '请填写执行点地址'; }
