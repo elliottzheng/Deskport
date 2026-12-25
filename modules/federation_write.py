@@ -33,7 +33,7 @@ _DRIVE_RELATIVE = re.compile(r'^[A-Za-z]:(?![\\/])')
 _LONG_UNC = re.compile(r'^\\\\\?\\UNC\\', re.I)
 _LONG_PREFIX = re.compile(r'^\\\\\?\\')
 
-DEFAULT_UPLOAD_MAX_MB = 2048
+DEFAULT_UPLOAD_MAX_MB = 0  # 缺省不限制
 MAX_ROOTS = 20
 
 

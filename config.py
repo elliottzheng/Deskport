@@ -483,17 +483,17 @@ def getPhoneUploadDir():
 
 
 def getPhoneUploadMaxMB():
-    r"""手机上传单文件上限(MB); 缺省 2048, **0 = 不限制**, 非法/负数回退缺省。"""
+    r"""手机上传单文件上限(MB); 缺省 0 = 不限制, 非法/负数回退不限制。"""
     value = load().get('phoneUploadMaxMB')
     if value is None:
-        return 2048
+        return 0
     try:
         value = int(value)
     except (TypeError, ValueError):
-        return 2048
+        return 0
     if value == 0:
         return 0
-    return value if value > 0 else 2048
+    return value if value > 0 else 0
 
 
 UPLOAD_TARGET_BUILTIN_ID = 'phone'
