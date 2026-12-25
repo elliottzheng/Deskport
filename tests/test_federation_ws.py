@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""联邦 WS 反向通道 + 授权 + 直连票据 (2026-12-26 设计落地)。"""
+import time
+
+import pytest
+
+from modules import federation_crypto as fc
+from modules.federation_client import FederationClient
+from modules.federation_ws import (HubRegistry, RevocationStore,
+                                   check_command, normalize_scope,
+                                   verify_direct_ticket)
+
+
+def test_ed25519_roundtrip_and_tamper():
+    seed, public = fc.generate_keypair()
+    sig = fc.sign(seed, b'hello')
+    assert fc.verify(public, b'hello', sig)
+    assert not fc.verify(public, b'hellx', sig)
+    assert not fc.verify(public, b'hello', sig[:-1] + bytes([sig[-1] ^ 1]))
+
+
+def test_ticket_one_day_and_expiry():
+    seed, public = fc.generate_keypair()
+    ticket, claims = fc.issue_ticket(seed, {'actor': 'lead:1'})
+    assert claims['exp'] - claims['iat'] == 24 * 3600
+    assert fc.verify_ticket(public, ticket)['actor'] == 'lead:1'
+    assert fc.verify_ticket(public, ticket, now=claims['exp'] + 1000) is None
+
+
+def test_scope_defaults_conservative_actor_full():
+    scope = normalize_scope(None)
+    assert scope['capabilities']['tasks'] == 'write'
+    assert scope['capabilities']['exec'] == 'none'
+    ok, _ = check_command(scope, 'lead:abc', 'tasks', 'write')
+    assert ok
+    ok, why = check_command(scope, 'lead:abc', 'exec', 'read')
+    assert not ok and 'exec' in why
+
+
+def test_actor_deny_and_downgrade():
+    scope = normalize_scope({'capabilities': {'exec': 'write'},
+                             'actors': {'lead:bad': 'deny',
+                                        'lead:ro': 'read'}})
+    assert not check_command(scope, 'lead:bad', 'exec', 'read')[0]
+    assert check_command(scope, 'lead:ro', 'exec', 'read')[0]
+    assert not check_command(scope, 'lead:ro', 'exec', 'write')[0]
+    assert check_command(scope, 'lead:other', 'exec', 'write')[0]
+
+
+def _registry(member_seed):
+    public = fc.public_from_seed(member_seed)
+    return HubRegistry(lambda mid: public if mid == 'm1' else None)
+
+
+def _hello(member_seed, member_id='m1', scope=None):
+    nonce = 'abc123'
+    sig = fc.sign(member_seed, ('hello:%s:%s' % (member_id, nonce)).encode())
+    return {'id': 'h1', 'type': 'hello',
+            'payload': {'memberId': member_id, 'name': 'M1', 'nonce': nonce,
+                        'ts': int(time.time()), 'scope': scope,
+                        'signature': fc.b64u(sig)}}
+
+
+def test_hub_hello_verify_and_replace():
+    seed, _ = fc.generate_keypair()
+    reg = _registry(seed)
+    sent = []
+    conn, why = reg.handle_hello(_hello(seed), sent.append)
+    assert conn is not None and sent[-1]['type'] == 'welcome'
+    conn2, _ = reg.handle_hello(_hello(seed), sent.append)
+    assert reg.connections['m1'] is conn2
+    bad = _hello(seed)
+    bad['payload']['signature'] = fc.b64u(b'\x00' * 64)
+    conn3, why = reg.handle_hello(bad, sent.append)
+    assert conn3 is None and '验签' in why
+
+
+def test_hub_call_dispatch_and_offline_queue():
+    seed, _ = fc.generate_keypair()
+    reg = _registry(seed)
+    sent = []
+    conn, _ = reg.handle_hello(_hello(seed), sent.append)
+    # 成员侧回帧模拟: send 时立即 reply
+    orig_send = conn.send
+
+    def replying(frame):
+        orig_send(frame)
+        if frame.get('type') == 'task.create':
+            reg.handle_frame(conn, {'type': 'task.create.result',
+                                    'replyTo': frame['id'],
+                                    'payload': {'taskId': 't1'}})
+    conn.send = replying
+    out = reg.call('m1', 'task.create', {}, 'lead:1', 'tasks', 'write')
+    assert out == {'taskId': 't1'}
+    # 离线成员: 任务创建排队, 只读查询直接报离线
+    assert reg.call('ghost', 'task.create', {}, 'lead:1')['queued']
+    assert '离线' in reg.call('ghost', 'exec.run', {}, 'lead:1')['error']
+
+
+def test_member_client_rechecks_scope():
+    client = FederationClient('http://hub:6789', 'm1', 'M1',
+                              handlers={'exec.run': lambda p, a: {'out': 'ok'}})
+    frame = {'id': 'r1', 'type': 'exec.run', 'actor': 'lead:1', 'payload': {}}
+    reply = client.handle_frame(frame)
+    assert reply['payload']['code'] == 403      # 缺省 exec none, 本地复核拒绝
+    client.scope = normalize_scope({'capabilities': {'exec': 'read'}})
+    assert client.handle_frame(frame)['payload'] == {'out': 'ok'}
+    unknown = client.handle_frame({'id': 'r2', 'type': 'nope.x'})
+    assert unknown['payload']['code'] == 'unsupported'
+
+
+def test_direct_ticket_revocation_and_cap():
+    hub_seed, hub_public = fc.generate_keypair()
+    ticket, claims = fc.issue_ticket(
+        hub_seed, {'actor': 'lead:1', 'tier': 'full-scope'})
+    scope = normalize_scope(None)
+    rev = RevocationStore()
+    got, why = verify_direct_ticket(ticket, hub_public, scope, rev)
+    assert got['actor'] == 'lead:1'
+    rev.revoke(jti=claims['jti'])
+    got, why = verify_direct_ticket(ticket, hub_public, scope, rev)
+    assert got is None and '吊销' in why
+    # 吊销名单版本增量应用 (离线成员重连补齐)
+    member_rev = RevocationStore()
+    assert member_rev.apply(rev.snapshot())
+    assert not member_rev.apply(rev.snapshot())

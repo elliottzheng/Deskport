@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""联邦 WS 成员面客户端: 主动出站连 Hub, 心跳/重连/对账, 指令本地复核。
+
+成员不需要入站可见性。收到 Hub 指令先按本机共享范围声明复核
+(check_command), 再分发给本地 handler; 未知 type 回 unsupported。
+"""
+import json
+import random
+import secrets
+import threading
+import time
+
+import config
+from modules import events, federation_crypto as fc
+from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
+                                   RevocationStore, check_command,
+                                   load_identity, normalize_scope,
+                                   save_identity)
+
+_CAPABILITY_OF = {'task.create': ('tasks', 'write'),
+                  'task.prompt': ('tasks', 'write'),
+                  'task.cancel': ('tasks', 'write'),
+                  'exec.run': ('exec', 'read'),
+                  'file.list': ('files', 'read'),
+                  'file.read': ('files', 'read'),
+                  'file.write': ('files', 'write'),
+                  'update.offer': ('update', 'read')}
+
+
+class FederationClient:
+    def __init__(self, hub_base, member_id, name, scope=None, handlers=None,
+                 connect=None):
+        self.hub_base = hub_base.rstrip('/')
+        self.member_id = member_id
+        self.name = name
+        self.scope = normalize_scope(scope)
+        self.handlers = handlers or {}
+        self._connect = connect          # callable(url) -> ws (send/recv/close)
+        self.revocations = RevocationStore(
+            config.statePath('federation-revocations-member.json'))
+        self._stop = threading.Event()
+        self._ws = None
+        self._send_lock = threading.Lock()
+
+    # ------------------------------------------------------------ 握手
+    def hello_frame(self):
+        ident = load_identity()
+        nonce = secrets.token_hex(8)
+        signed = ('hello:%s:%s' % (self.member_id, nonce)).encode()
+        return {'id': 'hello-' + nonce, 'type': 'hello',
+                'payload': {'protocol': PROTOCOL_VERSION,
+                            'memberId': self.member_id, 'name': self.name,
+                            'nonce': nonce, 'ts': int(time.time()),
+                            'scope': self.scope,
+                            'signature': fc.b64u(fc.sign(
+                                fc.b64u_decode(ident['seed']), signed))}}
+
+    def _send(self, frame):
+        with self._send_lock:
+            self._ws.send(json.dumps(frame, ensure_ascii=False))
+
+    def handle_frame(self, frame):
+        """处理 Hub 下发帧; 返回要回发的帧或 None (可单测)。"""
+        ftype = frame.get('type') or ''
+        if ftype == 'welcome':
+            rev = (frame.get('payload') or {}).get('revocations')
+            if rev:
+                self.revocations.apply(rev)
+            return None
+        if ftype == 'revoke.update':
+            self.revocations.apply(frame.get('payload') or {})
+            return None
+        if ftype in ('pong', 'bye'):
+            return None
+        actor = frame.get('actor') or 'hub-owner'
+        cap = _CAPABILITY_OF.get(ftype)
+        if cap:
+            ok, why = check_command(self.scope, actor, cap[0], cap[1])
+            if not ok:
+                events.log('federation.ws', actor, 'deny',
+                           '%s %s' % (ftype, why), '')
+                return {'type': 'error', 'replyTo': frame.get('id'),
+                        'payload': {'code': 403, 'error': why}}
+        handler = self.handlers.get(ftype)
+        if handler is None:
+            return {'type': 'error', 'replyTo': frame.get('id'),
+                    'payload': {'code': 'unsupported', 'type': ftype}}
+        result = handler(frame.get('payload') or {}, actor)
+        return {'type': ftype + '.result', 'replyTo': frame.get('id'),
+                'payload': result}
+
+    # ------------------------------------------------------------ 主循环
+    def run_forever(self):
+        backoff = 1.0
+        while not self._stop.is_set():
+            try:
+                self._session()
+                backoff = 1.0
+            except Exception as exc:  # noqa: BLE001 断线自愈
+                events.log('federation.ws', self.hub_base, 'warn',
+                           '连接中断: %s' % exc, '')
+            delay = min(backoff, 60.0) * (0.5 + random.random())
+            self._stop.wait(delay)
+            backoff = min(backoff * 2, 60.0)
+
+    def _session(self):
+        connect = self._connect or _default_connect
+        scheme = 'wss://' if self.hub_base.startswith('https://') else 'ws://'
+        url = scheme + self.hub_base.split('://', 1)[1] + '/api/federation/ws'
+        self._ws = connect(url)
+        try:
+            self._send(self.hello_frame())
+            threading.Thread(target=self._heartbeat, daemon=True).start()
+            while not self._stop.is_set():
+                raw = self._ws.recv()
+                if raw is None:
+                    break
+                reply = self.handle_frame(json.loads(raw))
+                if reply is not None:
+                    self._send(reply)
+        finally:
+            try:
+                self._ws.close()
+            except Exception:
+                pass
+            self._ws = None
+
+    def _heartbeat(self):
+        while not self._stop.is_set() and self._ws is not None:
+            self._stop.wait(HEARTBEAT_SEC)
+            if self._ws is None:
+                return
+            try:
+                self._send({'id': 'ping-' + secrets.token_hex(4),
+                            'type': 'ping', 'payload': {}})
+            except Exception:
+                return
+
+    def stop(self):
+        self._stop.set()
+        if self._ws is not None:
+            try:
+                self._ws.close()
+            except Exception:
+                pass
+
+
+def _default_connect(url):
+    import websocket  # websocket-client (dev 依赖; 成员运行时按需)
+    return websocket.create_connection(url, timeout=30)
+
+
+def pin_hub_public(public_b64, member_id):
+    """加入时钉扎 Hub 公钥与本机 memberId。"""
+    ident = load_identity()
+    ident['pinnedHubPublic'] = public_b64
+    ident['memberId'] = member_id
+    save_identity(ident)
