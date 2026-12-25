@@ -220,6 +220,15 @@ def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations):
 
 # ---------------------------------------------------------------- Hub 注册表
 
+def hello_signed_bytes(payload):
+    """hello 全字段签名材料: challenge/memberId/name/ts/scope 全部覆盖,
+    防截获帧改 ts/scope 重放 (审计 P0)。"""
+    body = {k: payload.get(k) for k in
+            ('challenge', 'memberId', 'name', 'ts', 'scope', 'protocol')}
+    return json.dumps(body, ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':')).encode('utf-8')
+
+
 class MemberConnection:
     def __init__(self, member_id, name, scope, send):
         self.member_id = member_id
@@ -242,6 +251,16 @@ class HubRegistry:
         self._lock = threading.Lock()
         self.connections = {}
         self.handlers = {}          # type -> callable(member, frame) -> payload
+        self._challenges = {}       # challenge -> expire (一次性, 防重放)
+
+    def issue_challenge(self):
+        challenge = secrets.token_hex(16)
+        with self._lock:
+            now = time.time()
+            self._challenges = {c: e for c, e in self._challenges.items()
+                                if e > now}
+            self._challenges[challenge] = now + 60
+        return challenge
 
     def handle_hello(self, frame, send):
         payload = frame.get('payload') or {}
@@ -249,8 +268,12 @@ class HubRegistry:
         public = self._members_public(member_id)
         if public is None:
             return None, '成员未登记或已吊销'
-        signed = ('hello:%s:%s' % (member_id, payload.get('nonce') or '')
-                  ).encode()
+        challenge = str(payload.get('challenge') or '')
+        with self._lock:
+            expire = self._challenges.pop(challenge, None)
+        if not expire or expire < time.time():
+            return None, 'challenge 无效或已过期 (防重放)'
+        signed = hello_signed_bytes(payload)
         try:
             sig = fc.b64u_decode(str(payload.get('signature') or ''))
         except (ValueError, TypeError):

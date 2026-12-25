@@ -7,6 +7,7 @@ import pytest
 from modules import federation_crypto as fc
 from modules.federation_client import FederationClient
 from modules.federation_ws import (HubRegistry, RevocationStore,
+                                   hello_signed_bytes,
                                    check_command, normalize_scope,
                                    verify_direct_ticket)
 
@@ -52,24 +53,23 @@ def _registry(member_seed):
     return HubRegistry(lambda mid: public if mid == 'm1' else None)
 
 
-def _hello(member_seed, member_id='m1', scope=None):
-    nonce = 'abc123'
-    sig = fc.sign(member_seed, ('hello:%s:%s' % (member_id, nonce)).encode())
-    return {'id': 'h1', 'type': 'hello',
-            'payload': {'memberId': member_id, 'name': 'M1', 'nonce': nonce,
-                        'ts': int(time.time()), 'scope': scope,
-                        'signature': fc.b64u(sig)}}
+def _hello(member_seed, member_id='m1', scope=None, challenge=''):
+    payload = {'memberId': member_id, 'name': 'M1', 'challenge': challenge,
+               'ts': int(time.time()), 'scope': scope, 'protocol': 1}
+    payload['signature'] = fc.b64u(fc.sign(member_seed,
+                                           hello_signed_bytes(payload)))
+    return {'id': 'h1', 'type': 'hello', 'payload': payload}
 
 
 def test_hub_hello_verify_and_replace():
     seed, _ = fc.generate_keypair()
     reg = _registry(seed)
     sent = []
-    conn, why = reg.handle_hello(_hello(seed), sent.append)
+    conn, why = reg.handle_hello(_hello(seed, challenge=reg.issue_challenge()), sent.append)
     assert conn is not None and sent[-1]['type'] == 'welcome'
-    conn2, _ = reg.handle_hello(_hello(seed), sent.append)
+    conn2, _ = reg.handle_hello(_hello(seed, challenge=reg.issue_challenge()), sent.append)
     assert reg.connections['m1'] is conn2
-    bad = _hello(seed)
+    bad = _hello(seed, challenge=reg.issue_challenge())
     bad['payload']['signature'] = fc.b64u(b'\x00' * 64)
     conn3, why = reg.handle_hello(bad, sent.append)
     assert conn3 is None and '验签' in why
@@ -79,7 +79,7 @@ def test_hub_call_dispatch_and_offline_queue():
     seed, _ = fc.generate_keypair()
     reg = _registry(seed)
     sent = []
-    conn, _ = reg.handle_hello(_hello(seed), sent.append)
+    conn, _ = reg.handle_hello(_hello(seed, challenge=reg.issue_challenge()), sent.append)
     # 成员侧回帧模拟: send 时立即 reply
     orig_send = conn.send
 
@@ -124,3 +124,19 @@ def test_direct_ticket_revocation_and_cap():
     member_rev = RevocationStore()
     assert member_rev.apply(rev.snapshot())
     assert not member_rev.apply(rev.snapshot())
+
+
+def test_hello_replay_and_scope_tamper_rejected():
+    seed, _ = fc.generate_keypair()
+    reg = _registry(seed)
+    frame = _hello(seed, challenge=reg.issue_challenge())
+    conn, _ = reg.handle_hello(frame, [].append)
+    assert conn is not None
+    # 同一帧重放: challenge 已消费
+    conn2, why = reg.handle_hello(frame, [].append)
+    assert conn2 is None and 'challenge' in why
+    # 改 scope 复用签名: 全字段签名覆盖, 验签失败
+    frame2 = _hello(seed, challenge=reg.issue_challenge())
+    frame2['payload']['scope'] = {'capabilities': {'exec': 'write'}}
+    conn3, why = reg.handle_hello(frame2, [].append)
+    assert conn3 is None and '验签' in why

@@ -13,6 +13,7 @@ import time
 import config
 from modules import events, federation_crypto as fc
 from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
+                                   hello_signed_bytes,
                                    RevocationStore, check_command,
                                    load_identity, normalize_scope,
                                    save_identity)
@@ -43,17 +44,15 @@ class FederationClient:
         self._send_lock = threading.Lock()
 
     # ------------------------------------------------------------ 握手
-    def hello_frame(self):
+    def hello_frame(self, challenge=''):
         ident = load_identity()
-        nonce = secrets.token_hex(8)
-        signed = ('hello:%s:%s' % (self.member_id, nonce)).encode()
-        return {'id': 'hello-' + nonce, 'type': 'hello',
-                'payload': {'protocol': PROTOCOL_VERSION,
-                            'memberId': self.member_id, 'name': self.name,
-                            'nonce': nonce, 'ts': int(time.time()),
-                            'scope': self.scope,
-                            'signature': fc.b64u(fc.sign(
-                                fc.b64u_decode(ident['seed']), signed))}}
+        payload = {'protocol': PROTOCOL_VERSION, 'memberId': self.member_id,
+                   'name': self.name, 'challenge': challenge,
+                   'ts': int(time.time()), 'scope': self.scope}
+        payload['signature'] = fc.b64u(fc.sign(
+            fc.b64u_decode(ident['seed']), hello_signed_bytes(payload)))
+        return {'id': 'hello-' + secrets.token_hex(4), 'type': 'hello',
+                'payload': payload}
 
     def _send(self, frame):
         with self._send_lock:
@@ -109,7 +108,9 @@ class FederationClient:
         url = scheme + self.hub_base.split('://', 1)[1] + '/api/federation/ws'
         self._ws = connect(url)
         try:
-            self._send(self.hello_frame())
+            first = json.loads(self._ws.recv() or '{}')
+            challenge = (first.get('payload') or {}).get('challenge') or ''
+            self._send(self.hello_frame(challenge))
             threading.Thread(target=self._heartbeat, daemon=True).start()
             while not self._stop.is_set():
                 raw = self._ws.recv()
