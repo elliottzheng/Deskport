@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""agent node front 的 HTTP 层（批次 NODE-SPLIT）：路由/认证/代理/SSE 行泵。
-
-对 hub 的面与旧单进程 node 逐字节一致（路径/方法/状态码/SSE 帧）；
-差异全在进程边界内：本层无会话态，转发给 worker（worker_main），
-worker 失联按旧语义映射 404/409/410。纯标准库。
-"""
+"""agent node front HTTP 层：路由/认证/worker 代理/SSE 行泵与单发 exec。"""
 import hmac
 import json
 import os
+import signal
 import subprocess
+import threading
 import sys
 import time
 import urllib.error
@@ -25,16 +22,84 @@ _MANAGER = None
 _PROBER = None
 _TOKEN = ''
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+MAX_EXEC_OUTPUT = 2 * 1024 * 1024
+CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
+
+def _exec(data):
+    raw, timeout = data.get('command'), data.get('timeoutSec', 30)
+    if not isinstance(raw, str) or not raw.strip():
+        return 400, {'error': 'command 必须是非空字符串'}
+    if '\x00' in raw:
+        return 400, {'error': 'command 含 NUL 字符'}
+    cwd = str(data.get('cwd') or '').strip() or defaultCwd()
+    if len(cwd) > 500 or '\x00' in cwd:
+        return 400, {'error': 'cwd 过长或含 NUL 字符'}
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 600:
+        return 400, {'error': 'timeoutSec 必须是 1–600 的整数'}
+    cwd = os.path.expanduser(cwd)
+    if not os.path.isdir(cwd):
+        return 400, {'error': 'cwd 不存在或不是目录'}
+    def pump(pipe, buf):
+        with pipe:
+            while True:
+                chunk = pipe.read1(65536)
+                if not chunk:
+                    break
+                buf.extend(chunk[:max(0, MAX_EXEC_OUTPUT - len(buf))])
+    def kill(proc):
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=CREATE_NO_WINDOW)
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            raw if os.name == 'nt' else ['/bin/sh', '-c', raw], shell=os.name == 'nt',
+            cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=os.name != 'nt',
+            creationflags=(CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+                           if os.name == 'nt' else 0))
+    except OSError as exc:
+        return 500, {'error': '执行失败: %s' % exc}
+    out, errOut = bytearray(), bytearray()
+    threads = [threading.Thread(target=pump, args=(p, b), daemon=True)
+               for p, b in ((proc.stdout, out), (proc.stderr, errOut))]
+    for thread in threads:
+        thread.start()
+    timedOut = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timedOut = True
+        try:
+            kill(proc)
+            proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    for thread in threads:
+        thread.join(timeout=3)
+    return 200, dict(exit=None if timedOut else proc.returncode, timedOut=timedOut,
+                     reason='timeout' if timedOut else '', out=bytes(out).decode('utf-8', 'replace'),
+                     err=bytes(errOut).decode('utf-8', 'replace'), outTruncated=len(out) >= MAX_EXEC_OUTPUT,
+                     errTruncated=len(errOut) >= MAX_EXEC_OUTPUT, durationMs=int((time.monotonic() - started) * 1000), timeoutSec=timeout, pid=proc.pid)
 
 
 class CreateHandle:
-    """建会话的返回形状（与旧 AcpSession 的 sid/kimi_session_id/attachSeq 同构），
-    front 的 create() 产出、HTTP 层序列化。
-
-    pendingResults：换手时从旧 sid 捡回的结果记录（提交面下沉的补救通道，
-    见 node_front._takePendingResults）；没有就是空列表。
-    """
-
+    """建会话的返回形状；pendingResults 为换手时捡回的结果记录。"""
     def __init__(self, sid, kimi_session_id, attachSeq, replayCount,
                  pendingResults=None):
         self.sid = sid
@@ -51,15 +116,8 @@ def bind(manager, token, prober=None):
     _PROBER = prober
     _TOKEN = token
 
-
 def _liveEntry(key):
-    """MCP URL 键 → 当前活条目（含 mcpToken）；找不到退回原条目/None。
-
-    键是首任 worker 的 sid，换 worker（fork/返工/回收后重开）不换键——
-    kimi 的 session/load 只在 MCP URL 与建会话一致时保留工具（反馈
-    2fe63903 实测：换 URL 即丢 submit_result）。键对应的 worker 死了
-    就按 mcpKey 找活着的那个（front 重启后条目全是 husk，靠这个接上）。
-    """
+    """MCP URL 键对应的活条目；找不到时退回原条目或 pending 条目。"""
     entry = _MANAGER.get(key)
     if entry is None:
         return _pendingEntry(key)
@@ -72,12 +130,7 @@ def _liveEntry(key):
 
 
 def _pendingEntry(key):
-    """front 尚未登记、worker 已启动时的 MCP 入口（反馈 54a64712）。
-
-    kimi 在 session/new 时立即初始化 MCP，而 front 要等 waitWorkerReady
-    返回后才写注册表——这几毫秒里 /mcp 会 404，kimi 永久记 mcp.server_failed。
-    .port 与 spec 由 worker 在启动 kimi 前写好，从这里取每会话令牌并放行。
-    """
+    """front 未登记、worker 已启动时，从 pending spec 取会话令牌并放行。"""
     pool = getattr(_MANAGER, 'pool', None)
     spec = pool.pendingSpec(key) if pool is not None else None
     if not spec:
@@ -98,11 +151,9 @@ def _liveSid(key):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'DeskportAgentNode/1.0'
-
     def log_message(self, fmt, *args):
         sys.stdout.write('[%s] %s\n' % (time.strftime('%m-%d %H:%M:%S'),
                                         fmt % args))
-
     def _json(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
@@ -110,13 +161,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
     def _authed(self):
         if not _TOKEN:
             return True
         got = self.headers.get('X-Agent-Token') or ''
         return hmac.compare_digest(got, _TOKEN)
-
     def _body(self):
         try:
             length = int(self.headers.get('Content-Length') or 0)
@@ -125,11 +174,9 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
         except (ValueError, UnicodeDecodeError):
             return None
-
     def _sid(self):
         parts = urlparse(self.path).path.split('/')
         return parts[3] if len(parts) > 3 else ''
-
     def _querySince(self):
         qs = parse_qs(urlparse(self.path).query)
         try:
@@ -138,13 +185,8 @@ class Handler(BaseHTTPRequestHandler):
             return 0
 
     # ---- 代理 ----
-
     def _proxy(self, sid, method, suffix, body=None, timeout=60, entry=None):
-        """转发到 worker；返回 (status, payload)。
-
-        进程级故障按旧语义映射：sid 不存在 404；已归档 husk 409；
-        worker 已死 410（hub 的 prompt 路径据此让任务转 paused 再 resume）。
-        """
+        """转发到 worker；进程故障按旧语义映射 404/409/410。"""
         entry = entry if entry is not None else _MANAGER.get(sid)
         if not entry:
             return 404, {'error': '会话不存在'}
@@ -155,13 +197,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             _MANAGER.markDead(sid)
             return 410, {'error': '进程已回收，请用 sessionId 重新接续'}
-
     def _proxyStream(self, sid, suffix):
-        """SSE 行泵：worker 的帧原样穿给 hub（含心跳与终止帧）。
-
-        worker 侧流结束（会话死亡推完）时补发同样的 event: end，保证 hub 的
-        _streamLoop 看到会话终结、任务转 paused——与旧单进程行为一致。
-        """
+        """SSE 行泵：worker 帧原样推送，进程死亡时补 event: end。"""
         entry = _MANAGER.get(sid)
         if not entry:
             return self._json(404, {'error': '会话不存在'})
@@ -208,7 +245,6 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     # ---- 路由 ----
-
     def do_GET(self):
         path = urlparse(self.path).path
         if path == '/health':
@@ -268,7 +304,6 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = self._proxy(sid, 'GET', '/meta')
             return self._json(status, payload)
         return self._json(404, {'error': 'not found'})
-
     def do_POST(self):
         if not self._authed():
             return self._json(401, {'error': '认证失败'})
@@ -276,6 +311,9 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body()
         if data is None:
             return self._json(400, {'error': '请求体不是合法 JSON'})
+        if path == '/api/exec':
+            status, payload = _exec(data)
+            return self._json(status, payload)
         if path == '/api/sessions':
             cwd = str(data.get('cwd') or '').strip() or os.path.expanduser('~')
             mode = str(data.get('mode') or 'auto').strip()
@@ -284,8 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             effort = str(data.get('effort') or '').strip()
             resume = str(data.get('sessionId') or '').strip() or None
             kimiSessionId = str(data.get('kimiSessionId') or '').strip()
-            # 默认 fork 只用于首次接手 kimiSessionId；只带 sessionId 的
-            # resume/自动接续默认 load 当前会话，不复制（除非显式传 fork）
+            # 仅首次接手默认 fork；resume 默认 load 当前会话。
             forkRaw = data.get('fork')
             if forkRaw is None:
                 fork = bool(kimiSessionId) and not resume
@@ -328,11 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'timeoutSec': timeout})
         sid = self._sid()
         if path.endswith('/mcp'):
-            # 提交面（下沉）：执行方的 submit_result 落在本机 front，再代理到
-            # 该会话的 worker。认证同其它端点（X-Agent-Token = front 令牌），
-            # 新会话还须 X-Deskport-Session-Token 与条目 mcpToken 相符——
-            # 共享令牌不能代别的会话提交（反馈 415ffdb8②）。存量会话无
-            # mcpToken，走兼容并记 WARN（硬切会打断活跃任务的 submit_result）。
+            # 提交面下沉：新会话须匹配每会话令牌，存量会话兼容共享令牌。
             entry = _liveEntry(sid)
             expected = (entry or {}).get('mcpToken') or ''
             if expected:
@@ -358,7 +391,6 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = self._proxy(sid, 'POST', '/mode', data)
             return self._json(status, payload)
         return self._json(404, {'error': 'not found'})
-
     def do_DELETE(self):
         if not self._authed():
             return self._json(401, {'error': '认证失败'})

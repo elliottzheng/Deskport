@@ -14,6 +14,7 @@ ls/get/exec 与 kimi-sessions?node=<成员> 全部 404——要看一眼成员�
     - 成员应答原样转述（状态码 + JSON 体不改写）；不可达/超时 → 502 +
       原始错误文案（与 federation_join 探测失败同风格，绝不改走别的路）；
     - 成员令牌只进 X-Deskport-Token 请求头，绝不写日志/响应；
+      复合节点代理另用成员 agentNodes[].token 调内层 /api/exec；
     - 转发体的 node/host 归一为 'local'：成员机上执行的就是它的本机
       （成员令牌在成员侧 authGuard 是全权身份，与文件浏览同一授权模型）；
     - 写操作（sftp put/delete/mkdir/rename）一期明确不做：403 + 明确文案，
@@ -23,8 +24,9 @@ import requests
 from flask import jsonify, request
 from urllib.parse import quote
 
-import config
+from modules.task_node import federationNodeParts
 
+import config
 CONNECT_TIMEOUT = 8
 BASE_READ_TIMEOUT = 8
 DEFAULT_EXEC_TIMEOUT = 30
@@ -54,7 +56,16 @@ def _headers(member):
             'X-Deskport-From': quote(config.getBrandName(), safe='')}
 
 
-def _relay(agent, action, member, method, path, payload=None, readTimeout=None):
+def _redact(text, *tokens):
+    out = str(text or '')
+    for token in tokens:
+        if token:
+            out = out.replace(str(token), '<redacted>')
+    return out
+
+
+def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
+           secrets=()):
     """调成员端点并转述应答；返回 Flask 应答（调用方直接 return）。
 
     成员业务应答（含错误）原样转发；传输失败（不可达/超时）→ 502 + 原始
@@ -65,6 +76,7 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None):
     url = member['base'] + path
     timeout = (CONNECT_TIMEOUT, BASE_READ_TIMEOUT if readTimeout is None
                else BASE_READ_TIMEOUT + readTimeout)
+    tokens = (member.get('token'), *secrets)
     try:
         if method == 'GET':
             resp = _session().get(url, headers=_headers(member), timeout=timeout)
@@ -72,17 +84,21 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None):
             resp = _session().post(url, json=payload, headers=_headers(member),
                                    timeout=timeout)
     except requests.RequestException as exc:
-        auditAgentAction(agent, action, member.get('name') or '', 'fail',
-                         str(exc)[:160])
+        detail = _redact(exc, *tokens)[:160]
+        auditAgentAction(agent, action, member.get('name') or '', 'fail', detail)
         return jsonify({'error': '联邦成员 %s 请求失败: %s'
-                               % (member.get('name') or '', exc),
+                               % (member.get('name') or '', detail),
                         'member': member.get('name') or ''}), 502
     try:
         body = resp.json()
     except ValueError:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
     if resp.status_code != 200:
-        detail = str((body or {}).get('error') or 'HTTP %d' % resp.status_code)
+        detail = _redact(str(body.get('error') or 'HTTP %d' % resp.status_code),
+                         *tokens)
+        body['error'] = detail
         auditAgentAction(agent, action, member.get('name') or '', 'fail',
                          ('HTTP %d %s' % (resp.status_code, detail))[:160])
     else:
@@ -99,7 +115,25 @@ def _localPayload():
 
 
 def execViaMember(agent, node):
-    """exec/script 路由：透传 command 或 scriptB64；旧成员缺脚本入口时明确报错。"""
+    """exec/script 路由：普通成员走本机，复合成员转发到成员内 agent node。"""
+    parts = federationNodeParts(node)
+    if parts is not None:
+        memberName, child = parts
+        if not memberName or not child:
+            return jsonify({'error': '节点不存在'}), 404
+        member = findMember(memberName)
+        if member is None:
+            return None
+        timeoutSec = DEFAULT_EXEC_TIMEOUT
+        try:
+            timeoutSec = min(max(int((request.get_json(silent=True) or {})
+                                     .get('timeoutSec')), 1), MAX_EXEC_TIMEOUT)
+        except (TypeError, ValueError):
+            pass
+        path = '/api/agent/nodes/%s/exec' % quote(child, safe='')
+        return _relay(agent, 'agent.exec', member, 'POST', path,
+                      dict(request.get_json(silent=True) or {}),
+                      readTimeout=timeoutSec)
     member = findMember(node)
     if member is None:
         return None
@@ -147,3 +181,46 @@ def sessionsViaMember(node, cwd, limit):
         return None
     return _relay(None, 'agent.task.kimilist', member, 'GET',
                   '/api/tasks/kimi-sessions?cwd=%s&limit=%d' % (quote(cwd), limit))
+
+
+def proxyAgentNodeExec(name):
+    """成员内 agent node 单发 exec：精确查 agentNodes，沿用节点自己的令牌。"""
+    from modules.agent_api import requireAgentScope, parseTimeoutSec, auditAgentAction
+    from modules.agent_nodes import nodeRequest
+    agent, err = requireAgentScope()
+    if agent is None:
+        return err
+    node = next((item for item in config.getAgentNodes()
+                 if item.get('name') == name), None)
+    if node is None:
+        return jsonify({'error': '节点不存在'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求体不是合法 JSON'}), 400
+    timeoutSec, timeoutErr = parseTimeoutSec(data)
+    if timeoutErr:
+        return jsonify({'error': timeoutErr}), 400
+    command = data.get('command')
+    if not isinstance(command, str) or not command.strip():
+        return jsonify({'error': '缺少 command'}), 400
+    if '\x00' in command:
+        return jsonify({'error': 'command 含 NUL 字符'}), 400
+    cwd = str(data.get('cwd') or '').strip()
+    if len(cwd) > 500:
+        return jsonify({'error': 'cwd 过长'}), 400
+    payload = {'command': command, 'cwd': cwd, 'timeoutSec': timeoutSec}
+    try:
+        status, body = nodeRequest(node, 'POST', '/api/exec', payload,
+                                   timeout=timeoutSec + 5, retry=False)
+    except Exception as exc:
+        detail = _redact(exc, node.get('token'), config.getFederationToken())
+        auditAgentAction(agent, 'agent.exec', name, 'fail', detail)
+        return jsonify({'error': '节点 %s 请求失败: %s' % (name, detail)}), 502
+    if status == 200:
+        auditAgentAction(agent, 'agent.exec', name, 'ok', command[:160])
+    else:
+        detail = _redact((body or {}).get('error') or 'HTTP %d' % status,
+                         node.get('token'), config.getFederationToken())
+        auditAgentAction(agent, 'agent.exec', name, 'fail', detail)
+        body = dict(body or {}, error=detail)
+    return jsonify(body), status

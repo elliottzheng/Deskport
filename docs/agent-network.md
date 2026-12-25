@@ -83,6 +83,14 @@ hub ──X-Deskport-Token──▶ 成员 Deskport ──X-Agent-Token──▶
 - **执行与监督**：hub 的 `FederationTaskClient` 向成员建任务时透传内部
   `node`，事件、结构化结果、权限、取消、关闭和续聊均镜像回 hub 任务卡；
   成员侧继续执行自己的并发上限，429 原文进入任务错误。
+- **单发 exec**：Hub 的 `POST /api/agent/ssh/exec` 收到
+  `node:"XMU/codexmu"` 时转发到成员的
+  `POST /api/agent/nodes/codexmu/exec`。成员精确查找自己的
+  `config.agentNodes[]`，用该节点的 `X-Agent-Token` 调用节点
+  `POST /api/exec`；响应保持 `exit/out/err/timedOut/reason/durationMs/`
+  `timeoutSec/pid` 形状。普通 `node:"XMU"` 仍执行在 XMU 本机。
+  未认证 401、无权限 403、节点不存在 404、成员不可达 502；令牌只走请求头，
+  错误与审计脱敏。单发 exec 仅透传 `command/cwd/timeoutSec`，不开放联邦文件写。
 - **边界**：工作线仍不接受联邦执行点；工作项项目节点仍只支持 local 或
   有 SSH 通道的 agent node。复合节点用于普通任务派活，不扩展项目/worktree
   管理协议。

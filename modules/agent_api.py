@@ -66,7 +66,6 @@ MAX_SCRIPT_ARG_BYTES = 4096
 
 blueprint = Blueprint('agent', __name__)
 
-
 # ---------------------------------------------------------------- 令牌
 
 SCOPE_FULL = 'full'
@@ -185,7 +184,6 @@ def requireAgentScope(scope=SCOPE_FULL):
     if denied is not None:
         return None, denied
     return agent, None
-
 
 # ---------------------------------------------------------------- 主机解析
 
@@ -410,10 +408,12 @@ def _execScriptOnHost(hostEntry, script, timeoutSec, cwd):
     return execScriptOnHost(hostEntry, script['script'], script['interpreter'],
                             script['args'], timeoutSec, cwd)
 
-
 # ---------------------------------------------------------------- SFTP
 # SFTP list/get/put 在 modules/agent_sftp.py（同蓝图, app.py 显式登记）。
-
 # ---------------------------------------------------------------- 技能分发
-# 技能清单/原文在 modules/agent_skills.py, 整包与包内文件在
-# modules/agent_skill_files.py（同蓝图, app.py 显式登记）。
+# 技能清单与整包路由由对应模块装配。
+
+@blueprint.route('/api/agent/nodes/<name>/exec', methods=['POST'])
+def agentNodeExec(name):
+    from modules.agent_federation import proxyAgentNodeExec
+    return proxyAgentNodeExec(name)

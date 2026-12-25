@@ -122,6 +122,7 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 | POST | /api/probe-models | 手动触发模型探测 `{models?: [...], timeout?: 5–600}`（缺省=全部声明模型、30s），后台 ≤2 并发；明确失败缓存 24h，超时缓存 60s，响应回显 `timeoutSec` |
 | GET | /api/sessions | 会话列表（含归档） |
 | POST | /api/sessions | 建会话 `{cwd, mode, sessionId?, kimiSessionId?, fork?, mcpServers?}` |
+| POST | /api/exec | 单发命令 `{command, cwd?, timeoutSec?: 1–600}`；超时杀进程组，stdout/stderr 各截断到 2MiB |
 | GET | /api/sessions/<sid> | 会话元信息 |
 | POST | /api/sessions/<sid>/prompt | 派活 `{text}`，202 受理 |
 | GET | /api/sessions/<sid>/events?since=N | 增量事件快照（一次性返回） |
@@ -133,6 +134,15 @@ SSH 远程拉起时用 `setsid`，避免会话退出连带杀掉进程。
 
 SSE 流格式：`data: {事件json}` 逐条推送；`: keepalive` 心跳行；
 `event: end` 表示进程已退出且事件推完（客户端可停止重连）。
+
+`POST /api/exec` 使用现有 `X-Agent-Token`，无需新令牌；`command` 必填，
+`cwd` 缺省为节点用户主目录且必须已存在，`timeoutSec` 缺省 30。stdin 即时 EOF。
+响应含 `exit`、`timedOut`、`reason`、`out`、`err`、`durationMs`、`timeoutSec`、
+`pid`，另以 `outTruncated`/`errTruncated` 标记 2MiB 截断。超时时 `exit:null`、
+`reason:"timeout"`，POSIX 杀整个进程组（TERM 后 KILL），Windows 按根 PID 杀进程树。
+未认证 401、参数或 cwd 不合法 400。成员 Deskport 可用
+`POST /api/agent/nodes/<name>/exec` 按自己的 `agentNodes[]` 代理此端点，Hub 则用
+`POST /api/agent/ssh/exec {"node":"XMU/codexmu","command":"hostname"}`。
 
 语义要点：
 

@@ -109,7 +109,7 @@ def _req(port, method, path, body=None, token='tok-http', extra=None):
         with _opener.open(r, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
-        return e.code, {}
+        return e.code, json.loads(e.read().decode())
 
 
 @pytest.fixture

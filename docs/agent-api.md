@@ -323,6 +323,31 @@ POST /api/agent/ssh/exec
   （先 TERM 后 KILL）；响应带 `pid` 便于自查；
 - 远端默认注入 `LANG=C.UTF-8`：UTF-8 输出是契约。
 
+### 联邦成员内 agent node 直接 exec
+
+`node` 还接受 `<成员>/<成员内节点>` 复合名（成员为 `remotes[].id` 或 `name`）：
+
+```text
+POST /api/agent/ssh/exec
+{"node": "XMU/codexmu", "command": "hostname", "cwd": "/srv/codex", "timeoutSec": 30}
+→ 最内层 agent node 的 exit/out/err/timedOut/reason/durationMs/timeoutSec/pid
+```
+
+Hub 按复合名转发到成员 `POST /api/agent/nodes/<name>/exec`（例如
+`/api/agent/nodes/codexmu/exec`）；成员按自己的
+`config.agentNodes[]` **名称精确匹配**（大小写敏感），沿用节点已有的
+`X-Agent-Token` 调它的 `POST /api/exec`。Hub 到成员走
+`X-Deskport-Token`，成员到节点走节点令牌，错误响应和审计不回显令牌。
+普通成员名（如 `XMU`）仍执行在成员本机。复合 exec 只支持 `command`，
+`scriptB64`、`encoding`、`shell` 不向最内层节点透传。
+
+- Hub 与成员端点都要求 `full`：未认证 401，无权限 403；
+- 成员或 child 不存在 404；未知复合名不会回落到成员本机；
+- 成员不可达、成员到节点不可达或超时 502；
+- `cwd` 在最内层节点上解释；`timeoutSec` 为 1–600，超时杀进程组，
+  stdout/stderr 各最多 2MiB；
+- 例子：`deskport.py --node XMU/codexmu run "hostname"`。
+
 ### 脚本执行（`scriptB64`）
 
 长脚本走同一个 `POST /api/agent/ssh/exec`，用 `scriptB64` 替代 `command`，

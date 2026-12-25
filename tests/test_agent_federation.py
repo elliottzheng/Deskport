@@ -5,6 +5,7 @@
 import base64
 import hashlib
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,10 @@ BASE = 'http://10.0.0.9:6789'
 MEMBER = {'id': 'xmu1', 'name': 'XMU', 'base': BASE, 'token': 'tok-member-1',
           'terminal': True, 'apps': [], 'files': True, 'filesWrite': False,
           'models': [], 'model': '', 'maxRunning': None}
+
+NODE = {'name': 'codexmu', 'url': 'http://127.0.0.1:9999',
+        'token': 'tok-child-node', 'via': '', 'remote': '',
+        'models': [], 'model': '', 'maxRunning': None}
 
 _REAL_SESSION = agent_federation._session   # 打桩前的真件（端到端用例还原）
 
@@ -71,6 +76,7 @@ def env(tmp_path, monkeypatch):
                         lambda: [{'id': 't1', 'name': '测试智能体',
                                   'tokenHash': TOKEN_HASH}])
     monkeypatch.setattr(configMod, 'getRemotes', lambda: [dict(MEMBER)])
+    monkeypatch.setattr(configMod, 'getAgentNodes', lambda: [])
     monkeypatch.setattr(events, 'log',
                         lambda action, target='', result='ok', detail='', ip='',
                         **kw: audit.append({'action': action, 'target': target,
@@ -270,6 +276,38 @@ def test_end_to_end_over_real_http_to_member(env, tmp_path, monkeypatch):
                     {'node': 'XMU', 'command': 'echo fed-e2e'})
         assert resp.status_code == 200
         assert 'fed-e2e' in resp.get_json()['out']
+
+        import socket
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        monkeypatch.syspath_prepend(os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), 'agent_node'))
+        import front_http
+        front_http.bind(SimpleNamespace(), NODE['token'], None)
+        nodeServer = ThreadingHTTPServer(('127.0.0.1', 0), front_http.Handler)
+        nodeThread = threading.Thread(target=nodeServer.serve_forever, daemon=True)
+        nodeThread.start()
+        try:
+            nodeBase = 'http://127.0.0.1:%d' % nodeServer.server_port
+            monkeypatch.setattr(configMod, 'getAgentNodes',
+                                lambda: [dict(NODE, url=nodeBase)])
+            composite = post(env.client, '/api/agent/ssh/exec',
+                             {'node': 'XMU/codexmu', 'command': 'hostname',
+                              'timeoutSec': 5})
+            assert composite.status_code == 200, composite.get_data(as_text=True)
+            assert composite.get_json()['out'].strip() == socket.gethostname()
+            req = urllib.request.Request(
+                nodeBase + '/api/exec', data=json.dumps({
+                    'command': 'hostname', 'timeoutSec': 5}).encode(),
+                    headers={'X-Agent-Token': NODE['token'],
+                             'Content-Type': 'application/json'}, method='POST')
+            with urllib.request.urlopen(req, timeout=10) as direct:
+                directBody = json.loads(direct.read().decode())
+            for key in ('exit', 'timedOut', 'reason', 'out', 'err', 'timeoutSec'):
+                assert composite.get_json()[key] == directBody[key]
+        finally:
+            nodeServer.shutdown()
+            nodeThread.join(timeout=5)
     finally:
         server.shutdown()
         thread.join(timeout=5)
