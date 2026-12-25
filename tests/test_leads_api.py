@@ -271,15 +271,16 @@ def test_agent_lead_self_check(env):
     assert call(env, 'get', '/api/agent/lead').status_code == 401
 
 
-def test_dangling_binding_null_then_403(env):
-    """手改配置绑到不存在的主管：自查视作没绑（Q4），建任务 403 不 500（#15）。"""
+def test_dangling_binding_reported_then_403(env):
+    """手改配置绑到不存在的主管：自查带 danglingLead，建任务仍 403（#15）。"""
     login(env.client)
     tok = newToken(env, 'T1')
     cfg = json.loads((env.tmp / 'config.json').read_text('utf-8'))
     cfg['agentTokens'][0]['lead'] = 'ld_deadbeef'
     (env.tmp / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
     configMod._cache.update(mtime=None, data=None)
-    assert call(env, 'get', '/api/agent/lead', token=tok['token']).get_json() == {'lead': None}
+    assert call(env, 'get', '/api/agent/lead', token=tok['token']).get_json() == {
+        'lead': None, 'danglingLead': 'ld_deadbeef'}
     resp = task(env, tok['token'])
     assert resp.status_code == 403
     body = resp.get_json()

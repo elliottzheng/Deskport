@@ -5,7 +5,7 @@
 受限令牌 403 / 名字被占 409 / 注册后建任务记 lead（例 7 的 CLI 真跑在
 tests/test_deskport_lead_cli.py）；
 另收规格正文：联邦与设备令牌 403、审计 lead.self_registered、入参校验、
-悬空绑定 409、retired 名字可回收。追加一条：注册成功时认领该令牌之前建的、
+悬空绑定自助恢复、retired 名字可回收。追加一条：注册成功时认领该令牌之前建的、
 lead 为空的任务（未结束的全认，已结束的只认最近 7 天内），claimed: N。
 全部桩化，不碰真实主机与真实配置。
 """
@@ -292,17 +292,44 @@ def test_register_validation(env):
     assert resp.status_code == 400       # 空体：name 缺失
 
 
-def test_dangling_binding_conflicts(env):
-    """令牌绑到不存在的主管（悬空）：注册 409 说清，不静默改写绑定。"""
+def test_dangling_binding_self_recovers(env):
+    """悬空绑定先清理并审计，再注册新主管；响应与后续自查均可恢复。"""
     login(env.client)
     tok = newToken(env, 'T1')
     cfg = json.loads((env.tmp / 'config.json').read_text('utf-8'))
     cfg['agentTokens'][0]['lead'] = 'ld_deadbeef'
     (env.tmp / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
     configMod._cache.update(mtime=None, data=None)
-    resp = register(env, tok['token'], 'A')
-    assert resp.status_code == 409 and '悬空' in resp.get_json()['error']
-    assert leadsOf(env) == []
+    assert task(env, tok['token']).status_code == 403
+    resp = register(env, tok['token'], 'Muse', project='课题')
+    assert resp.status_code == 201
+    body = resp.get_json()
+    assert body['clearedDangling'] == 'ld_deadbeef'
+    assert body['claimed'] == 0 and body['lead']['name'] == 'Muse'
+    leadId = body['lead']['id']
+    assert call(env, 'get', '/api/agent/lead', token=tok['token']).get_json() == {
+        'lead': body['lead']}
+    stored = json.loads((env.tmp / 'config.json').read_text('utf-8'))
+    assert stored['agentTokens'][0]['lead'] == leadId
+    cleared = auditOf(env, 'lead.token.unbound')
+    assert len(cleared) == 1 and cleared[0]['target'] == 'ld_deadbeef'
+    assert 'token=T1' in cleared[0]['detail'] and 'reason=dangling' in cleared[0]['detail']
+
+
+def test_restricted_dangling_binding_still_denied(env):
+    """受限令牌即使悬空也仍 403，不清理绑定、不写解绑审计。"""
+    login(env.client)
+    tok = newToken(env, 'R1', scopes=['share'])
+    cfg = json.loads((env.tmp / 'config.json').read_text('utf-8'))
+    cfg['agentTokens'][0]['lead'] = 'ld_deadbeef'
+    (env.tmp / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
+    configMod._cache.update(mtime=None, data=None)
+    resp = register(env, tok['token'], 'Muse')
+    assert resp.status_code == 403
+    assert resp.get_json() == {'error': '令牌无此权限', 'need': 'full'}
+    stored = json.loads((env.tmp / 'config.json').read_text('utf-8'))
+    assert stored['agentTokens'][0]['lead'] == 'ld_deadbeef'
+    assert auditOf(env, 'lead.token.unbound') == []
 
 
 def test_retired_lead_name_is_recycled(env):

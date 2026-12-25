@@ -934,7 +934,8 @@ POST /api/settings/leads/hosted
 ```text
 GET /api/agent/lead
 → {"lead": {"id","name","project","kind","parent","status"}}
-  没绑主管（含绑定悬空：记录被手删）→ {"lead": null}
+  没绑主管                          → {"lead": null}
+  绑定悬空（主管记录被手删）        → {"lead": null, "danglingLead": "<旧主管id>"}
 ```
 
 令牌通道自助成为主管（批次 SR，仅全权令牌——全权令牌本就等于整机控制权，
@@ -942,7 +943,9 @@ GET /api/agent/lead
 联邦/设备令牌同样 403）：
 
 ```text
-POST /api/agent/lead  {"name": "甲", "project": "课题"}   → 201 {"lead": 记录}
+POST /api/agent/lead  {"name": "甲", "project": "课题"}   → 201 {"lead": 记录, "claimed": N}
+  绑定悬空（主管记录已不存在）                          → 清理旧绑定并审计后按上面注册；
+                                                             201 响应额外带 "clearedDangling": "<旧主管id>"
   已绑主管且同名                                        → 200 {"lead": 记录}（幂等）
   已绑别的名字 / 与现有非 retired 主管重名                → 409（响应体带 lead：已绑的主管）
 ```
@@ -950,6 +953,9 @@ POST /api/agent/lead  {"name": "甲", "project": "课题"}   → 201 {"lead": �
 - 建一个 `kind='external'`、`parent='human'` 的主管（名字规则与设置页相同），
   把**调用令牌自己**绑上去；之后 `GET /api/agent/lead` 即返回它，该令牌建的
   任务自动记 `task.lead`；不能绑别的令牌，也不能改别的主管；
+- 悬空绑定只允许全权智能体令牌自助恢复：先移除失效的 `lead` 并审计
+  `lead.token.unbound`（detail 含 `reason=dangling`），再创建并绑定新主管；
+  受限、联邦、设备令牌仍按原语义 403；
 - 注册成功顺手认领：该令牌之前建的、`lead` 为空且 `owner` 等于令牌名的任务
   改记到新主管名下——未结束的全认，已结束的（closed/cancelled）只认最近
   7 天内结束的；响应体带 `claimed: N`，审计 `lead.self_registered` 的

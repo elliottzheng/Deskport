@@ -119,6 +119,27 @@
 
 智能体令牌的校验（`modules/agent_tokens.py`）：`name` 非 1-24 字符、含 `< > " '` 或换行、与现有令牌重名 → 400；`scopes` 只接受省略（全权）/ `["upload","share"]` / `["share"]` 三档，其它组合 400 并在 `error` 里列出可选；令牌数量不设上限；吊销不存在的 id 404；**吊销最后一条全权令牌 400**（缺省 `scopes` 或显式含 `full` 即全权）。写操作落审计 `agent.token.created` / `agent.token.revoked`（记令牌名与权限档）；`config.setAgentTokens()` 原子写回并失效缓存，吊销/签发下一个请求即热生效。
 
+## 主管绑定自查与注册
+
+智能体令牌可查询或自助绑定主管；这两条端点走 `X-Agent-Token`，不依赖网页会话：
+
+```text
+GET /api/agent/lead
+→ {"lead": {"id","name","project","kind","parent","status"}}   绑定有效主管
+→ {"lead": null}                                              未绑定
+→ {"lead": null, "danglingLead": "ld_deadbeef"}                绑定悬空
+
+POST /api/agent/lead  {"name": "Muse", "project": "课题"}
+→ 201 {"lead": 记录, "claimed": 0, "clearedDangling": "ld_deadbeef"}   悬空恢复
+→ 201 {"lead": 记录, "claimed": 0}                                       普通首次注册
+→ 200 {"lead": 记录}                                                       已绑定且同名
+```
+
+- 仅全权智能体令牌可注册；受限令牌返回 `403 {"error":"令牌无此权限","need":"full"}`，联邦/设备令牌仍返回原有 403；
+- 悬空绑定时先清理失效 `lead` 并审计 `lead.token.unbound`（detail 含 `reason=dangling`），再按首次注册规则创建并绑定新主管；
+- 注册成功认领该令牌此前的无归属任务，`claimed` 为认领条数；有效绑定的同名注册仍为幂等 200，换名或与现有非 retired 主管重名仍为 409；
+- 任务创建门禁保持原语义：悬空绑定在注册恢复前仍返回 403，不静默放行。
+
 ## 实现
 
 - 密码存放在目标机 `config.json` 的 `password` 字段；`config.setPassword()` 原子写回。

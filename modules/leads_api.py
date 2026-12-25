@@ -1,31 +1,12 @@
 # -*- coding: utf-8 -*-
-"""主管管理面（批次 Q P1）：设置页「主管」卡片 + 令牌通道自查端点。
+"""主管管理面（批次 Q P1）与令牌通道。
 
-两组端点、两套鉴权（沿用现有约定，不自造守卫）：
-    /api/settings/leads*   只认网页会话——与 /api/settings/agent-tokens
-                           同一档：设备/智能体令牌打这些管理接口一律 401
-                           （authGuard 的 /api/ 分支自动做到，见 auth.py）
-    GET /api/agent/lead    任何有效令牌可调：问"我绑了哪个主管"（Q4）
-    POST /api/agent/lead   全权令牌自助成为主管（批次 SR）：给自己建一个
-                           external 主管并绑调用令牌自己，顺手认领它之前
-                           建的无归属任务（claimed: N）；受限/联邦/设备
-                           令牌 403，已绑定 409（同名再调 200）
+`/api/settings/leads*` 只认网页会话；`GET /api/agent/lead` 接受任何有效令牌，
+`POST /api/agent/lead` 接受全权智能体令牌自助注册并认领历史任务。
+绑定存在 `config.agentTokens[].lead`，吊销令牌自然解绑；审计覆盖主管、
+令牌绑定、任务绑定、收件箱与自助注册。
 
-绑定存在 config.agentTokens[].lead（Q2）：一个令牌最多绑一个主管，一个
-主管可绑多个令牌；吊销令牌自然解绑（条目没了）。审计 lead.created /
-lead.updated / lead.deleted / lead.token.bound / lead.token.unbound /
-lead.self_registered。
-
-批次 P3 起本模块还管两件收件箱相关的事（存储/令牌端点/sweeper 在
-modules/leads_inbox.py）：托管任务绑/解（补 1，kind/taskId 两个键的唯一写
-入口——update() 的 PATCH_KEYS 故意不含它们，避免 hosted 却没有 taskId 的
-状态）；用户→主管的 human 条目（P3-6，管理面同鉴权档）。审计 lead.task.bound
-/ lead.task.unbound / lead.inbox.human。
-
-批次 A：托管主管的专属令牌随主管生命周期走——停用（retired）/删除即吊销
-（leads_hosted.revokeLeadTokens），暂停（paused）不吊销、只拦新派活（沿用
-Q 的语义：被停用主管的令牌对已有任务的读/等/续聊/审批/关闭照常——吊销后
-这些调用按 401 处理，这是"停用"与"暂停"的差别所在）。
+批次 A：托管主管停用（retired）/删除即吊销专属令牌，暂停（paused）只拦新派活。
 """
 import json
 import time
@@ -331,14 +312,17 @@ def agentLead():
     """令牌通道自查（Q4）：任何有效令牌可问"我绑了哪个主管"。
 
     绑了 → {lead: {id, name, project, kind, parent, status}}；
-    没绑 → {lead: null}。绑定悬空（主管记录被手删）同样视作没绑——
-    悬空状态由建任务时的 403 说清（规格 Q5 验收 #15）。
+    没绑 → {lead: null}；绑定悬空（主管记录被手删）→
+    {lead: null, danglingLead: 旧主管 id}。建任务时的悬空 403 语义不变。
     """
     agent = agent_api.agentFromRequest()
     if agent is None:
         return jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401
-    lead = leads_store.get(str(agent.get('lead') or ''))
+    bound = str(agent.get('lead') or '')
+    lead = leads_store.get(bound)
     if lead is None:
+        if bound:
+            return jsonify({'lead': None, 'danglingLead': bound})
         return jsonify({'lead': None})
     return jsonify({'lead': _agentLeadBody(lead)})
 
@@ -351,8 +335,10 @@ def agentLeadRegister():
     让它给**自己**建一个 external 主管不增加任何权限。受限令牌 403
     {"error", "need": "full"}；联邦/设备令牌同样 403——它们不是 config.
     agentTokens 里的条目，绑上去只会悬空。调用令牌已绑主管 → 409 并带回
-    已绑的主管（同名再调 200，幂等友好；不同名才 409）；与现有非 retired
-    主管重名 → 409。只绑调用令牌自己：不能绑别的令牌，不能改别的主管。
+    已绑的主管（同名再调 200，幂等友好；不同名才 409）；绑定悬空时先清理
+    失效绑定并审计，再按未绑定规则注册，响应带 clearedDangling=旧主管 id；
+    与现有非 retired 主管重名 → 409。只绑调用令牌自己：不能绑别的令牌，
+    不能改别的主管。
     注册成功时顺手认领：该令牌之前建的、lead 为空的任务改记到新主管
     （未结束的全认，已结束的只认最近 7 天内的），返回体带 claimed: N。
     审计 lead.self_registered（令牌名、主管 id、名字、认领数）。
@@ -376,17 +362,26 @@ def agentLeadRegister():
     if err:
         return jsonify({'error': err}), 400
     bound = str(agent.get('lead') or '')
+    clearedDangling = ''
     if bound:
         lead = leads_store.get(bound)
         if lead is None:
-            return jsonify({'error': '该令牌绑定的主管 %s 已不存在（悬空绑定）'
-                                     '——请到设置页解绑后再注册' % bound}), 409
-        if str(lead.get('name') or '') != name:
-            return jsonify({'error': '该令牌已绑定主管 %s——一个令牌最多绑一个'
-                                     '主管；同名再调是幂等查询，换名字请先在'
-                                     '设置页解绑' % (lead.get('name') or bound),
-                            'lead': _agentLeadBody(lead)}), 409
-        return jsonify({'lead': _agentLeadBody(lead)}), 200
+            tokens, entry = _findToken(str(agent.get('id') or ''))
+            if entry is None:
+                return jsonify({'error': '令牌不存在: %s' % agent.get('id')}), 404
+            entry.pop('lead', None)
+            config.setAgentTokens(tokens)
+            events.log('lead.token.unbound', bound, 'ok',
+                       'token=%s reason=dangling' % (entry.get('name') or agent.get('id') or ''),
+                       request.remote_addr)
+            clearedDangling = bound
+        else:
+            if str(lead.get('name') or '') != name:
+                return jsonify({'error': '该令牌已绑定主管 %s——一个令牌最多绑一个'
+                                         '主管；同名再调是幂等查询，换名字请先在'
+                                         '设置页解绑' % (lead.get('name') or bound),
+                                'lead': _agentLeadBody(lead)}), 409
+            return jsonify({'lead': _agentLeadBody(lead)}), 200
     if any(str(l.get('name') or '') == name
            and (l.get('status') or '') != 'retired' for l in leads_store.list()):
         return jsonify({'error': '已存在同名主管: %s（换个名字，审计才分得清'
@@ -406,4 +401,7 @@ def agentLeadRegister():
                'token=%s lead=%s name=%s claimed=%d'
                % (agent.get('name') or '', lead['id'], lead['name'], claimed),
                request.remote_addr)
-    return jsonify({'lead': _agentLeadBody(lead), 'claimed': claimed}), 201
+    body = {'lead': _agentLeadBody(lead), 'claimed': claimed}
+    if clearedDangling:
+        body['clearedDangling'] = clearedDangling
+    return jsonify(body), 201
