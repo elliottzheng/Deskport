@@ -55,7 +55,7 @@ def saveStagedStream(name, stream, limitBytes, root, chunkSize=STAGING_CHUNK,
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > limitBytes:
+                if limitBytes and size > limitBytes:  # 0/None = 不限制 (与 agent_upload 同口径)
                     raise ValueError('文件超过 %dMB 上限'
                                      % max(1, limitBytes // (1024 * 1024)))
                 f.write(chunk)
