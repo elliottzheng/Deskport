@@ -68,3 +68,31 @@ def test_skills_list_advertises_pack(env):
     skills = {s['name']: s for s in env.client.get('/api/agent/skills',
                                                    headers=HEADERS).get_json()['skills']}
     assert skills['deskport']['pack'] == '/api/agent/skills/deskport/pack.zip'
+
+
+def test_skills_list_reports_content_version_and_changelog(env):
+    from modules import agent_skill_files
+    skill = next(s for s in env.client.get('/api/agent/skills',
+                                          headers=HEADERS).get_json()['skills']
+                 if s['name'] == 'deskport')
+    assert skill['version'] == agent_skill_files.skillVersion('deskport')
+    assert skill['contentHash'] == agent_skill_files.skillContentHash('deskport')
+    assert skill['version'].startswith(skill['build'] + '-')
+    assert skill['changelog']
+
+
+def test_skill_version_changes_with_manual(tmp_path, monkeypatch):
+    from modules import agent_skill_files
+    root = tmp_path / 'skills'
+    folder = root / 'deskport'
+    folder.mkdir(parents=True)
+    manual = folder / 'SKILL.md'
+    manual.write_text('## 更新\n\n- 第一版\n', encoding='utf-8')
+    monkeypatch.setattr(agent_skill_files, '_skillsDir', lambda: str(root))
+    first = agent_skill_files.skillVersion('deskport')
+    firstHash = agent_skill_files.skillContentHash('deskport')
+    manual.write_text('## 更新\n\n- 第二版\n', encoding='utf-8')
+    second = agent_skill_files.skillVersion('deskport')
+    assert second != first
+    assert agent_skill_files.skillContentHash('deskport') != firstHash
+    assert agent_skill_files.skillChangelog('deskport') == '- 第二版'

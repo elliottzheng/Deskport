@@ -276,6 +276,10 @@ POST /api/agent/device/logout   （X-Agent-Token: 设备令牌自吊销）
 > 联邦令牌，留空即关闭联邦）。公开手册 `/api/agent/handbook` 不包含、
 > 也不应泄露联邦令牌。
 
+## 反馈自查
+
+`GET /api/agent/feedback/<feedbackId>`：智能体按 feedback_id 查询自己提交的反馈，返回状态、说明、评论与 history；查别人的反馈 403，未认证 401。
+
 ## 主机：本机与 SSH 全等价
 
 `GET /api/agent/hosts` 返回 SSH 主机 + Deskport 本机（`id: "local"`）：
@@ -304,14 +308,15 @@ POST /api/agent/ssh/exec
 {"node": "ai-xmyz", "command": "uptime", "timeoutSec": 30, "cwd": "/path"}
 → {"exit": 0, "out": "...", "err": "...", "timedOut": false, "reason": "",
    "outTruncated": false, "durationMs": 123, "timeoutSec": 30, "pid": 4321,
-   "node": "ai-xmyz", "host": "ai-xmyz"}
+   "node": "ai-xmyz", "host": "ai-xmyz", "via": "ssh", "member": ""}
 ```
 
 - `node` 指机器（缺省 `local`）：`local` 是本机，其余取 `GET /api/agent/hosts`
   里的主机名或 id；不存在 → 404 并附 `availableHosts`。
 - **`node` 与 `host` 同义**（批次 J）：优先 `node`，`host` 是旧名、仍接受（手机
   App 就在发 `host`），两个都给且不同 → 400 说清冲突；响应体 `node`/`host`
-  两个键都回，老客户端不改也能跑；
+  保留调用方请求的节点名，并带 `via`（local/ssh/federation）与 `member`（联邦成员名），
+  老客户端不改也能跑；
 - `cwd` 可省；用户命令原文透传（heredoc/多行/引号安全），`cwd` 由外壳处理；
 - `timeoutSec` 严格校验：1–600 整数，越界/非整 → 400，响应回显生效值；
 - 含 NUL 字符 → 400；
@@ -330,7 +335,8 @@ POST /api/agent/ssh/exec
 ```text
 POST /api/agent/ssh/exec
 {"node": "XMU/codexmu", "command": "hostname", "cwd": "/srv/codex", "timeoutSec": 30}
-→ 最内层 agent node 的 exit/out/err/timedOut/reason/durationMs/timeoutSec/pid
+→ 最内层 agent node 的 exit/out/err/timedOut/reason/durationMs/timeoutSec/pid，
+  外加 node/host=XMU/codexmu、via=federation、member=XMU
 ```
 
 Hub 按复合名转发到成员 `POST /api/agent/nodes/<name>/exec`（例如
@@ -468,7 +474,7 @@ DELETE /api/agent/ssh/sessions/<sid>
 | POST | /api/tasks/<id>/answer | 主管答复下属提问 `{requestId, text}`（批次 L L2）：审批按「允许」放行 + 答复以 steer 立即投递。主管令牌只许答复 `task.lead` 是自己的任务；网页会话均可；requestId 对不上当前挂起的审批 → 409 |
 | POST | /api/tasks/<id>/mode | 切换批准模式 |
 | POST | /api/tasks/<id>/cancel · /close | 停止当前轮 / 结束会话（均返回 `status`） |
-| GET | /api/tasks/nodes | 执行点列表，含本机/agent node/联邦成员，以及可达联邦成员的内部复合节点 `成员/节点`；字段含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`os`/`shells`/`defaultCwd`/`cwdRoots`，顶层 `modelProbeTimeoutSec` 回显生效超时；`?modelStatus=1` 另带 `modelStatus`/`usableModels` |
+| GET | /api/tasks/nodes | 执行点列表，含本机/agent node/联邦成员，以及可达联邦成员的内部复合节点 `成员/节点`；字段含 `models`/`defaultModel`/`modelSelectable`/`modelEfforts`/`online`/`lastSeen`/`os`/`shells`/`defaultCwd`/`cwdRoots`，顶层 `modelProbeTimeoutSec` 回显生效超时；`?modelStatus=1` 另带 `modelStatus`/`usableModels`。`federation-agent` 的 `capabilities` 为 `task/health/exec`，sftp/kimi-sessions 使用成员本机节点 |
 | POST | /api/tasks/nodes/<node>/probe | 手动触发模型可用性探测 `{models?: [...], timeout?: 5–600}`（缺省=全部声明模型、超时取配置），立即入队后台探测；响应 `{node, queued, models, timeoutSec}` |
 | POST | /api/tasks/files | 上传文件 → 返回本机路径（塞进 paths 用） |
 | GET | /api/tasks/kimi-sessions?cwd= | 已存在的 Kimi CLI 会话（接手候选，按最近更新排序） |
@@ -826,6 +832,7 @@ GET /api/tasks/<id>/wait?after=<上次最大seq>&timeout=300   （默认300，�
   截到 200 字）、`lastEventAt`（内存窗口最后事件时间戳，epoch 秒）、
   `emptyTurns`（连续空轮计数：0 工具 0 文本就结束的轮数，见下「空轮唤醒」）、
   `memoryMB`（当前可用内存）；
+- `after` 已覆盖当前 pending 时不会重复立即返回：wait 阻塞到 pending 变化、任务结束或超时；超时仍返回当前 pending 与 `lastSeq=after`（此时 `status` 仍为 `permission`），调用方带原 after 再调即可；
 - 超时返回 `status: running`——带上 `lastSeq` 再调一次即可；断线/换端/重启
   后续接也一样：只保存 lastSeq，`wait?after=lastSeq` 不丢、不重；
 - `POST /api/tasks`、`/message`、`/permission` 都支持 `"wait": <秒>`，
@@ -1271,8 +1278,8 @@ GET /api/settings/leads/<id>/inbox?after=<seq>
 协作原则）。外部智能体一次自举拿到整包：
 
 ```text
-GET /api/agent/skills                     → {skills: [{name, size, mtime, files, pack}]}
-GET /api/agent/skills/<name>              → {name, content}                  SKILL.md 原文
+GET /api/agent/skills                     → {skills: [{name, size, mtime, files, version, build, contentHash, changelog, pack}]}
+GET /api/agent/skills/<name>              → {name, content, version}         SKILL.md 原文
 GET /api/agent/skills/<skill>/<name>       → {name, file, content, sha256}
 GET /api/agent/skills/<skill>/<name>?raw=1 → text/plain（给 curl -o 直接落盘）
 GET /api/agent/skills/<skill>/pack.zip     → application/zip：整包（手册 + 附件 + 现成配置）
@@ -1285,7 +1292,8 @@ GET /api/agent/skills/<skill>/pack.zip     → application/zip：整包（手册
   隐藏文件（400）；不存在 404 带 `available`；
 - `SKILL.md` 只走 `/api/agent/skills/<name>`（当附件取会 404）；
 - 响应头 `X-Skill-File` / `X-Skill-Sha256`（按字节算，与下载文件一致）；整包另有
-  `Content-Disposition: attachment; filename="<name>-skill.zip"` 与 `X-Skill-Files`（文件数）。
+  `Content-Disposition: attachment; filename="<name>-skill.zip"`、`X-Skill-Files`（文件数）、
+  `X-Skill-Version` 与 `X-Skill-Content-Hash`。技能版本 = 构建号 + 内容哈希，手册或附件变化即触发 `X-Deskport-Skill-Stale`。
 
 新智能体入网（有 token 即可自举，整包最省事）：
 

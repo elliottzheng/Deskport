@@ -66,6 +66,7 @@ GET    /api/feedback/pending             待受理摘要（只读）：待受理
 GET    /api/feedback/mine                自己的反馈列表（含未读总数与每条未读标记）
 POST   /api/feedback/mine/read           清未读 → {cleared, unread}
 GET    /api/feedback/<id>                详情（本人或处理者）：summary + 原始信封全文
+GET    /api/agent/feedback/<id>          智能体自查自己的反馈：状态、说明、评论与 history
 POST   /api/feedback/<id>/comments       评论（本人或处理者）→ {comment}
 POST   /api/feedback/<id>/confirm        提交者确认解决（resolved → user_confirmed）
 POST   /api/feedback/<id>/reopen         提交者不认账（resolved → processing，必填 reason）
@@ -111,7 +112,8 @@ curl -s -X POST "$BASE/api/feedback" -H "X-Agent-Token: $TOKEN" \
 1. **身份按令牌名**：`submitter.kind=agent`、`id=令牌名`（联邦令牌记「联邦:<来源>」），
    `group` = 令牌绑定的主管、`on_behalf_of` 照记——归属不再丢失（调研 S5）。信封里自报的
    `user` 不采信，`anonymous` 对令牌通道无效。
-2. **能读自己的、能对话**（批次 F1，规格 §7.1）：`GET /api/feedback/mine`、自己的详情、
+2. **能读自己的、能对话**（批次 F1，规格 §7.1）：`GET /api/agent/feedback/<id>` 可按
+   feedback_id 查询自己的状态、说明、评论与 history；`GET /api/feedback/mine`、自己的详情、
    `POST .../comments`、`confirm` / `reopen` 都放行；处理者的追问能直接到达它。越权读
    别人的 → `403`；取截图只放行自己反馈引用的附件。
 3. **不能处理**（F3 才给 `feedback:triage`）：检索 / 待受理摘要 / 统计 / `PATCH status` /

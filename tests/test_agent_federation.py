@@ -338,3 +338,60 @@ def test_old_member_without_script_support_gets_clear_502(env):
     body = resp.get_json()
     assert body['code'] == 'member_script_unsupported'
     assert '不支持脚本执行' in body['error'] and 'XMU' in body['error']
+
+
+def test_exec_member_response_keeps_requested_node_and_route(env):
+    env.stub.script = [('resp', MemberResp(200, {
+        'exit': 0, 'out': 'ok', 'err': '', 'timedOut': False, 'reason': '',
+        'node': 'local', 'host': 'local'}))]
+    resp = post(env.client, '/api/agent/ssh/exec',
+                {'node': 'XMU', 'command': 'pwd'})
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body['node'] == body['host'] == 'XMU'
+    assert body['via'] == 'federation' and body['member'] == 'XMU'
+
+
+def test_member_capability_errors_are_actionable(env):
+    env.stub.script = [('resp', MemberResp(403, {'error': 'denied'}))]
+    resp = post(env.client, '/api/agent/sftp/list',
+                {'node': 'XMU', 'path': '/root'})
+    assert resp.status_code == 403
+    body = resp.get_json()
+    assert body['node'] == 'XMU' and body['via'] == 'federation'
+    assert body['member'] == 'XMU'
+    assert body['supportedActions'] == agent_federation.MEMBER_ACTIONS
+    assert body['hint']
+
+
+def test_federation_agent_node_sftp_and_sessions_errors(env):
+    for method, path, payload in (
+            ('post', '/api/agent/sftp/list', {'node': 'XMU/codexmu', 'path': '/'}),
+            ('get', '/api/tasks/kimi-sessions?node=XMU/codexmu&cwd=/tmp', None),
+            ('post', '/api/agent/sftp/put',
+             {'node': 'XMU/codexmu', 'path': '/tmp/x', 'contentB64': 'eA=='})):
+        kw = {'headers': H}
+        if payload is not None:
+            kw.update(data=json.dumps(payload), content_type='application/json')
+        resp = getattr(env.client, method)(path, **kw)
+        assert resp.status_code in (403, 404)
+        body = resp.get_json()
+        assert body['node'] == 'XMU/codexmu'
+        assert body['supportedActions'] == agent_federation.AGENT_NODE_ACTIONS
+    assert env.stub.seen == []
+
+
+def test_nodes_health_fields_and_default_model_merge(env, monkeypatch):
+    import time
+    import modules.agent_nodes as nodesMod
+    monkeypatch.setattr(configMod, 'getAgentNodes', lambda: [
+        {'name': 'codexmu', 'via': '', 'models': [], 'model': 'm-default'}])
+    monkeypatch.setattr(nodesMod, '_healthModels', {
+        'at': time.monotonic(),
+        'data': {'codexmu': {'models': ['m-default', 'm-fast'], 'default': 'm-fast',
+                             'lastSeen': int(time.time())}}})
+    body = env.client.get('/api/tasks/nodes', headers=H).get_json()
+    node = next(n for n in body['nodes'] if n['name'] == 'codexmu')
+    assert node['models'] == ['m-default', 'm-fast']
+    assert node['defaultModel'] == 'm-default'
+    assert node['online'] is True and node['lastSeen'] > 0

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import config as configMod
-from modules import agent_tools, meta
+from modules import agent_tools
 
 SKILL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          '.agents', 'skills', 'deskport')
@@ -93,13 +93,15 @@ def test_attachments_are_byte_identical(env):
             assert z.read('deskport/' + name) == f.read(), name
     with open(os.path.join(SKILL_DIR, 'deskport.py'), 'rb') as f:
         raw = f.read()
+    from modules import agent_skill_files
+    version = agent_skill_files.skillVersion('deskport')
     packed = z.read('deskport/deskport.py')
-    assert packed == raw.replace(b'__SKILL_VERSION__', meta.BUILD.encode())
-    assert b'__SKILL_VERSION__' not in packed and meta.BUILD.encode() in packed
+    assert packed == raw.replace(b'__SKILL_VERSION__', version.encode())
+    assert b'__SKILL_VERSION__' not in packed and version.encode() in packed
     with open(os.path.join(SKILL_DIR, 'SKILL.md'), encoding='utf-8') as f:
         raw = f.read()
     packed = z.read('deskport/SKILL.md').decode('utf-8')
-    assert packed == raw.replace('{{BASE}}', 'http://localhost')                         .replace('{{VERSION}}', meta.BUILD)
+    assert packed == raw.replace('{{BASE}}', 'http://localhost')                         .replace('{{VERSION}}', version)
 
 
 def test_outside_names_404(env):

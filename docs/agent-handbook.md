@@ -29,7 +29,7 @@ T=<部署者发你的令牌>
 
 1. `GET $D/api/tasks/nodes` 列出执行点。`local` 是这台电脑本身。
 2. `POST $D/api/tasks` 建任务：body 给 `prompt`；`node` 缺省 `local`，`cwd` 缺省为服务端分配的任务目录。
-3. `GET $D/api/tasks/<id>/wait?after=0&timeout=300` 阻塞等结果。`status` 变成 `waiting` / `failed` 就是本轮结束；`pending` 非空表示等你审批。
+3. `GET $D/api/tasks/<id>/wait?after=0&timeout=300` 阻塞等结果。`status` 变成 `waiting` / `failed` 就是本轮结束；`pending` 非空表示等你审批。`after` 已覆盖当前 pending 时会继续阻塞到变化或超时，超时仍返回该 pending。
 4. `POST $D/api/tasks/<id>/message` 续聊，`POST $D/api/tasks/<id>/close` 明确结束。
 
 所有请求和响应都是 JSON（分享接口是 multipart）。失败也返回 JSON：`{"error": "..."}`，部分错误带 `need` 或提示字段。
@@ -129,14 +129,14 @@ POST /api/agent/leads/report   {"text": "..."}      向用户汇报（你唯一�
   说明；约 5 分钟不决定，审批会自动上交用户（你事后仍可补批）。
 - **事件驱动，不要轮询等待**：派完活就结束这一轮；托管主管由中枢发「【收件箱】…」
   消息唤醒，外部智能体自己长轮询 `inbox`（技能包里有现成模式：`driver.py inbox`）。
-- 派活用 `--title` 给标题（≤ 24 字）；不给时服务端从描述首行推导。
+- 派活用 `--title` 给标题（API 上限 40 字，主管建议 ≤24 字）；不给时服务端从描述首行推导。
 
 ## 端点
 
 ### 执行点：GET /api/tasks/nodes
 
-返回 `{"nodes": [{"name", "via", "kind", "models", "defaultModel", "modelSelectable", "os", "shells", "cwdRoots", "defaultCwd"}]}`。
-`name` 就是建任务时 `node` 的取值；`local` 是本机。`models` 可选模型由执行点上报。
+返回 `{"nodes": [{"name", "via", "kind", "models", "defaultModel", "modelSelectable", "online", "lastSeen", "os", "shells", "cwdRoots", "defaultCwd"}]}`。
+`name` 就是建任务时 `node` 的取值；`local` 是本机。`models` 优先取显式白名单，否则由执行点 `/health` 自动发现补齐。`federation-agent`（`成员/节点`）支持派任务、健康探测与直接 exec；sftp/kimi-sessions 使用成员本机节点。
 `os`（`windows` / `linux` / `darwin`，未知时缺省）与 `shells` 同样由执行点自报——**路径和 shell 按它选**（见「执行命令」开头），`cwdRoots` 是执行点声明的允许根。
 
 ```bash
@@ -324,8 +324,8 @@ curl -s -X POST "$D/api/feedback" -H "X-Agent-Token: $T" \
   `anonymous` 对令牌通道无效——提意见一律实名留痕。
 - 截图可选：先 `POST /api/feedback/attachments`（multipart 字段 `file`，≤1MB，
   png/jpg/webp）拿 `file_id`，塞进 `attachments: [{"file_id": "..."}]` 再提交。
-- 频控同网页端：每分钟 ≤5、每日 ≤20（429）；幂等键重复返回首次结果 + `duplicate:true`。
-- 只能提：`GET`/`PATCH`/`DELETE` 是主人权限，智能体调用得 401——处理进度问主控。
+- 无频控（2026-11-30 已撤销）；幂等键重复返回首次结果 + `duplicate:true`。
+- 自助查询：`GET /api/agent/feedback/<feedback_id>` 返回自己反馈的状态、说明、评论与 history；查别人的反馈 403。处理端检索/流转/删除仍是主人权限。
 
 ### 平级协调：GET /api/agent/registry + POST /api/agent/message
 
@@ -428,5 +428,5 @@ while True:
 - 名字写错时，响应会带 `availableHosts` / `nodes` / `models` 等提示，直接改用。
 - 指代机器的参数用 `node`（exec / sftp / 会话与任务同一套词汇，缺省 `local`）；
   `host` 是旧名，仍接受，但请用 `node`。
-- **技能版本协商**：`deskport.py` 自带版本常量（装配技能包时由服务端盖成本次构建号），每个请求自动带上 `X-Deskport-Skill-Version`；每个智能体面响应都带回线上版本号，对不上时附 `X-Deskport-Skill-Stale: 1`——`driver.py` 每轮结束会提醒重拉 `skill.zip`，`deskport.py` 首次发现时在 stderr 打一条。版本跟着脚本走，你不需要手动配任何东西；不带版本头的更老客户端只会收到版本号、不会被打标（breaking change 仍靠 400 里的提示兜底）。
+- **技能版本协商**：`deskport.py` 自带版本常量（装配技能包时由服务端盖成「构建号 + 内容哈希」），每个请求自动带上 `X-Deskport-Skill-Version`；每个智能体面响应都带回线上版本号，对不上时附 `X-Deskport-Skill-Stale: 1`——`driver.py` 每轮结束会提醒重拉 `skill.zip`，`deskport.py` 首次发现时在 stderr 打一条。`GET /api/agent/skills` 还返回 `version/contentHash/changelog`。版本跟着技能内容走，你不需要手动配任何东西；不带版本头的更老客户端只会收到版本号、不会被打标（breaking change 仍靠 400 里的提示兜底）。
 - 如果你恰好是 Kimi Code，上面整包（`skill.zip`）解开就是标准技能目录，放进 `~/.kimi-code/skills/` 即可当技能用；它不是使用本手册的前提。

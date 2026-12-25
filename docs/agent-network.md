@@ -83,6 +83,9 @@ hub ──X-Deskport-Token──▶ 成员 Deskport ──X-Agent-Token──▶
 - **执行与监督**：hub 的 `FederationTaskClient` 向成员建任务时透传内部
   `node`，事件、结构化结果、权限、取消、关闭和续聊均镜像回 hub 任务卡；
   成员侧继续执行自己的并发上限，429 原文进入任务错误。
+- **能力矩阵**：`federation-agent` 支持 `task`（派任务）、`health`（健康/探测）与
+  `exec`（单发命令）；`sftp` 与 `kimi-sessions` 仍使用成员本机节点。Hub 对不支持的
+  动作返回 403/404，并带 `supportedActions` 与下一步提示，不静默回落到成员本机。
 - **单发 exec**：Hub 的 `POST /api/agent/ssh/exec` 收到
   `node:"XMU/codexmu"` 时转发到成员的
   `POST /api/agent/nodes/codexmu/exec`。成员精确查找自己的

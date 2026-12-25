@@ -6,7 +6,7 @@
 {{CWD_LINE}}
 
 ## 一、你不自己改代码，你派活
-1. 一切改动派给下属：`python deskport/deskport.py task "<规格>" --title "<≤24字>" --mode default`。
+1. 一切改动派给下属：`python deskport/deskport.py task "<规格>" --title "<主管建议≤24字；API上限40字>" --mode default`。
 2. 规格必须含：目标、写死的结果、2–3 个例子、边界、停下来问你的条件、交付要求。
 3. 边界里必须照抄：不用后台任务；服务器用 `nohup … &` 后台启动；import modules 的脚本先把
    APPDATA 指到临时目录；只按进程号结束自己启动的进程；需要问你时写在回复里并结束这一轮，不用提问工具。

@@ -14,7 +14,8 @@ import time
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import agent_api, events, leads_hosted, leads_inbox, leads_store, tasks_store
+from modules import (agent_api, agent_tokens, events, leads_hosted, leads_inbox,
+                     leads_store, tasks_store)
 
 blueprint = Blueprint('leads', __name__)
 
@@ -90,18 +91,6 @@ def _findToken(tokenId):
     tokens = config.getAgentTokens()
     entry = next((t for t in tokens if str(t.get('id') or '') == str(tokenId)),
                  None)
-    return tokens, entry
-
-
-def _findAgentToken(agent):
-    tokens = config.getAgentTokens()
-    agentId = str(agent.get('id') or '')
-    entry = next((t for t in tokens if agentId
-                  and str(t.get('id') or '') == agentId), None)
-    if entry is None:
-        name = str(agent.get('name') or '')
-        entry = next((t for t in tokens if name
-                      and str(t.get('name') or '') == name), None)
     return tokens, entry
 
 
@@ -378,7 +367,7 @@ def agentLeadRegister():
     if bound:
         lead = leads_store.get(bound)
         if lead is None:
-            tokens, entry = _findAgentToken(agent)
+            tokens, entry = agent_tokens.findAgentToken(agent)
             if entry is None:
                 return jsonify({'error': '令牌不存在: %s' %
                                 (agent.get('id') or agent.get('name'))}), 404

@@ -13,6 +13,7 @@ import re
 
 from flask import jsonify
 
+from modules import meta
 from modules.agent_api import requireAgentScope, blueprint
 
 
@@ -40,8 +41,16 @@ def agentSkillsList():
                 folder = os.path.dirname(skillFile)
                 extras = sorted(f for f in os.listdir(folder)
                                 if f != 'SKILL.md' and os.path.isfile(os.path.join(folder, f)))
+                from modules.agent_skill_files import (skillChangelog,
+                                                       skillContentHash,
+                                                       skillVersion)
+                contentHash = skillContentHash(name)
                 skills.append({'name': name, 'size': stat.st_size,
                                'mtime': int(stat.st_mtime), 'files': extras,
+                               'version': skillVersion(name),
+                               'build': meta.BUILD,
+                               'contentHash': contentHash,
+                               'changelog': skillChangelog(name),
                                'pack': '/api/agent/skills/%s/pack.zip' % name})
     return jsonify({'skills': skills})
 
@@ -62,6 +71,8 @@ def agentSkillGet(name):
                         if os.path.isdir(_skillsDir()) else []}), 404
     with open(skillFile, 'r', encoding='utf-8') as f:
         body = f.read()
-    resp = jsonify({'name': name, 'content': body})
+    from modules.agent_skill_files import skillVersion
+    resp = jsonify({'name': name, 'content': body, 'version': skillVersion(name)})
     resp.headers['X-Skill-Name'] = name
+    resp.headers['X-Skill-Version'] = skillVersion(name)
     return resp

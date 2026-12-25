@@ -86,7 +86,7 @@ def main(argv=None):
     p.add_argument("--verify", required=True, help="验收模型（必须与实施不同）")
     p.add_argument("--impl-effort", help="实施推理强度（off/low/medium/high/max，按模型支持）")
     p.add_argument("--verify-effort", help="验收推理强度（off/low/medium/high/max，按模型支持）")
-    p.add_argument("--title", help="标题（≤40 字，缺省取规格文件名）")
+    p.add_argument("--title", help="标题（API ≤40 字，主管建议 ≤24 字；缺省取规格文件名）")
     p.add_argument("--footprint", nargs="+", required=True, metavar="GLOB",
                    help="预计改动的文件/目录（glob，至少一项；用于防冲突调度）")
     p.add_argument("--force-parallel", action="store_true",

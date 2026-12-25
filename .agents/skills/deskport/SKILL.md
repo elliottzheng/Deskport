@@ -5,6 +5,10 @@ description: 通过 Deskport 智能体 API 操作已保存的远程主机和 Des
 
 # deskport
 
+## 更新
+
+- 2026-12-25：技能版本改为构建号+内容哈希；补充联邦节点能力矩阵、反馈自查与 wait 审批等待语义。
+
 通过 Deskport 的智能体 API 操作主机（SSH 主机 + Deskport 本机 `node:"local"`）、
 并把复杂任务委托给其他智能体。所有请求带 `X-Agent-Token` 头。
 
@@ -14,13 +18,13 @@ description: 通过 Deskport 智能体 API 操作已保存的远程主机和 Des
 - 技能版本: `{{VERSION}}`
 - 认证: `X-Agent-Token: <令牌>`；每个智能体应单独签发令牌（审计按令牌名留痕）
 - 主机: `GET /api/agent/hosts` 列出（SSH 主机 + 本机 `local`，本机带 os/defaultShell/shells）
-- 执行点: `GET /api/tasks/nodes` 列出（本机节点 `local`、远端节点如 `ai-xmyz`、联邦成员），每个带 `models`/`defaultModel`/`modelSelectable`（远端节点升级后自动上报）
+- 执行点: `GET /api/tasks/nodes` 列出（本机节点 `local`、远端节点如 `ai-xmyz`、联邦成员与 `成员/节点` 复合执行点），每个带 `models`/`defaultModel`/`modelSelectable`/`online`/`lastSeen`；`federation-agent` 支持派任务、健康探测与直接 exec，sftp/kimi-sessions 使用成员本机节点
 - 错误全是 JSON：404/405/500 带 `error`/`code`（500 另有 `requestId`）
 - **机器参数用 `node`**（exec/sftp/会话与任务同一套词汇，缺省 `local`）：`host` 是旧名，仍接受；两个都给且不同 → 400
 - **提反馈**：`POST /api/feedback`（令牌通道，实名留痕，详见专节）——撞见平台 bug 时用，别只在报告里带一句
 - **平级协调**：`deskport.py registry` 查谁在哪台节点；`deskport.py message --to <id|名字> "..."` 给另一个智能体发消息（同一端点 `GET /api/agent/registry` / `POST /api/agent/message`，占资源前先问，详见专节）
 - **派开发类活走工作项**：`deskport.py wi new …`（建 worktree→实施→验收→返工→集成全自动）；直接建任务只用于调查类
-- **技能版本**：`deskport.py` 自带版本常量（装配技能包时盖成本次构建号），每个请求自动带上；响应带回线上版本号，对不上时附 `X-Deskport-Skill-Stale: 1`——driver.py 每轮 DONE 行提醒重拉 skill.zip（旧脚本不用等撞上 400 才知道落后，你也无需手动配任何东西）
+- **技能版本**：`deskport.py` 自带版本常量（装配技能包时盖成「构建号 + 内容哈希」），每个请求自动带上；响应带回线上版本号，对不上时附 `X-Deskport-Skill-Stale: 1`——driver.py 每轮 DONE 行提醒重拉 skill.zip（旧脚本不用等撞上 400 才知道落后，你也无需手动配任何东西）
 
 ## 这个包里还有什么（一起拉）
 
@@ -175,6 +179,7 @@ GET /api/tasks/<id>/wait?after=<上次最大seq>&timeout=300   （默认300，�
 
 - `pending` 非空 = 等审批；`waiting/failed` = 本轮结束（`finalText` 全文）；
   超时 `running`——带 `lastSeq` 再调（断线续接只存 lastSeq，不丢不重）。
+- `after` 已覆盖当前 pending 时不会重复立即返回：wait 会阻塞到 pending 变化、任务结束或超时；超时仍返回当前 pending（`status=permission`）。
 - 派活/续聊/审批 POST 都支持 `"wait": <秒>`，发完直接阻塞返回。
 - 备用：SSE `events/stream?since=` 与轮询 `events?after=`。
 
@@ -320,7 +325,8 @@ POST /api/feedback
 - 截图可选：先 `POST /api/feedback/attachments`（multipart 字段 `file`，≤1MB，
   png/jpg/webp）拿 `file_id`，塞进信封的 `attachments: [{"file_id": "..."}]`。
 - 无频控（2026-11-30 撤销：原来的 5/分钟、20/天额度只会堵死真正提反馈的人）；幂等键重复返回首次结果 + `duplicate:true`。
-- 只能提：`GET/PATCH/DELETE` 是主人权限，智能体读了 401——处理进度问主控。
+- 自助查询：`GET /api/agent/feedback/<feedback_id>` 返回自己反馈的状态、说明、评论与 history；查别人的反馈 403。
+- 处理端检索/流转/删除仍是主人权限，智能体读了 401。
 
 ## 平级协调（占资源前先问，撞车时能问到人）
 

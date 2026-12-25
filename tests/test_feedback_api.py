@@ -23,6 +23,8 @@ from modules import feedback_views as views
 
 AGENT_TOKEN = 'fb-agent-' + 'b' * 20
 AGENT_HASH = hashlib.sha256(AGENT_TOKEN.encode()).hexdigest()
+AGENT_TOKEN2 = 'fb-agent-' + 'c' * 20
+AGENT_HASH2 = hashlib.sha256(AGENT_TOKEN2.encode()).hexdigest()
 
 
 PNG = base64.b64decode(
@@ -170,7 +172,8 @@ def bothEnv(tmp_path, monkeypatch):
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
     monkeypatch.setattr(configMod, 'getAgentTokens',
-                        lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH}])
+                        lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH},
+                                 {'id': 'a2', 'name': '另一智能体', 'tokenHash': AGENT_HASH2}])
     from app import create_app
     app, _sock = create_app(pluginRoots=[], pluginNavDir=str(tmp_path / 'nav'))
     owner = app.test_client()
@@ -306,7 +309,8 @@ def agentEnv(tmp_path, monkeypatch):
     (tmp_path / 'state').mkdir()
     monkeypatch.setattr(events, 'log', lambda *a, **k: None)
     monkeypatch.setattr(configMod, 'getAgentTokens',
-                        lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH}])
+                        lambda: [{'id': 'a1', 'name': '验收智能体', 'tokenHash': AGENT_HASH},
+                                 {'id': 'a2', 'name': '另一智能体', 'tokenHash': AGENT_HASH2}])
     from app import create_app
     app, _sock = create_app(pluginRoots=[], pluginNavDir=str(tmp_path / 'nav'))
     return SimpleNamespace(client=app.test_client())
@@ -359,3 +363,34 @@ def test_agent_token_cannot_reach_handler_endpoints(agentEnv):
                                  json={'status': 'processing'}).status_code == 401
     assert agentEnv.client.delete('/api/feedback/x',
                                   headers={'X-Agent-Token': AGENT_TOKEN}).status_code == 401
+
+
+def test_agent_feedback_self_service_detail(bothEnv):
+    created = bothEnv.agent.post(
+        '/api/feedback', headers={'X-Agent-Token': AGENT_TOKEN},
+        json=envelope(idempotency_key='agent-self-service')).get_json()
+    fid = created['feedback_id']
+    assert bothEnv.owner.patch('/api/feedback/%s/status' % fid,
+                               json={'status': 'acknowledged'}).status_code == 200
+    assert bothEnv.owner.patch('/api/feedback/%s/status' % fid,
+                               json={'status': 'processing', 'reason': '定位到原因'}).status_code == 200
+    assert bothEnv.owner.post('/api/feedback/%s/comments' % fid,
+                              json={'body': '主人评论：已复现，正在修'}).status_code == 200
+    resp = bothEnv.agent.get('/api/agent/feedback/' + fid,
+                             headers={'X-Agent-Token': AGENT_TOKEN})
+    assert resp.status_code == 200
+    item = resp.get_json()['feedback']
+    assert item['status'] == 'processing'
+    assert item['status_note'] == '定位到原因'
+    assert item['comments'][0]['body'] == '主人评论：已复现，正在修'
+    assert [h['to'] for h in item['history']] == ['submitted', 'acknowledged', 'processing']
+
+
+def test_agent_feedback_self_service_rejects_other_token(bothEnv):
+    fid = bothEnv.agent.post(
+        '/api/feedback', headers={'X-Agent-Token': AGENT_TOKEN},
+        json=envelope(idempotency_key='agent-private')).get_json()['feedback_id']
+    resp = bothEnv.agent.get('/api/agent/feedback/' + fid,
+                             headers={'X-Agent-Token': AGENT_TOKEN2})
+    assert resp.status_code == 403
+    assert '只能看自己的反馈' in resp.get_json()['error']

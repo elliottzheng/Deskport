@@ -45,9 +45,9 @@ VERSION_STAMPED = ('deskport.py',)
 
 
 def stampedTool(name, blob):
-    """工具字节的最终形态：deskport.py 的版本占位符盖成本次构建号，其余原样。"""
+    """工具字节的最终形态：deskport.py 的版本占位符盖成本次技能版本。"""
     if name in VERSION_STAMPED and VERSION_PLACEHOLDER.encode() in blob:
-        return blob.replace(VERSION_PLACEHOLDER.encode(), meta.BUILD.encode())
+        return blob.replace(VERSION_PLACEHOLDER.encode(), skillVersion('deskport').encode())
     return blob
 
 
@@ -69,6 +69,51 @@ def _skillFileEntries(skill):
             continue
         entries.append({'name': name, 'size': stat.st_size, 'mtime': int(stat.st_mtime)})
     return entries
+
+
+def skillContentHash(skill):
+    """技能源文件内容哈希；覆盖实际分发的手册与白名单附件。"""
+    root = os.path.join(_skillsDir(), skill)
+    digest = hashlib.sha256()
+    names = ['SKILL.md'] + [e['name'] for e in _skillFileEntries(skill)]
+    for name in names:
+        path = os.path.join(root, name)
+        try:
+            with open(path, 'rb') as f:
+                blob = f.read()
+        except OSError:
+            return ''
+        digest.update(name.encode('utf-8') + b'\0' + blob + b'\0')
+    return digest.hexdigest()
+
+
+def skillVersion(skill='deskport'):
+    """技能版本 = 构建号 + 内容哈希；改手册或附件即可被发现。"""
+    contentHash = skillContentHash(skill)
+    return '%s-%s' % (meta.BUILD, contentHash[:12]) if contentHash else meta.BUILD
+
+
+def skillChangelog(skill):
+    """取 SKILL.md 的「更新」一节作为清单中的 changelog 摘要。"""
+    path = os.path.join(_skillsDir(), skill, 'SKILL.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ''
+    active = False
+    summary = []
+    for line in lines:
+        if line.startswith('## '):
+            if active:
+                break
+            active = line[3:].strip() in ('更新', 'Changelog', 'changelog')
+            continue
+        if active and line.strip():
+            summary.append(line.strip())
+            if len(' '.join(summary)) >= 240:
+                break
+    return ' '.join(summary)[:240]
 
 
 @blueprint.route('/api/agent/skills/<skill>/<name>')
@@ -127,7 +172,7 @@ def renderedSkillManual(skill):
         return None
     with open(path, encoding='utf-8') as f:
         text = f.read()
-    return agent_handbook.render(text, agent_handbook.baseUrl(), meta.BUILD)
+    return agent_handbook.render(text, agent_handbook.baseUrl(), skillVersion(skill))
 
 
 def buildSkillZip(skill, manual=None):
@@ -183,4 +228,6 @@ def agentSkillPack(skill):
     resp = Response(blob, mimetype='application/zip')
     resp.headers['Content-Disposition'] = 'attachment; filename="%s-skill.zip"' % skill
     resp.headers['X-Skill-Files'] = str(count)   # 手册 + 附件 + 配置
+    resp.headers['X-Skill-Version'] = skillVersion(skill)
+    resp.headers['X-Skill-Content-Hash'] = skillContentHash(skill)
     return resp

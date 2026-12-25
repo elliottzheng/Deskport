@@ -442,7 +442,7 @@ def agentLocalExec():
             'reason': result['reason'], 'outTruncated': result['truncated'],
             'durationMs': result['durationMs'], 'timeoutSec': timeoutSec,
             'pid': result['pid'], 'shell': shell,
-            'cwd': normalizeLocalPath(cwd) if cwd else '', 'node': 'local', 'host': 'local'}
+            'cwd': normalizeLocalPath(cwd) if cwd else '', 'node': 'local', 'host': 'local', 'via': 'local', 'member': ''}
     if encoding == 'base64':
         body['outB64'] = base64.b64encode(result['out'][:MAX_OUTPUT_BYTES]).decode('ascii')
         body['errB64'] = base64.b64encode(result['err'][:MAX_OUTPUT_BYTES]).decode('ascii')

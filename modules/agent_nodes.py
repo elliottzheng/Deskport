@@ -20,8 +20,8 @@ import urllib.request
 from flask import Blueprint
 
 import config
-from modules import (agent_busy, federation_node_health, node_conn, node_path,
-                     task_engines, task_node, task_result)
+from modules import (agent_busy, agent_node_health, federation_node_health,
+                     node_conn, task_engines, task_node, task_result)
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 blueprint = Blueprint('agent_nodes', __name__)
@@ -97,7 +97,7 @@ def _refreshHealthModels(rounds=8, interval=5):
             except Exception:
                 continue
             if status == 200 and isinstance(data, dict):
-                result[node['name']] = node_path.platformEntry(data)
+                result[node['name']] = agent_node_health.seenEntry(data)
         memberOk = 0
         for member in members:
             try:
@@ -117,11 +117,11 @@ def _refreshHealthModels(rounds=8, interval=5):
                 localStatus, data = fetchLocalHealth(
                     member, _memberCall, timeout=timeout, listing=listing)
                 if localStatus == 200 and isinstance(data, dict):
-                    result[member['name']] = node_path.platformEntry(data)
+                    result[member['name']] = agent_node_health.seenEntry(data)
                     memberOk += 1
                 for info in memberAgentNodes(listing):
                     name = task_node.federationNodeName(member['name'], info['name'])
-                    result[name] = node_path.platformEntry(info)
+                    result[name] = agent_node_health.seenEntry(info)
             except Exception:
                 continue
         with _healthModelsLock:
@@ -161,7 +161,7 @@ def cacheNodeInfo(name, data):
         merged = dict(_healthModels.get('data') or {})
         previous = merged.get(wanted) or {}
         fields = data if isinstance(data, dict) else {}
-        entry = node_path.platformEntry(data)
+        entry = agent_node_health.seenEntry(data)
         for key in ('modelStatus', 'usableModels'):
             if key not in fields and key in previous:
                 entry[key] = previous[key]
@@ -171,17 +171,17 @@ def cacheNodeInfo(name, data):
 
 
 def nodeModelsFor(name, entry=None):
-    """执行点的模型清单：config 声明 → node /health 上报 →（仅本机）config.toml。"""
+    """执行点模型清单：显式白名单优先，否则用 /health 自动发现补齐。"""
     wanted = nodeCacheKey(name)
     if entry is None:
         entry = findNode(wanted) or findFederationMember(wanted) or {}
-    if entry.get('models') or entry.get('model'):
-        return list(entry.get('models') or []), str(entry.get('model') or '')
-    cached = _healthModelsCached().get(wanted, {})
-    if cached.get('models') or cached.get('default'):
-        return list(cached.get('models') or []), str(cached.get('default') or '')
-    return [], ''
+    return agent_node_health.resolveModels(entry, _healthModelsCached().get(wanted, {}))
 
+
+def nodeHealth(name):
+    lastSeen, online = agent_node_health.nodeHealth(
+        name, lambda key: _healthModelsCached().get(key, {}))
+    return lastSeen or None, online
 
 def nodeModelEffortsMap(name):
     return dict(_healthModelsCached().get(nodeCacheKey(name), {}).get('modelEfforts') or {})

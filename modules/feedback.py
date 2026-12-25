@@ -10,6 +10,7 @@
     GET    /api/feedback/mine                自己的反馈列表（含未读标记）
     POST   /api/feedback/mine/read           清未读
     GET    /api/feedback/<id>                详情（本人或处理者）
+    GET    /api/agent/feedback/<id>          智能体自查入口（仅本人）
     POST   /api/feedback/<id>/comments       评论（本人或处理者）
     POST   /api/feedback/<id>/confirm        提交者确认解决
     POST   /api/feedback/<id>/reopen         提交者不认账（带 reason）
@@ -185,6 +186,12 @@ def _attachmentOwned(fileId, who):
                 if isinstance(att, dict) and att.get('file_id') == fileId:
                     return True
     return False
+
+
+@blueprint.route('/api/agent/feedback/<feedbackId>', methods=['GET'])
+def agentFeedbackDetail(feedbackId):
+    """智能体自助查询：令牌只能读自己提交的反馈。"""
+    return detail(feedbackId)
 
 
 @blueprint.route('/api/feedback/<feedbackId>', methods=['GET'])

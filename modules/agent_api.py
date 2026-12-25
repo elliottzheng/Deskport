@@ -316,13 +316,13 @@ def _execScriptLocal(script, timeoutSec, cwd):
             pass
 
 
-def _execResponse(result, timeoutSec, encoding, node, started):
+def _execResponse(result, timeoutSec, encoding, node, started, via='', member=''):
     body = {'exit': result['exit'],
             'timedOut': result['timedOut'], 'reason': result['reason'],
             'outTruncated': result['truncated'],
             'durationMs': int((time.monotonic() - started) * 1000),
             'timeoutSec': timeoutSec, 'pid': result['pid'],
-            'node': node, 'host': node}
+            'node': node, 'host': node, 'via': via, 'member': member}
     if encoding == 'base64':
         body['outB64'] = base64.b64encode(result['out'][:MAX_OUTPUT_BYTES]).decode('ascii')
         body['errB64'] = base64.b64encode(result['err'][:MAX_OUTPUT_BYTES]).decode('ascii')
@@ -400,8 +400,8 @@ def agentExec():
         auditAgentAction(agent, 'agent.exec', hostName, 'fail', detail)
         return jsonify({'error': 'SSH 执行失败: %s' % e}), 502
     auditAgentAction(agent, 'agent.exec', hostName, result['reason'] or 'ok', detail)
-    return _execResponse(result, timeoutSec, encoding, hostName, started)
-
+    return _execResponse(result, timeoutSec, encoding, node, started,
+                         via='local' if local else 'ssh')
 
 def _execScriptOnHost(hostEntry, script, timeoutSec, cwd):
     from modules.agent_tunnel import execScriptOnHost

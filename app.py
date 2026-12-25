@@ -246,7 +246,8 @@ def skillVersionHeaders(resp):
     if not (path.startswith('/api/agent/') or path.startswith('/api/tasks')
             or path.startswith('/api/worklines') or path.startswith('/api/capability/')):
         return resp
-    current = metaModule.BUILD
+    from modules.agent_skill_files import skillVersion
+    current = skillVersion('deskport')
     resp.headers['X-Deskport-Skill-Version'] = current
     local = (request.headers.get('X-Deskport-Skill-Version') or '').strip()
     if local and local != current:

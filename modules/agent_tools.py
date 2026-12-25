@@ -108,5 +108,7 @@ def agentSkillZip():
     resp = Response(blob, mimetype='application/zip')
     resp.headers['Content-Disposition'] = 'attachment; filename="deskport-skill.zip"'
     resp.headers['X-Skill-Files'] = str(count)
+    resp.headers['X-Skill-Version'] = agent_skill_files.skillVersion(PUBLIC_SKILL)
+    resp.headers['X-Skill-Content-Hash'] = agent_skill_files.skillContentHash(PUBLIC_SKILL)
     resp.headers['Cache-Control'] = 'no-cache'
     return resp

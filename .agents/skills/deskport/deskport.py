@@ -38,7 +38,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-# 脚本自带版本：服务端装配技能包时把占位符盖成本次构建号——版本跟着脚本走，
+# 脚本自带版本：服务端装配技能包时把占位符盖成「构建号 + 内容哈希」——版本跟着脚本走，
 # 用户零手动（2026-11-14 用户提议的修正：不依赖任何人"遵守"配置，旧脚本
 # 自然带着旧版本，hub 比对后标记 stale 并提醒重拉）。见 app.skillVersionHeaders。
 SKILL_VERSION = '__SKILL_VERSION__'

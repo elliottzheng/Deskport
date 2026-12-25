@@ -126,27 +126,38 @@ def _waitSnapshot(task, after, ignorePending=None):
             'activity': task_activity.snapshot(task)}
 
 
+def _pendingSeq(task, requestId):
+    with store.repo.lock:
+        for event in reversed(task.get('events') or []):
+            if event.get('type') == 'permission_request' \
+                    and str(event.get('requestId') or '') == str(requestId or ''):
+                return int(event.get('seq') or 0)
+        return int(task.get('seq') or 0)
+
+
+def _pendingCovered(task, after, snap):
+    return bool(snap.get('pending')
+                and _pendingSeq(task, snap['pending'].get('requestId')) <= after)
+
+
 def _blockWait(task, after, timeout, ignorePendingRequestId=None):
-    """阻塞到「需要调用方决策」或回合结束；超时回当前态（queued/running
-    统一映射 running，调用方带新 after 再来）。ignorePendingRequestId：
-    刚被自己批掉的授权不算决策点（审批 wait 用）。"""
+    """阻塞到新决策点或回合结束；after 已覆盖的 pending 不重复立即返回。"""
     deadline = time.monotonic() + max(1, min(int(timeout or 300), 600))
     snap = _waitSnapshot(task, after, ignorePendingRequestId)
-    while not (snap['pending'] or snap['status'] in WAIT_ENDERS):
+    while True:
+        if snap['pending'] and not _pendingCovered(task, after, snap):
+            return snap
+        with store.repo.lock:
+            taskStatus = task.get('status') or 'queued'
+        if taskStatus in WAIT_ENDERS:
+            snap['status'] = taskStatus
+            return snap
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             if snap['status'] in ('queued', 'running'):
                 snap['status'] = 'running'
-            # 超时未等到结束点：游标停在调用方的 after，不推进展。快照的
-            # lastSeq 若已越过"终稿已落、状态仍 running"的隙（终稿→WAITING
-            # 有结构性间隙，2026-11-14 调查实测 P90 2.8s、最大 9.4s），下次
-            # wait 的 after 会跳过终稿 seq，_lastAssistantAfter 找不到
-            # assistant——主控拿到空 finalText 把健康任务当丢稿 close 掉
-            # （实测 b025c78c2f85；约 2% 轮次期望踩中）。事件不丢不重：
-            # 客户端带原 after 再来，窗口照旧重算
             snap['lastSeq'] = after
             return snap
         with store.repo.lock:
-            store.repo.evCond.wait(remaining)   # 放锁休眠，事件到达即醒
+            store.repo.evCond.wait(remaining)
         snap = _waitSnapshot(task, after, ignorePendingRequestId)
-    return snap

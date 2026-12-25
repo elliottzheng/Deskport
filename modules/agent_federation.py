@@ -31,6 +31,30 @@ CONNECT_TIMEOUT = 8
 BASE_READ_TIMEOUT = 8
 DEFAULT_EXEC_TIMEOUT = 30
 MAX_EXEC_TIMEOUT = 600
+MEMBER_ACTIONS = ['exec', 'sftp:list', 'sftp:get', 'kimi-sessions']
+AGENT_NODE_ACTIONS = ['task', 'health', 'exec']
+SUPPORTED_ACTIONS = MEMBER_ACTIONS
+
+
+def _memberContext(body, node, member, status=None, supported=None):
+    body = dict(body or {})
+    body.update({'node': node, 'host': node, 'via': 'federation',
+                 'member': member.get('name') or ''})
+    if status in (403, 404):
+        body['supportedActions'] = list(supported or MEMBER_ACTIONS)
+        body['hint'] = ('联邦成员智能体面只读：可用 exec、sftp:list、sftp:get、'
+                        'kimi-sessions；写操作请在成员机本机执行')
+    return body
+
+
+def _memberNodeError(node, action, status=404):
+    member = findMember(str(node or '').split('/', 1)[0])
+    if member is None or '/' not in str(node or ''):
+        return None
+    body = {'error': '联邦成员内 agent node %s 不支持 %s；请用成员本机节点或任务 API'
+                      % (node, action)}
+    return jsonify(_memberContext(body, node, member, status,
+                                  supported=AGENT_NODE_ACTIONS)), status
 
 
 def findMember(node):
@@ -65,7 +89,7 @@ def _redact(text, *tokens):
 
 
 def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
-           secrets=()):
+           secrets=(), node=''):
     """调成员端点并转述应答；返回 Flask 应答（调用方直接 return）。
 
     成员业务应答（含错误）原样转发；传输失败（不可达/超时）→ 502 + 原始
@@ -86,9 +110,9 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     except requests.RequestException as exc:
         detail = _redact(exc, *tokens)[:160]
         auditAgentAction(agent, action, member.get('name') or '', 'fail', detail)
-        return jsonify({'error': '联邦成员 %s 请求失败: %s'
-                               % (member.get('name') or '', detail),
-                        'member': member.get('name') or ''}), 502
+        body = {'error': '联邦成员 %s 请求失败: %s'
+                         % (member.get('name') or '', detail)}
+        return jsonify(_memberContext(body, node, member)), 502
     try:
         body = resp.json()
     except ValueError:
@@ -103,7 +127,7 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
                          ('HTTP %d %s' % (resp.status_code, detail))[:160])
     else:
         auditAgentAction(agent, action, member.get('name') or '', 'ok', '')
-    return jsonify(body), resp.status_code
+    return jsonify(_memberContext(body, node, member, resp.status_code)), resp.status_code
 
 
 def _localPayload():
@@ -133,7 +157,7 @@ def execViaMember(agent, node):
         path = '/api/agent/nodes/%s/exec' % quote(child, safe='')
         return _relay(agent, 'agent.exec', member, 'POST', path,
                       dict(request.get_json(silent=True) or {}),
-                      readTimeout=timeoutSec)
+                      readTimeout=timeoutSec, node=node)
     member = findMember(node)
     if member is None:
         return None
@@ -145,42 +169,45 @@ def execViaMember(agent, node):
         pass
     payload = _localPayload()
     response = _relay(agent, 'agent.exec', member, 'POST', '/api/agent/ssh/exec',
-                      payload, readTimeout=timeoutSec)
+                      payload, readTimeout=timeoutSec, node=node)
     if 'scriptB64' in payload and response[1] == 400:
         detail = str((response[0].get_json() or {}).get('error') or '')
         if '缺少 command' in detail:
-            return jsonify({'error': '联邦成员 %s 不支持脚本执行（scriptB64），'
-                                     '请升级成员或改用 SSH 主机'
-                                    % (member.get('name') or ''),
-                            'code': 'member_script_unsupported',
-                            'member': member.get('name') or ''}), 502
+            body = {'error': '联邦成员 %s 不支持脚本执行（scriptB64）；'
+                             '请升级成员或改用 SSH 主机'
+                             % (member.get('name') or ''),
+                    'code': 'member_script_unsupported'}
+            return jsonify(_memberContext(body, node, member)), 502
     return response
 
 
 def sftpViaMember(agent, node, op):
-    """sftp list/get 路由：node 是联邦成员 → 代理成员同名端点；否则 None。"""
+    """sftp list/get 路由：联邦成员代理同名端点，复合节点给可操作错误。"""
     member = findMember(node)
     if member is None:
-        return None
+        return _memberNodeError(node, 'sftp/' + op)
     return _relay(agent, 'agent.sftp.' + op, member, 'POST',
-                  '/api/agent/sftp/' + op, _localPayload())
+                  '/api/agent/sftp/' + op, _localPayload(), node=node)
 
 
 def denyWrite(node, op):
-    """写操作一期不代理：node 是成员 → 403 明确文案；否则 None（调用方走原 404）。"""
-    if findMember(node) is None:
-        return None
-    return jsonify({'error': '联邦成员智能体面一期只读：%s 不代理到联邦成员'
-                             '（写操作请到成员机本机执行）' % op}), 403
+    """写操作一期不代理：联邦成员与复合节点均返回明确能力边界。"""
+    member = findMember(node)
+    if member is None:
+        return _memberNodeError(node, op, status=403)
+    body = {'error': '联邦成员智能体面一期只读：%s 不代理到联邦成员'
+                     '（写操作请到成员机本机执行）' % op}
+    return jsonify(_memberContext(body, node, member, 403)), 403
 
 
 def sessionsViaMember(node, cwd, limit):
-    """kimi-sessions 路由：node 是联邦成员 → 代理成员的同名查询；否则 None。"""
+    """kimi-sessions 路由：联邦成员代理查询，复合节点给可操作错误。"""
     member = findMember(node)
     if member is None:
-        return None
+        return _memberNodeError(node, 'kimi-sessions')
     return _relay(None, 'agent.task.kimilist', member, 'GET',
-                  '/api/tasks/kimi-sessions?cwd=%s&limit=%d' % (quote(cwd), limit))
+                  '/api/tasks/kimi-sessions?cwd=%s&limit=%d' % (quote(cwd), limit),
+                  node=node)
 
 
 def proxyAgentNodeExec(name):

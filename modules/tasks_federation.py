@@ -29,23 +29,18 @@ blueprint = Blueprint('federation_tasks', __name__)
 
 @blueprint.route('/api/tasks/nodes')
 def nodesList():
-    from modules.agent_nodes import cacheNodeInfo, nodeModelEffortsMap, nodeModelsFor
+    from modules.agent_nodes import cacheNodeInfo, nodeHealth, nodeModelEffortsMap, nodeModelsFor
     # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
-
     def entry(name, via, kind, info=None, member=''):
-        if info is None:
-            models, defaultModel = nodeModelsFor(name)
-            plat = node_path.nodePlatform(name)
-            efforts = nodeModelEffortsMap(name)
-        else:
-            models = list(info.get('models') or [])
-            defaultModel = str(info.get('defaultModel') or '')
-            plat = node_path.platformEntry(info)
-            efforts = dict(info.get('modelEfforts') or {})
+        models, defaultModel = nodeModelsFor(name, info)
+        plat = (node_path.platformEntry(info) if info is not None else node_path.nodePlatform(name))
+        efforts = (dict(info.get('modelEfforts') or {}) if info is not None else nodeModelEffortsMap(name))
+        lastSeen, online = nodeHealth(name)
         item = {'name': name, 'via': via, 'kind': kind,
                 'models': models, 'defaultModel': defaultModel,
+                'online': online, 'lastSeen': lastSeen,
                 'modelSelectable': bool(models or defaultModel),
                 'modelEfforts': efforts,
                 'os': plat['os'], 'shells': plat['shells'],
@@ -57,7 +52,9 @@ def nodesList():
             item['hint'] = '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）'
         elif kind == 'federation-agent':
             item['member'] = member
-            item['hint'] = '联邦成员 %s 内的 agent node；任务、健康与探测经成员代理' % member
+            item['capabilities'] = ['task', 'health', 'exec']
+            item['hint'] = ('联邦成员 %s 内的 agent node；支持派任务、健康探测与直接 exec，'
+                            'sftp/kimi-sessions 请使用成员本机节点' % member)
         if withStatus:
             from modules.model_availability import nodeModelStatus
             item.update(nodeModelStatus(name))
@@ -68,21 +65,24 @@ def nodesList():
     local = config.getLocalAgentNode()
     entry(local['name'] if local is not None else 'local', '', 'local')
     for member in config.getRemotes():
-        entry(member['name'], 'federation', 'federation')
+        listing = {'nodes': []}
         try:
             status, listing = federation_node_health.fetchMemberNodes(
                 member, _memberCall, timeout=federation_node_health.MEMBER_NODES_TIMEOUT,
                 withStatus=withStatus)
         except Exception:
-            continue
+            status = 502
+        localInfo = federation_node_health.localNode(listing)
+        if localInfo is not None:
+            cacheNodeInfo(member['name'], localInfo)
+        entry(member['name'], 'federation', 'federation', localInfo)
         if status != 200:
             continue
         for info in federation_node_health.memberAgentNodes(listing):
             name = task_node.federationNodeName(member['name'], info['name'])
             cacheNodeInfo(name, info)
             entry(name, 'federation', 'federation-agent', info, member['name'])
-    return jsonify({'nodes': nodes,
-                    'modelProbeTimeoutSec': config.getModelProbeTimeoutSec()})
+    return jsonify({'nodes': nodes, 'modelProbeTimeoutSec': config.getModelProbeTimeoutSec()})
 
 
 @blueprint.route('/api/tasks/nodes/<path:name>/probe', methods=['POST'])

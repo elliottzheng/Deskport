@@ -1,18 +1,23 @@
 {
   "build": "",
-  "title": "sessiond front/broker 拆分",
+  "title": "主管恢复、联邦 exec 与反馈闭环修复",
   "urgency": "normal",
   "restart": "full",
-  "summary": "把 sessiond 拆成薄 front 与独立 session broker：ConPTY/SSH 会话、输出队列和回放缓冲由 broker 持有，front 只做认证和代理。上线后重启 web 或 sessiond front 不再中断终端/SSH 会话；首次切换会断开旧 front 持有的现有会话，需按维护窗口处理。broker 崩溃或整机重启仍会丢会话。",
+  "summary": "修复主管悬空绑定自助恢复（含无 id 老令牌），新增联邦成员内 agent node 的直接 exec 代理；统一执行点模型/在线字段与 exec 响应归属，补充智能体反馈自查、wait 审批空转修复、手册口径与技能内容哈希版本。上线需重启 Hub、XMU 成员与 codexmu agent node。",
   "changes": [
-    "新增 session_broker.py：local/ssh broker 持有 ConPTY、SSH channel、会话注册表与回放缓冲",
-    "sessiond.py 退化为 front：broker 发现、令牌认证、HTTP/WS 代理与健康检查",
-    "config.py/internal_api.py：broker 端口文件、独立令牌、健康检查与 WS URL",
-    "start-hidden.vbs、watchdog.py、deploy.ps1：broker 自启、独立故障恢复与上线顺序",
-    "新增 start-session-broker-local.vbs / start-session-broker-ssh.vbs",
-    "modules/fed_update.py：联邦更新包纳入 broker 入口与启动脚本",
-    "tests：front 代理、broker 发现/令牌、本地终端 front 重启存活回归",
-    "docs：更新 sessiond/deployment/architecture 与 front/broker 设计"
+    "主管悬空绑定时 GET 返回 danglingLead，POST 自动清理失效绑定并注册；兼容无 id 老令牌",
+    "agent node 新增令牌保护 /api/exec，成员新增节点 exec 代理，Hub 支持 成员/节点 复合执行点直接 exec",
+    "nodes 合并 /health 模型清单并返回 online/lastSeen；exec 保留请求 node 并返回 via/member",
+    "federation-agent 的 sftp/kimi-sessions 返回可操作 403/404 与 supportedActions",
+    "新增 GET /api/agent/feedback/<id>，智能体可查询自己的反馈状态、说明、评论与 history",
+    "/wait 在 after 已覆盖 pending 时阻塞到变化或超时，超时保留当前 pending",
+    "技能版本改为构建号+内容哈希，技能清单返回 version/contentHash/changelog",
+    "统一 title、mode、反馈频控与联邦能力矩阵文档"
   ],
-  "commits": []
+  "commits": [
+    "0e054c1",
+    "e4cdc66",
+    "b6b4b73",
+    "6ce0a26"
+  ]
 }

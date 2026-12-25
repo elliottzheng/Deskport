@@ -43,6 +43,19 @@ def _now():
     return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 
+def findAgentToken(agent):
+    """按鉴权身份找回配置条目；老令牌没有 id 时按 name 兜底。"""
+    tokens = config.getAgentTokens()
+    agentId = str(agent.get('id') or '')
+    entry = next((t for t in tokens if agentId
+                  and str(t.get('id') or '') == agentId), None)
+    if entry is None:
+        name = str(agent.get('name') or '')
+        entry = next((t for t in tokens if name
+                      and str(t.get('name') or '') == name), None)
+    return tokens, entry
+
+
 def _isFull(entry):
     """缺省/空 scopes = 全权（向后兼容）；显式含 'full' 同样全权。"""
     scopes = entry.get('scopes')

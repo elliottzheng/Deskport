@@ -15,7 +15,12 @@ def test_composite_exec_routes_to_member_node_proxy(env):
     resp = post(env.client, '/api/agent/ssh/exec',
                 {'node': 'XMU/codexmu', 'command': 'hostname',
                  'cwd': '/srv/codex', 'timeoutSec': 5})
-    assert resp.status_code == 200 and resp.get_json() == body
+    assert resp.status_code == 200
+    got = resp.get_json()
+    for key, value in body.items():
+        assert got[key] == value
+    assert got['node'] == got['host'] == 'XMU/codexmu'
+    assert got['via'] == 'federation' and got['member'] == 'XMU'
     call = env.stub.seen[0]
     assert call['url'] == 'http://10.0.0.9:6789/api/agent/nodes/codexmu/exec'
     assert call['json'] == {'node': 'XMU/codexmu', 'command': 'hostname',

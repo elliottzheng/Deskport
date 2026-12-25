@@ -495,7 +495,7 @@ def main(argv=None) -> int:
             target = rest[1] if len(rest) > 1 else "-"
             profile = rest[2] if len(rest) > 2 else profile
             text = run.msg.read_text(encoding="utf-8")
-            opts = {"policy": policy.serverPolicy() or None}
+            opts = {"mode": "default", "policy": policy.serverPolicy() or None}
             if run.title.exists():                     # 标题走 title 字段（不拼进提示词）
                 title = run.title.read_text(encoding="utf-8").strip()
                 if title:

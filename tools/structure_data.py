@@ -40,7 +40,7 @@ LEGACY = {
 }
 
 SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp', '.wt'}  # pytest basetemp：测试现造文件，非源码
-FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_node_deploy', 'agent_sftp', 'agent_sftp_write',
+FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_node_deploy', 'agent_node_health', 'agent_tokens', 'agent_sftp', 'agent_sftp_write',
             'agent_sessions', 'agent_share', 'agent_skill_files', 'agent_tunnel', 'command', 'command_view', 'control',
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',
             'files_federation', 'files_pins', 'files_transfer', 'lead_notices', 'leads_api', 'leads_announce', 'leads_escalation', 'leads_hosted', 'leads_inbox', 'leads_store',
@@ -61,6 +61,7 @@ ALLOWED_FEATURE_IMPORTS = {('aihandoff', 'files'), ('tasks', 'tasks_api'),
 ALLOWED_FEATURE_IMPORTS.update({
     # —— agent 家族（蓝图同源, app.py 显式登记; agent_api 是门面与守卫基座）——
     ('agent_local', 'agent_api'),    # 本机内置主机实现, 复用 agent_api 的令牌守卫/输出上限常量
+    ('agent_tokens', 'agent_api'),   # 令牌管理复用 scope 常量与 tokenHash
     ('agent_local', 'agent_sftp'),   # 本机文件读复用 agent_sftp 的错误码语义（mapSftpError 公开助手）
     ('agent_api', 'agent_local'),    # 反向仅请求期: agentExec 本地分支委托 agentLocalExec, 函数内延迟导入不成加载环
     ('agent_sftp', 'agent_api'),     # SFTP 路由复用守卫/主机解析
@@ -74,6 +75,7 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('agent_skill_files', 'agent_api'),    # 技能包附件路由复用守卫/蓝图
     ('agent_upload', 'agent_api'),         # 手机上传复用守卫/scope/蓝图
     ('agent_nodes', 'agent_tunnel'),  # 远端执行点经 HTTP 隧道访问（tunnelPort/dropTunnelsFor）
+    ('agent_nodes', 'agent_node_health'),  # 节点健康缓存时间戳与在线判定
     ('agent_node_deploy', 'agent_nodes'),  # 一键部署复用节点寻址与健康探测
     ('agent_api', 'agent_tunnel'),    # exec/script 共用 SSH 传输层；API 只负责校验/路由/响应
     ('agent_nodes', 'task_node'),     # task_node 是执行点(node/cwd)语义的唯一出处, 各特性只读消费
@@ -93,7 +95,7 @@ ALLOWED_FEATURE_IMPORTS.update({
     # 批次 F1 拆 feedback 家族：store=表原语/提交/pendingSummary；envelope=信封校验；status=状态机规则（纯）；rate=频控持久化；views=读路径；ops=写操作；feedback.py 聚合路由
     ('feedback', 'feedback_store'), ('feedback', 'feedback_envelope'), ('feedback', 'feedback_views'), ('feedback', 'feedback_ops'), ('feedback_store', 'feedback_status'), ('feedback_views', 'feedback_store'), ('feedback_ops', 'feedback_store'), ('feedback_ops', 'feedback_status'),
     # leads（批次 Q）主管家族 + leads_inbox（批次 P3 收件箱一体模块）: Q=leads_api→leads_store/agent_api/tasks_store、tasks_api→leads_store（建任务读主管记录）; P3=触发点在 runner/api 各一行（任务主链路→收件箱，方向单向），sweeper 唤醒调 deliverMessage（函数内延迟导入不成环），扫任务读 tasks_store、游标/记录读 leads_store，human 端点与绑任务在 leads_api 反向调 append/wakeNow
-    ('leads_api', 'leads_store'), ('leads_api', 'agent_api'), ('leads_api', 'tasks_store'), ('tasks_api', 'leads_store'), ('leads_inbox', 'tasks_api'), ('leads_inbox', 'tasks_store'), ('leads_inbox', 'leads_store'), ('tasks_runner', 'leads_inbox'), ('tasks_api', 'leads_inbox'), ('leads_api', 'leads_inbox'),
+    ('leads_api', 'leads_store'), ('leads_api', 'agent_api'), ('leads_api', 'agent_tokens'), ('leads_api', 'tasks_store'), ('tasks_api', 'leads_store'), ('leads_inbox', 'tasks_api'), ('leads_inbox', 'tasks_store'), ('leads_inbox', 'leads_store'), ('tasks_runner', 'leads_inbox'), ('tasks_api', 'leads_inbox'), ('leads_api', 'leads_inbox'),
     ('command_view', 'tasks_store'), ('command_view', 'leads_store'), ('command_view', 'leads_inbox'), ('command_view', 'workitem_store'), ('command_view', 'workitem_state'),  # 批次 U 指挥台：只读聚合三处现有存储，不改它们
     ('leads_announce', 'agent_api'), ('leads_announce', 'leads_inbox'), ('leads_announce', 'leads_store'),  # 批次 BD 系统公告：广播端点复用收件箱 append/wakeNow 与全权 scope 守卫，设置页读端点只读 leads_store/leads_inbox
     ('lead_notices', 'leads_inbox'), ('lead_notices', 'leads_store'), ('lead_notices', 'tasks_store'), ('leads_inbox', 'lead_notices'), ('tasks_runner', 'lead_notices'), ('task_health', 'tasks_store'), ('task_health', 'leads_inbox'), ('task_health', 'tasks_runner'), ('tasks_runner', 'tasks_api'),  # 批次 L：lead_notices=L1 超时提醒+L2 提问条目，task_health=L3 续接+L4 巡检（state_owner 归 INFRA）；tasks_runner→tasks_api 仅函数内延迟导入（answerPermission 复用 deliverMessage）
