@@ -316,6 +316,25 @@ def test_dangling_binding_self_recovers(env):
     assert 'token=T1' in cleared[0]['detail'] and 'reason=dangling' in cleared[0]['detail']
 
 
+def test_dangling_binding_self_recovers_legacy_token_without_id(env):
+    """老配置令牌没有 id 时按 name 找回条目，仍可自助恢复。"""
+    login(env.client)
+    tok = newToken(env, 'Legacy')
+    cfg = json.loads((env.tmp / 'config.json').read_text('utf-8'))
+    cfg['agentTokens'][0].pop('id', None)
+    cfg['agentTokens'][0]['lead'] = 'ld_deadbeef'
+    (env.tmp / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
+    configMod._cache.update(mtime=None, data=None)
+    resp = register(env, tok['token'], 'LegacyLead')
+    assert resp.status_code == 201
+    body = resp.get_json()
+    assert body['clearedDangling'] == 'ld_deadbeef'
+    assert body['lead']['name'] == 'LegacyLead'
+    stored = json.loads((env.tmp / 'config.json').read_text('utf-8'))
+    assert 'id' not in stored['agentTokens'][0]
+    assert stored['agentTokens'][0]['lead'] == body['lead']['id']
+
+
 def test_restricted_dangling_binding_still_denied(env):
     """受限令牌即使悬空也仍 403，不清理绑定、不写解绑审计。"""
     login(env.client)

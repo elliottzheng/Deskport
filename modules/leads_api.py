@@ -93,6 +93,18 @@ def _findToken(tokenId):
     return tokens, entry
 
 
+def _findAgentToken(agent):
+    tokens = config.getAgentTokens()
+    agentId = str(agent.get('id') or '')
+    entry = next((t for t in tokens if agentId
+                  and str(t.get('id') or '') == agentId), None)
+    if entry is None:
+        name = str(agent.get('name') or '')
+        entry = next((t for t in tokens if name
+                      and str(t.get('name') or '') == name), None)
+    return tokens, entry
+
+
 def _agentLeadBody(lead):
     """令牌通道视图：主管六字段（GET 自查与 POST 注册同一形状）。"""
     return {'id': lead.get('id') or '', 'name': lead.get('name') or '',
@@ -366,9 +378,10 @@ def agentLeadRegister():
     if bound:
         lead = leads_store.get(bound)
         if lead is None:
-            tokens, entry = _findToken(str(agent.get('id') or ''))
+            tokens, entry = _findAgentToken(agent)
             if entry is None:
-                return jsonify({'error': '令牌不存在: %s' % agent.get('id')}), 404
+                return jsonify({'error': '令牌不存在: %s' %
+                                (agent.get('id') or agent.get('name'))}), 404
             entry.pop('lead', None)
             config.setAgentTokens(tokens)
             events.log('lead.token.unbound', bound, 'ok',
