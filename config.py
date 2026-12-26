@@ -54,7 +54,9 @@ def getRemotes():
                     'filesWrite': item.get('files', False) is True and item.get('filesWrite', False) is True,
                     'models': models,
                     'model': str(item.get('model') or '').strip(),
-                    'maxRunning': _nodeMaxRunning(item.get('maxRunning'))})
+                    'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
+                    'transport': item.get('transport') or 'pull',
+                    'publicKey': str(item.get('publicKey') or '')})
     return out
 
 
@@ -221,7 +223,9 @@ def getAgentNodes():
                     'remote': str(item.get('remote') or '').strip(),
                     'models': _strList(item.get('models')),
                     'model': str(item.get('model') or '').strip(),
-                    'maxRunning': _nodeMaxRunning(item.get('maxRunning'))})
+                    'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
+                    'transport': item.get('transport') or 'pull',
+                    'publicKey': str(item.get('publicKey') or '')})
     return out
 
 
