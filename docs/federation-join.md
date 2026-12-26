@@ -66,5 +66,16 @@ hub 直接采用：`http://<remote_addr>:<成员自报端口>`。
   Hub 先下发一次性 challenge，成员 hello 全字段签名，验签后信封多路复用。
 - 成员侧 joinOut 缺省走 ws（不再要求本机联邦令牌），`transport:"pull"` 为旧路径。
 - 本机 identity 记 hubBase/memberId 后，启动时自动后台连 Hub（心跳/重连）。
-- 待办：task.create/exec.run 等成员侧 handler、P1 三处（票据绑定成员/畸形票据/单位元公钥）、
-  任务与 exec 按 transport 分发、灰度与手册更新。
+- 成员侧 handler 已接线：task.create（payload 白名单）/ exec.run（须 scope
+  exec=write），Hub 按 transport 分发（WS 成员走反向通道，pull 成员不变）。
+- 共享范围缺省保守：tasks=write、exec/files=none、terminal 关、update 开；
+  成员主人在本机 identity 的 scope 开启（如 exec=write），actor 档缺省
+  hub-owner/lead:*/agent-token:* 为 full-scope，未知 actor 拒绝。
+- 已登记公钥的成员换钥被拒（409），须主人删成员后重新加入，防邀请码劫持。
+- 全权主管令牌可调 `POST /api/agent/federation/invite` 发邀请码、
+  `POST /api/agent/federation/join-out` 触发本机加入、
+  `POST /api/agent/federation/update-all` 推送成员更新（主人不必手动）。
+- 成员客户端用 simple-websocket（正式依赖），跨 Windows/Linux/macOS；
+  exec 输出 UTF-8 优先、GBK 回退解码（Windows 中文不乱码）。
+- 2026-12-26 真机验证：XMU 以 WS 加入 Hub，exec 下发 scope 封顶 403、
+  开 exec=write 后 200 返回输出。

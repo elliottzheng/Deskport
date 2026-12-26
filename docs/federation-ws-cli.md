@@ -1,0 +1,27 @@
+# 联邦 WS 与 CLI（2026-12-26）
+
+## 联邦 WS 反向通道
+成员主动出站连 Hub `/api/federation/ws`，不需要入站可见性。
+鉴权：Hub 下发一次性 challenge（60 秒、用后即焚），成员 hello 全字段
+Ed25519 签名，Hub 用登记公钥验签；单位元/小阶公钥一律拒绝。
+信封多路复用：task.create / exec.run 下发，心跳 20 秒，断线指数退避重连。
+离线时 task.create 排队（TTL 10 分钟，上限 100 条，返回 202 offline_queued），
+exec 不排队。直连票据：外部主管凭 Hub 令牌换 1 天票据直连成员，
+有效档 = min(票据档, 成员 actor 档)，吊销经 WS 下发名单。
+
+共享范围（成员声明、双层复核）：缺省 tasks=write、exec/files=none、
+terminal 关、update 开。scope.update 只能收紧不能扩权。
+
+## CLI 登录链接
+`deskport login <url>`（必须传 URL）打印登录链接+4 位短码，主人在已登录
+浏览器核对短码确认，CLI 轮询换 token+主管+实例 ID（一次性码 5 分钟、
+用后即焚）。多 profile 按实例 ID 认领，`--profile` > `DESKPORT_PROFILE`
+> 默认，token 按实例隔离。客户端 `sdk/deskport_cli.py`（纯标准库，
+Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
+
+## 跨平台说明
+- 路径：成员 cwd 按成员机 OS 解释；Windows 收到 POSIX 路径且未带 node 时
+  接口明确报错不静默查本机。
+- 编码：exec 输出 UTF-8 严格解码失败回退 GB18030；命令传输 UTF-8。
+- 依赖：成员客户端只用正式依赖 simple-websocket，不依赖 dev 包。
+- 文件大小：全通道缺省不限（0=不限），显式配置才限。
