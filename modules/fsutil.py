@@ -68,3 +68,8 @@ def ensureParentDir(parent, mkdirs=False):
         return 404, {'error': '父目录不存在：%s' % parent,
                      'hint': '加 mkdirs:true 自动创建'}
     return None
+
+
+def decodeShellOut(raw):  # GBK 回退, 防中文乱码 (反馈 051e741f)
+    try: return raw.decode('utf-8')
+    except UnicodeDecodeError: return raw.decode('gb18030', 'replace')

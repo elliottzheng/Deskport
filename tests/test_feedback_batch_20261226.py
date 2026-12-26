@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """2026-12-26 Feedback 批次: exec 中文解码、502 拓扑脱敏。"""
-from modules.agent_local import _decodeOut
+from modules.fsutil import decodeShellOut as _decodeOut
 from modules.agent_federation import _redact
 
 
