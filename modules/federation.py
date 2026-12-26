@@ -22,7 +22,7 @@ import requests
 
 import config
 from modules import external_proxy as externalProxy
-from modules import federation_join
+from modules import federation_join, federation_ws
 
 _log = logging.getLogger('federation')
 
@@ -37,7 +37,7 @@ _started = False
 _appRef = None     # create_app 注入的 Flask 实例, 发现挂载用
 
 
-def bindApp(app):
+def bindApp(app, sock=None):
     """create_app 注入 Flask 实例, 并立即拉起联邦刷新线程。
 
     线程无条件启动 (无远端时空转, 每 5s 一次空循环, 开销可忽略):
@@ -46,6 +46,8 @@ def bindApp(app):
     global _appRef
     _appRef = app
     federation_join.register(app)   # 邀请接入的端点挂这里（app.py 存量超预算不能加行）
+    federation_ws.register(app, sock)  # WS 反向通道端点 /api/federation/ws
+    _startMemberClient()
     _ensureThread(force=True)
 
 
@@ -266,3 +268,28 @@ def fileMachines():
             out.append({'id': r['id'], 'name': r['name'],
                         'filesWrite': bool(r.get('filesWrite'))})
     return out
+
+
+_memberClientStarted = False
+
+
+def _startMemberClient():
+    """本机作为成员时 (identity 记了 hubBase/memberId) 后台连 Hub WS。"""
+    global _memberClientStarted
+    if _memberClientStarted:
+        return
+    _memberClientStarted = True
+    try:
+        from modules.federation_client import FederationClient
+        from modules.federation_ws import load_identity
+        ident = load_identity()
+        hub_base, member_id = ident.get('hubBase'), ident.get('memberId')
+        if not hub_base or not member_id:
+            return
+        client = FederationClient(hub_base, member_id,
+                                  ident.get('memberName') or member_id,
+                                  scope=ident.get('scope'))
+        threading.Thread(target=client.run_forever, daemon=True,
+                         name='federation-ws-client').start()
+    except Exception:  # noqa: BLE001 成员客户端起不来不拖垮主服务
+        _log.exception('联邦 WS 成员客户端启动失败')

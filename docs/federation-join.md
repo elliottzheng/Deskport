@@ -58,3 +58,13 @@ hub 直接采用：`http://<remote_addr>:<成员自报端口>`。
 `tests/test_federation_join.py`：邀请码生命周期与一次性、坏码/过期/载荷校验、
 探测失败不销毁邀请码与不兜底、已注册成员保策略刷新、探测的 401/不可达区分、
 敲门限速、成员侧转述与令牌前置校验。
+
+## WS 传输加入（2026-12-26 接线）
+- 成员敲门可带 `transport:"ws"` + `publicKey`（Ed25519, b64u）：Hub 不做回连探测，
+  把公钥与 transport 登记进 remotes[]，回 `hubPublic` 供成员钉扎。
+- 成员随后主动连 `GET /api/federation/ws`（免 Cookie，hello 帧签名鉴权）：
+  Hub 先下发一次性 challenge，成员 hello 全字段签名，验签后信封多路复用。
+- 成员侧 joinOut 缺省走 ws（不再要求本机联邦令牌），`transport:"pull"` 为旧路径。
+- 本机 identity 记 hubBase/memberId 后，启动时自动后台连 Hub（心跳/重连）。
+- 待办：task.create/exec.run 等成员侧 handler、P1 三处（票据绑定成员/畸形票据/单位元公钥）、
+  任务与 exec 按 transport 分发、灰度与手册更新。

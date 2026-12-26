@@ -376,3 +376,86 @@ class HubRegistry:
                 conn.send({'type': 'revoke.update', 'payload': snap})
             except Exception:
                 pass
+
+
+# ---------------------------------------------------------------- WS 端点接线
+_registry = None
+_registry_lock = threading.Lock()
+
+
+def _members_public(member_id):
+    """Hub 登记的成员公钥: remotes[] 条目 publicKey (b64u)。"""
+    for remote in config.getRemotes():
+        if remote.get('id') == member_id and remote.get('publicKey'):
+            try:
+                return fc.b64u_decode(str(remote['publicKey']))
+            except (ValueError, TypeError):
+                return None
+    return None
+
+
+def registry():
+    global _registry
+    with _registry_lock:
+        if _registry is None:
+            _registry = HubRegistry(_members_public)
+        return _registry
+
+
+def ws_status():
+    reg = registry()
+    now = time.time()
+    return [{'id': c.member_id, 'name': c.name,
+             'online': now - c.last_seen <= OFFLINE_AFTER_SEC,
+             'lastSeen': int(c.last_seen), 'scope': c.scope}
+            for c in list(reg.connections.values())]
+
+
+def register(app, sock):
+    """挂载 /api/federation/ws: 先下发一次性 challenge, 成员回 hello 验签,
+    之后信封帧双向多路复用。鉴权全在 hello 签名, 无 Cookie/token。"""
+    if sock is None:
+        return
+
+    def ws_federation(ws):
+        reg = registry()
+        send_lock = threading.Lock()
+
+        def send(frame):
+            with send_lock:
+                ws.send(json.dumps(frame, ensure_ascii=False))
+
+        try:
+            send({'type': 'challenge',
+                  'payload': {'challenge': reg.issue_challenge(),
+                              'protocol': PROTOCOL_VERSION}})
+            raw = ws.receive(timeout=30)
+            if not raw:
+                return
+            frame = json.loads(raw)
+            if frame.get('type') != 'hello':
+                send({'type': 'error', 'payload': {'error': '首帧须为 hello'}})
+                return
+            conn, why = reg.handle_hello(frame, send)
+            if conn is None:
+                events.log('federation.ws', '', 'deny', why, '')
+                send({'type': 'error', 'payload': {'error': why}})
+                return
+            events.log('federation.ws', conn.member_id, 'ok', '成员 WS 已连接', '')
+            while True:
+                raw = ws.receive()
+                if raw is None:
+                    break
+                try:
+                    reg.handle_frame(conn, json.loads(raw))
+                except (ValueError, TypeError):
+                    send({'type': 'error', 'payload': {'error': '帧不是合法 JSON'}})
+        except Exception as exc:  # noqa: BLE001 连接层异常只记日志
+            events.log('federation.ws', '', 'warn', 'WS 连接结束: %s' % exc, '')
+        finally:
+            with reg._lock:
+                for mid, conn in list(reg.connections.items()):
+                    if conn.send is send:
+                        conn.last_seen = 0
+
+    sock.route('/api/federation/ws')(ws_federation)

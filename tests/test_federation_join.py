@@ -212,10 +212,31 @@ def test_join_out_relays_and_requires_token(ownerClient, env, monkeypatch):
 def test_join_out_requires_local_token_and_valid_input(ownerClient, env,
                                                        monkeypatch):
     monkeypatch.setattr(config, 'getFederationToken', lambda: '')
+    # pull 传输仍要求本机联邦令牌; 缺省 ws 传输靠公钥, 不要求令牌
     r = ownerClient.post('/api/settings/federation/join', json={
-        'hub': 'http://hub:8000', 'code': 'c', 'id': 'win4710', 'name': 'n'})
+        'hub': 'http://hub:8000', 'code': 'c', 'id': 'win4710', 'name': 'n',
+        'transport': 'pull'})
     assert r.status_code == 400 and '本机联邦令牌' in r.get_json()['error']
     monkeypatch.setattr(config, 'getFederationToken', lambda: 'tok-member-12345')
     r = ownerClient.post('/api/settings/federation/join', json={
         'hub': 'ftp://nope', 'code': 'c', 'id': 'win4710', 'name': 'n'})
     assert r.status_code == 400 and 'http' in r.get_json()['error']
+
+
+def test_join_ws_transport_registers_public_key_no_probe(anonClient, env):
+    """WS 成员敲门: 不探测回连, 登记公钥+transport, 回 hubPublic 供钉扎。"""
+    from modules import federation_crypto as fc
+    writeInvite(env['state'])
+    _seed, public = fc.generate_keypair()
+    r = knock(anonClient, transport='ws', publicKey=fc.b64u(public),
+              token='', port=0)
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert body['transport'] == 'ws' and body['hubPublic']
+    joined = [x for x in env['store'] if x['id'] == 'win4710'][0]
+    assert joined['transport'] == 'ws'
+    assert joined['publicKey'] == fc.b64u(public)
+    # 公钥格式不对拒绝, 且不销毁邀请码可重试
+    writeInvite(env['state'])
+    r = knock(anonClient, transport='ws', publicKey='bad', token='', port=0)
+    assert r.status_code == 400 and '公钥' in r.get_json()['error']

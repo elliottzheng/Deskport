@@ -303,7 +303,7 @@ def _registerModules(app, sock, pluginRoots=None, pluginNavDir=None):
     externalProxyModule.register(app, config.getExternalApps())
 
     # 联邦: 刷新线程据此把远端广播、且 remotes[].apps 白名单允许的应用挂进来
-    federationModule.bindApp(app)
+    federationModule.bindApp(app, sock)
 
     # 主管收件箱: sweeper 据此唤醒托管主管（合并窗口内的未投递条目）并发无动静提示
     leadsInboxModule.bindApp(app)

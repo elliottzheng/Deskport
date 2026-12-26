@@ -30,7 +30,7 @@ import requests
 from flask import jsonify, request
 
 import config
-from modules import events
+from modules import events, federation_crypto as fc, federation_ws
 
 INVITE_TTL_SEC = 30 * 60
 MAX_REMOTES = 20                    # 与 settings.py 的远端上限一致
@@ -161,14 +161,24 @@ def join():
         return jsonify({'error': '机器 id 需为 1-20 位小写字母/数字/-/_'}), 400
     if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
         return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
-    if not TOKEN_RE.match(token):
+    transport = 'ws' if data.get('transport') == 'ws' else 'pull'
+    public_key = str(data.get('publicKey') or '')
+    if transport == 'ws':
+        # WS 成员主动出站连 Hub, 不需要入站可见性/回连探测; 信任锚是
+        # 邀请码 + 敲门时登记的 Ed25519 公钥, 之后 hello 验签。
+        try:
+            if len(fc.b64u_decode(public_key)) != 32:
+                raise ValueError
+        except (ValueError, TypeError):
+            return jsonify({'error': 'WS 成员须提交 32 字节 Ed25519 公钥 (publicKey, b64u)'}), 400
+    elif not TOKEN_RE.match(token):
         return jsonify({'error': '联邦令牌缺失或格式不对（成员先在自己的设置页设令牌）'}), 400
-    if not 0 < port < 65536:
+    if transport == 'pull' and not 0 < port < 65536:
         return jsonify({'error': '端口不合法'}), 400
     host = '[%s]' % addr if ':' in addr else addr
-    base = 'http://%s:%d' % (host, port)
+    base = 'http://%s:%d' % (host, port) if port else ''
 
-    probeError = _probe(base, token)
+    probeError = None if transport == 'ws' else _probe(base, token)
     if probeError:
         _recordFail(addr)
         events.log('federation.join', addr, 'fail', probeError, addr)
@@ -183,11 +193,15 @@ def join():
             entry['base'] = base
             entry['name'] = name
             entry['token'] = token
+            entry['transport'] = transport
+            if public_key:
+                entry['publicKey'] = public_key
         else:
             if len(remotes) >= MAX_REMOTES:
                 return jsonify({'error': 'hub 成员已满（%d 台），请先删一台再接入'
                                          % MAX_REMOTES}), 400
             entry = {'id': mid, 'name': name, 'base': base, 'token': token,
+                     'transport': transport, 'publicKey': public_key,
                      'terminal': True, 'apps': [], 'files': False,
                      'filesWrite': False, 'models': [], 'model': '',
                      'maxRunning': None}
@@ -198,8 +212,11 @@ def join():
     events.log('federation.join', name, 'ok',
                'id=%s base=%s updated=%d' % (mid, base, updated), addr)
     return jsonify({'ok': True, 'id': mid, 'base': base, 'updated': updated,
+                    'transport': transport,
+                    'hubPublic': fc.b64u(federation_ws.hub_public()),
                     'strategy': strategy,
-                    'note': '已加入。缺省只接终端；文件/外部应用由 hub 主人在设置页开启'})
+                    'note': '已加入。WS 成员随后主动连 /api/federation/ws；'
+                            '缺省只接终端，文件/外部应用由 hub 主人在设置页开启'})
 
 
 def invite():
@@ -241,7 +258,8 @@ def joinOut():
     if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
         return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
     token = config.getFederationToken()
-    if not TOKEN_RE.match(token):
+    transport = 'pull' if data.get('transport') == 'pull' else 'ws'
+    if transport == 'pull' and not TOKEN_RE.match(token):
         return jsonify({'error': '先在本页设置本机联邦令牌，再加入联邦'}), 400
     port = config.getPort()
     if request.host and request.host.rpartition(':')[2].isdigit():
@@ -249,7 +267,9 @@ def joinOut():
     try:
         resp = _directSession().post(hub + '/api/federation/join',
                                      json={'code': code, 'id': mid, 'name': name,
-                                           'token': token, 'port': port},
+                                           'token': token, 'port': port,
+                                           'transport': transport,
+                                           'publicKey': federation_ws.load_identity()['public']},
                                      timeout=15)
         body = resp.json() if resp.headers.get('Content-Type', '').startswith(
             'application/json') else {}
@@ -258,6 +278,12 @@ def joinOut():
                    request.remote_addr or '')
         return jsonify({'error': '敲门失败（hub 不可达）: %s' % exc}), 502
     ok = resp.status_code < 300 and bool(body.get('ok'))
+    if ok and body.get('hubPublic'):
+        from modules.federation_client import pin_hub_public
+        pin_hub_public(body['hubPublic'], mid)
+        ident = federation_ws.load_identity()
+        ident.update({'hubBase': hub, 'memberName': name})
+        federation_ws.save_identity(ident)
     events.log('federation.join', name or mid, 'ok' if ok else str(resp.status_code),
                '敲门 %s → %s' % (hub, body.get('base') or body.get('error') or ''),
                request.remote_addr or '')
