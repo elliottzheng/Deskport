@@ -10,8 +10,8 @@ from urllib.parse import quote
 from flask import g, request, session, redirect, jsonify
 
 import config
-from modules import events
-from modules import leads_store
+from modules import events, leads_store
+from modules.client_ip import clientIp
 
 LOGIN_MAX_ATTEMPTS = 5
 LOGIN_WINDOW_SECONDS = 60
@@ -59,18 +59,18 @@ def isAuthenticated():
     return bool(session.get('authenticated'))
 
 
-def isRateLimited(clientIp):
+def isRateLimited(client_ip):
     now = time.time()
     with loginAttemptsLock:
-        attempts = [t for t in loginAttempts.get(clientIp, [])
+        attempts = [t for t in loginAttempts.get(client_ip, [])
                     if now - t < LOGIN_WINDOW_SECONDS]
-        loginAttempts[clientIp] = attempts
+        loginAttempts[client_ip] = attempts
         return len(attempts) >= LOGIN_MAX_ATTEMPTS
 
 
-def recordLoginFailure(clientIp):
+def recordLoginFailure(client_ip):
     with loginAttemptsLock:
-        loginAttempts.setdefault(clientIp, []).append(time.time())
+        loginAttempts.setdefault(client_ip, []).append(time.time())
 
 
 def safeNextTarget(nextTarget):
@@ -165,20 +165,20 @@ def register(app):
 
         errorMessage = None
         if request.method == 'POST':
-            clientIp = request.remote_addr or 'unknown'
-            if isRateLimited(clientIp):
+            clientIpAddr = clientIp(request)   # 反代后真实 IP 限速
+            if isRateLimited(clientIpAddr):
                 errorMessage = '尝试次数过多, 请稍后再试'
-                events.log('auth.login', clientIp, 'locked', 'rate limited', clientIp)
+                events.log('auth.login', clientIpAddr, 'locked', 'rate limited', clientIpAddr)
             else:
                 password = request.form.get('password') or ''
                 expect = config.getPassword()
                 if expect and hmac.compare_digest(expect.encode(), password.encode()):
                     session.clear()
                     session['authenticated'] = True
-                    events.log('auth.login', clientIp, 'ok', '', clientIp)
+                    events.log('auth.login', clientIpAddr, 'ok', '', clientIpAddr)
                     return redirect(nextTarget)
-                recordLoginFailure(clientIp)
-                events.log('auth.login', clientIp, 'fail', 'bad password', clientIp)
+                recordLoginFailure(clientIpAddr)
+                events.log('auth.login', clientIpAddr, 'fail', 'bad password', clientIpAddr)
                 errorMessage = '密码错误'
 
         return renderLoginPage(errorMessage, nextTarget)

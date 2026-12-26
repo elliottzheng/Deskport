@@ -356,7 +356,8 @@ def apply_bundle(zpath, form, want='', got='', remote_addr='', from_name=''):
             'helperPid': proc.pid}, 202
 
 def receive_offer(payload, hub_base):
-    """WS update.offer: 成员出站拉包 (一次性下载令牌在签名帧内), 校验后
+    """WS update.offer: 成员出站拉包 (下载令牌在签名帧内, 断流同令牌
+    宽限期内重试), 校验后
     复用 apply_bundle 落盘/缓应用。返回 dict 给 Hub 回报。"""
     if not enabled():
         return {'accepted': False, 'code': 403,
@@ -367,24 +368,15 @@ def receive_offer(payload, hub_base):
     if not hub_base or not path.startswith('/api/federation/update/bundle'):
         return {'accepted': False, 'code': 400, 'error': 'downloadPath 无效'}
     zpath = os.path.join(updDir(), 'incoming.zip')
-    try:
-        with requests.get(hub_base.rstrip('/') + path, stream=True,
-                          headers={'X-Deskport-Download-Token':
-                                   str(payload.get('downloadToken') or '')},
-                          timeout=(10, 300)) as r:
-            if r.status_code != 200:
-                return {'accepted': False, 'code': r.status_code,
-                        'error': '拉包失败 HTTP %d' % r.status_code}
-            size = 0
-            with open(zpath, 'wb') as f:
-                for chunk in r.iter_content(256 * 1024):
-                    size += len(chunk)
-                    if size > MAX_BUNDLE_MB * MB:
-                        return {'accepted': False, 'code': 413,
-                                'error': '包超过 %dMB' % MAX_BUNDLE_MB}
-                    f.write(chunk)
-    except requests.RequestException as exc:
-        return {'accepted': False, 'code': 502, 'error': '拉包失败: %s' % exc}
+    from modules import fed_download
+    from modules.federation_ws import load_identity
+    ok, code, error = fed_download.fetch_bundle(
+        hub_base.rstrip('/') + path,
+        str(payload.get('downloadToken') or ''), zpath,
+        MAX_BUNDLE_MB * MB, member_id=load_identity().get('memberId') or '',
+        sha256=str(payload.get('sha256') or ''))
+    if not ok:
+        return {'accepted': False, 'code': code, 'error': error}
     got = sha256File(zpath)
     body, code = apply_bundle(zpath, payload, payload.get('sha256') or '',
                               got, '', 'hub-ws')

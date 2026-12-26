@@ -16,6 +16,11 @@ exec 不排队。队列落盘 Hub stateDir（federation-offline-queue.json）：
 
 共享范围（成员声明、双层复核）：缺省 tasks=write、exec/files=none、
 terminal 关、update 开。scope.update 只能收紧不能扩权。
+观测上报：成员 hello.report 带 summary（构建/服务/磁盘/在跑任务）与
+nodes（本机 local/agent 执行点），之后每 3 个心跳发 nodes.report 周期帧
+刷新；Hub 清洗封顶后缓存，机群页与 /api/tasks/nodes 消费缓存（健康现查
+走 task.call 通道），WS 成员不再走 HTTP 探测。旧成员不发则回落通道现查；
+summary/nodes 在既有 report 字段内，签名材料不变、旧 Hub 忽略未知键。
 
 ## CLI 登录链接
 `deskport login <url>`（必须传 URL）打印登录链接+4 位短码，主人在已登录
@@ -42,7 +47,7 @@ feedback <text>|--get <id>、sftp-list/get/put、
 call METHOD PATH [JSON]、federation invite|join-out|update-all|update-status。
 
 ## 协议级三项（2026-12-26）
-- WS 反向更新：update-all 对 WS 成员下发签名帧 update.offer（build/codeRev/sha256/一次性下载令牌），成员出站拉包校验后复用缓应用落盘并回报；纯 WS 成员可被推更新。
+- WS 反向更新：update-all 对 WS 成员下发签名帧 update.offer（build/codeRev/sha256/下载令牌：绑定成员、首次兑换后 180 秒宽限、最多兑换 3 次、原过期为硬上限，断流可同令牌短时重拉），成员出站拉包校验后复用缓应用落盘并回报；纯 WS 成员可被推更新。
 - 直连验票：成员 API 接受 `X-Deskport-Ticket` 头，钉扎 Hub 公钥验签+member 绑定+iss/exp+吊销，effectiveTier=min(票据档,actor 档)，read 只读、write/full 可 exec/task。
 - 任务 API 走 WS：FederationTaskClient 对 ws 成员把任务 REST 封进 task.call 帧，事件镜像/审批/续聊/取消/关闭语义一致，纯 NAT 成员可当完整任务节点。
 

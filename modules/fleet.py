@@ -137,6 +137,7 @@ def _transport(remote):
 def _machineRow(remote, entry, now):
     row = {'id': remote['id'], 'name': remote.get('name') or remote['id'],
            'base': remote.get('base') or '', 'token': bool(remote.get('token')),
+           'files': remote.get('files') is True,
            'transport': _transport(remote)}
     entry = entry or {}
     lastSeen = entry.get('lastSeen') or 0
@@ -177,7 +178,12 @@ def poll(force=False):
                     wsMap = {}
             st = wsMap.get(mid) or {}
             if st.get('online'):
-                entry.update(ok=True, fails=0, error='', latencyMs=0, summary={},
+                # summary 消费 WS 上报缓存 (hello/nodes.report); 旧成员
+                # 未上报则保留上次已知, 不再硬编码 {}
+                summary = st.get('summary') or entry.get('summary') or {}
+                entry.update(ok=True, fails=0, error='', latencyMs=0,
+                             summary=summary,
+                             build=summary.get('build') or '',
                              lastSeen=st.get('lastSeen') or now,
                              scope=st.get('scope') or {})
             else:
@@ -220,30 +226,33 @@ def machines():
     now = time.time()
     rows = [{
         'id': '', 'name': config.getBrandName() or 'hub', 'base': 'local',
-        'transport': 'local',
+        'transport': 'local', 'files': True,
         'ok': True, 'self': True, 'build': meta.BUILD,
         'summary': summary(), 'error': '', 'latencyMs': 0,
         'ageSeconds': 0, 'fails': 0, 'alert': False,
     }]
     remotes = [r for r in (federation.remotes() or [])[:MAX_MACHINES]
                if str(r.get('id') or '')]
-    wsNames = {str(r.get('name') or r['id']).strip().lower()
-               for r in remotes if _transport(r) == 'ws'}
+    # pull legacy 只合并进同名且唯一的 WS 行; 同名两台 WS 按 id 各自
+    # 成行不误合并, pull 归属不明时也独立成行 (不吞任何一台)
+    wsCount = {}
+    for r in remotes:
+        if _transport(r) == 'ws':
+            key = str(r.get('name') or r['id']).strip().lower()
+            wsCount[key] = wsCount.get(key, 0) + 1
+    mergeNames = {name for name, count in wsCount.items() if count == 1}
     merged = {}
-    seenWs = set()
     for remote in remotes:
         name = str(remote.get('name') or remote['id']).strip().lower()
-        if name in wsNames and (_transport(remote) != 'ws' or name in seenWs):
+        if name in mergeNames and _transport(remote) != 'ws':
             legacy = {'id': remote['id'], 'transport': _transport(remote),
                       'base': remote.get('base') or '',
                       'ok': bool((entries.get(remote['id']) or {}).get('ok'))}
             merged.setdefault(name, []).append(legacy)
             continue
-        if name in wsNames:
-            seenWs.add(name)
         row = _machineRow(remote, entries.get(remote['id']), now)
         rows.append(row)
-        if name in wsNames:
+        if name in mergeNames:
             merged.setdefault(name, [])
             row['_mergeName'] = name
     for row in rows:

@@ -7,7 +7,6 @@
 """
 import hashlib
 import json
-import secrets
 import logging
 import os
 import threading
@@ -20,8 +19,8 @@ from flask import Blueprint, jsonify, request
 
 import config
 import modules.meta as meta
-from modules import (events, fed_update_board, fed_update_push,
-                     federation, update_notes)
+from modules import (events, fed_download, fed_update_board,
+                     fed_update_push, federation, update_notes)
 
 _log = logging.getLogger('fed-update')
 blueprint = Blueprint('fed_update', __name__)
@@ -40,7 +39,7 @@ SKIP_DIRS = {'__pycache__', '.venv', '.git', '.wt', '.run', '.tmp', 'logs',
 SKIP_FILES = {'config.json', '.agent-token', '.deploy-version'}
 SKIP_SUFFIX = ('.log', '.pyc', '.part')
 _pushLock = threading.Lock()
-_downloadTokens = {}   # token -> (member_id, path, expire) WS 拉包一次性令牌
+_downloadTokens = fed_download.TOKENS   # WS 拉包令牌 (宽限/次数见 fed_download)
 _pushing = set()
 codeRevOf = meta.codeRevOf
 compareVersions = meta.compareVersions
@@ -338,10 +337,8 @@ def _pushRemoteWs(remote, path, build, sha, upd):
     if not _beginPush(remote['id']):
         return {'error': '成员 %s 已在推送中' % remote['name'],
                 'status': 'pushing'}, 409
-    token = secrets.token_urlsafe(24)
+    token = fed_download.issue(remote['id'], path)
     try:
-        with _pushLock:
-            _downloadTokens[token] = (remote['id'], path, time.time() + 600)
         result = registry().call(remote['id'], 'update.offer', {
             'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
             'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
@@ -353,8 +350,7 @@ def _pushRemoteWs(remote, path, build, sha, upd):
             'downloadToken': token}, actor='hub-owner',
             capability='update', need='read', timeout=330)
     finally:
-        with _pushLock:
-            _downloadTokens.pop(token, None)
+        fed_download.revoke(token)   # 推送窗口结束即吊销, 宽限不外延
         _endPush(remote['id'])
     if not isinstance(result, dict) or result.get('error') == '成员离线':
         return {'code': 'offline', 'error': '成员离线'}, 502
@@ -368,14 +364,15 @@ def _pushRemoteWs(remote, path, build, sha, upd):
 
 @blueprint.route('/api/federation/update/bundle', methods=['GET'])
 def bundleDownload():
-    """WS 成员拉包: 一次性令牌 (签名帧内下发) 校验, 用后即焚。"""
+    """WS 成员拉包: 令牌 (签名帧内下发) 校验; 同成员宽限期内可短时
+    重试 (次数封顶), 过期/超次/串成员 403 (fed_download.redeem)。"""
     from flask import send_file
-    token = request.headers.get('X-Deskport-Download-Token') or ''
-    with _pushLock:
-        entry = _downloadTokens.pop(token, None)
-    if not entry or entry[2] < time.time() or not os.path.isfile(entry[1]):
+    path = fed_download.redeem(
+        request.headers.get('X-Deskport-Download-Token') or '',
+        request.headers.get('X-Deskport-Member') or '')
+    if not path or not os.path.isfile(path):
         return jsonify({'error': '下载令牌无效或已过期'}), 403
-    return send_file(entry[1], mimetype='application/zip',
+    return send_file(path, mimetype='application/zip',
                      download_name='bundle.zip')
 
 def _repushOnOnline(conn, report):

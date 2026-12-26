@@ -17,6 +17,7 @@
   "brandName": "Deskport",
   "taskMaxRunning": 8,
   "trustProxyProto": false,
+  "trustedProxies": [],
   "lanAddress": "",
   "externalApps": {},
   "agentTokens": [],

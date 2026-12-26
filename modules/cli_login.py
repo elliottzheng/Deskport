@@ -16,6 +16,7 @@ from flask import Blueprint, jsonify, request, session
 import config
 from modules import events, leads_store
 from modules.agent_api import tokenHash
+from modules.client_ip import clientIp
 
 blueprint = Blueprint('cli_login', __name__)
 _lock = threading.Lock()
@@ -110,7 +111,7 @@ def _prune(data):
 def login_start():
     data = request.get_json(force=True, silent=True) or {}
     name = str(data.get('name') or 'cli-agent').strip()[:40] or 'cli-agent'
-    ip = request.remote_addr or 'unknown'
+    ip = clientIp(request)   # 反代后真实 IP 限速/待确认上限
     if _startRateLimited(ip):
         events.log('cli.login', name, 'locked', 'start rate limited', ip)
         return jsonify({'error': '尝试次数过多, 请稍后再试'}), 429
@@ -127,7 +128,7 @@ def login_start():
                               'expiresAt': time.time() + TTL_SEC,
                               'from': ip}
         _save(store)
-    events.log('cli.login', name, 'ok', '登录链接已生成', request.remote_addr)
+    events.log('cli.login', name, 'ok', '登录链接已生成', ip)
     return jsonify({'code': code, 'shortCode': short,
                     'loginPath': '/cli/login?code=' + code,
                     'expiresInSec': TTL_SEC})

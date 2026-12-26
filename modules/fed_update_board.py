@@ -104,10 +104,8 @@ def wsMemberInfo(remote):
         status = {'state': 'pending', 'build': info['build'],
                   'step': '已连接'}
     info['status'] = status
-    nodes = (conn.report.get('nodes.report') if conn else None)
-    if isinstance(nodes, dict):
-        nodes = nodes.get('nodes')
-    info['nodes'] = nodes if isinstance(nodes, list) else []
+    from modules import federation_report
+    info['nodes'] = federation_report.report_of(conn)['nodes'] if conn else []
     return info, ('' if online else 'WS 成员离线（上线自动补推）')
 
 

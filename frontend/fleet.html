@@ -51,7 +51,7 @@
                     <span v-if="scopeText(m)">{{ scopeText(m) }}</span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok && m.transport !== 'ws'">
+                <div class="fleet-row" v-if="m.ok && (m.summary.build || m.transport !== 'ws')">
                     <span class="fleet-label">构建</span>
                     <code>{{ m.summary.build || '未知' }}</code>
                     <em :class="{ 'fleet-stale': m.summary.build !== hubBuild }"
@@ -67,7 +67,7 @@
                     </span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok && m.transport !== 'ws'">
+                <div class="fleet-row" v-if="m.ok && (m.summary.disk || m.transport !== 'ws')">
                     <span class="fleet-label">磁盘</span>
                     <span>{{ freeText(m) }}</span>
                     <span class="fleet-sep">·</span>
@@ -86,7 +86,7 @@
                     <span v-if="m.legacy && m.legacy.length">· 旧 pull 条目 {{ m.legacy.map(x => x.id).join(', ') }} 已合并</span>
                 </div>
 
-                <div class="fleet-actions">
+                <div class="fleet-actions" v-if="canBrowseFiles(m)">
                     <a class="btn btn-ghost" :href="'/files?machine=' + encodeURIComponent(m.id) + '&path=/'">浏览文件</a>
                 </div>
             </div>

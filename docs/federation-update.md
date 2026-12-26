@@ -54,8 +54,13 @@
    `modules/`；
 4. 把 manifest 的 `build` / `commit` / `dirty` 写成 JSON 格式的 `.deploy-version`
    （`/api/version` 的构建号与代码版本来源；该文件本身不进包）；
-5. 重启，按顺序：**watchdog 活着**（30s 轮询会拉起 web）→ 杀掉旧 web 等它拉起；
-   否则调 `start-hidden.vbs`；两者都没有 → 只落盘，状态写「请手动重启」；
+5. 重启（tools/fed_restart.py）：Windows 按原路径 **watchdog 活着**
+   （30s 轮询会拉起 web）→ 杀掉旧 web 等它拉起，否则调 `start-hidden.vbs`；
+   Linux 优先 systemd（从旧进程 cgroup 识别 unit，user/system 分档
+   `systemctl restart`），macOS 优先 launchd（LaunchAgents plist 指向本
+   安装目录则 `launchctl kickstart -k`），其余 POSIX 用 setsid/nohup 语义
+   自拉起旧进程原命令；都失败 → 只落盘，状态写「请手动重启」。回滚复用
+   首次捕获的重启计划（同一 unit/label/自拉 pid），不与新进程抢端口；
 6. 健康检查 `http://127.0.0.1:<port>/api/auth/status`，150s 没回来 →
    **还原备份 + 再重启一次**，状态 `rolled-back`。
 
@@ -170,4 +175,4 @@ summary 分类含 done/applying/pending/deferred/offline/failed/skipped/unknown�
 - **不做定时拉取**：`updateSource` 目前只是手动/中枢触发的来源；定时自检
   （每 N 小时比对构建号）是下一批。
 - 回滚只回滚「包里出现的文件」，升级时新增文件不回滚（留着不影响旧版运行）。
-- 成员没有 watchdog 也没有 `start-*.vbs` 时不会重启，只落盘并写明原因。
+- 成员所有重启方式都失败时不会重启，只落盘并写明原因。

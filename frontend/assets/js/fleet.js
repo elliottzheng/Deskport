@@ -66,6 +66,11 @@ createApp({
             }
             return parts.length ? ('共享 ' + parts.join(' ')) : '';
         },
+        canBrowseFiles(m) {
+            // WS 成员无文件浏览通道 (file.* handler 未开放), files=false
+            // 的 pull 成员也没开: 两种都不显示「浏览文件」误导入口
+            return !!m.files && m.transport !== 'ws';
+        },
         freeText(m) {
             const disk = (m.summary || {}).disk || {};
             if (!disk.totalBytes) { return '未知'; }

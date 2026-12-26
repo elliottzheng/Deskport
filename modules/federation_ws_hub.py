@@ -7,7 +7,7 @@ import threading
 import time
 
 import config
-from modules import events, federation_crypto as fc
+from modules import events, federation_crypto as fc, federation_report
 from modules.federation_queue import OfflineQueue
 from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
                                    issue_direct_ticket,
@@ -100,7 +100,9 @@ class HubRegistry:
         self._flush_queue(conn)
         report = payload.get('report') if isinstance(
             payload.get('report'), dict) else {}
-        conn.report['hello'] = report
+        # 观测部分清洗封顶后缓存 (旧成员不发 summary/nodes 则为空)
+        cleaned = federation_report.clean_report(report)
+        conn.report['hello'] = dict(report, **cleaned)
         for callback in list(self.on_connect):
             try:
                 callback(conn, report)
@@ -174,7 +176,9 @@ class HubRegistry:
                                              normalize_scope(frame.get('payload')))
                 self._queue.remember_scope(conn.member_id, conn.scope)
             else:
-                conn.report[ftype] = frame.get('payload')
+                conn.report[ftype] = federation_report.clean_report(
+                    frame.get('payload')) if ftype == 'nodes.report' \
+                    else frame.get('payload')
         elif frame.get('replyTo') in conn.pending or any(
                 f.get('id') == frame.get('replyTo') for _e, f in conn.queue):
             # 先查在线 pending (热路径不碰离线队列落盘, 二次复审#3);
@@ -314,12 +318,7 @@ def registry():
 
 
 def ws_status():
-    reg = registry()
-    now = time.time()
-    return [{'id': c.member_id, 'name': c.name,
-             'online': now - c.last_seen <= OFFLINE_AFTER_SEC,
-             'lastSeen': int(c.last_seen), 'scope': c.scope}
-            for c in list(reg.connections.values())]
+    return federation_report.ws_status_rows(registry().connections.values())
 
 
 def register(app, sock):

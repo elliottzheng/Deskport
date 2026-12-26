@@ -24,13 +24,16 @@ import sys
 import time
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fed_restart as _fed_restart   # 同目录拆分; 启动即导入, 覆盖不影响
+
 MB = 1024 * 1024
 STAGING_KEEP = 2
 # 永远不覆盖的本地文件: 配置与运行期状态属于这台机器
 PROTECTED = {'config.json', '.agent-token', '.deploy-version',
             '.deploy-version.local'}
 HEALTH_TIMEOUT = 150          # 秒: watchdog 30s 轮询 + 启动时间
-PORT_RELEASE_TIMEOUT = 40
+PORT_RELEASE_TIMEOUT = _fed_restart.PORT_RELEASE_TIMEOUT
 
 
 def now():
@@ -190,22 +193,6 @@ def applyBundle(zpath, root, staging):
     return written
 
 
-def portGone(healthUrl):
-    """健康端点连不上 = 旧进程确实走了。"""
-    import urllib.error
-    import urllib.request
-    for _ in range(PORT_RELEASE_TIMEOUT * 2):
-        try:
-            with urllib.request.urlopen(healthUrl, timeout=1) as r:
-                r.read(1)
-        except urllib.error.HTTPError:
-            return True          # 端口在、回错也算活着的是别人; 保守返回 True
-        except Exception:
-            return True
-        time.sleep(0.5)
-    return False
-
-
 def healthy(healthUrl, deadline):
     import urllib.request
     while time.time() < deadline:
@@ -219,60 +206,20 @@ def healthy(healthUrl, deadline):
     return False
 
 
-def killPid(pid):
-    try:
-        import psutil
-        p = psutil.Process(pid)
-        p.terminate()
-        try:
-            p.wait(timeout=15)
-        except psutil.TimeoutExpired:
-            p.kill()
-        return True
-    except Exception:
-        return False
-
-
-def watchdogAlive(root):
-    """只看**这个安装目录**的 watchdog：本机还跑着别的实例时，把它们的看门狗
-    当成本机的会等到天荒地老（它拉的是别的目录、别的端口）。"""
-    root = os.path.normcase(os.path.abspath(root))
-    try:
-        import psutil
-        for p in psutil.process_iter(['cmdline', 'cwd']):
-            cmd = ' '.join(p.info.get('cmdline') or [])
-            if 'watchdog.py' not in cmd:
-                continue
-            cwd = p.info.get('cwd') or ''
-            if cwd and os.path.normcase(os.path.abspath(cwd)) == root:
-                return True
-    except Exception:
-        pass
-    return False
-
-
-def launch(root):
-    vbs = os.path.join(root, 'start-hidden.vbs')
-    if not os.path.isfile(vbs):
-        return False
-    try:
-        subprocess.Popen(['wscript.exe', vbs], cwd=root,
-                         creationflags=0x00000008 | 0x00000200)   # DETACHED | NEW_GROUP
-        return True
-    except OSError:
-        return False
+# 重启实现拆到 fed_restart (systemd/launchd/nohup); 这里再导出保接缝
+portGone = _fed_restart.portGone
+killPid = _fed_restart.killPid
+watchdogAlive = _fed_restart.watchdogAlive
+launch = _fed_restart.launch
+launchPosix = None      # 测试接缝: None 用 fed_restart.launchPosix
 
 
 def restart(args, root):
-    if args.kill_pid:
-        killPid(args.kill_pid)
-        portGone(args.health_url)
-    if watchdogAlive(root):
-        # watchdog 自己会在 30s 内拉起 web; 这里只等
-        return 'watchdog'
-    if launch(root):
-        return 'vbs'
-    return ''
+    from types import SimpleNamespace
+    hooks = SimpleNamespace(killPid=killPid, portGone=portGone,
+                            watchdogAlive=watchdogAlive, launch=launch,
+                            launchPosix=launchPosix)
+    return _fed_restart.restart(args, root, hooks)
 
 
 def main(argv=None):
@@ -342,7 +289,7 @@ def main(argv=None):
     how = restart(args, root)
     if not how:
         log(status, state='applied', build=args.build, step='restart',
-            message='已落盘但找不到重启方式（无 watchdog、无 start-hidden.vbs），请手动重启',
+            message='已落盘但找不到重启方式（无 watchdog/systemd/launchd 且自拉起失败），请手动重启',
             files=len(written))
         return 0
     ok = healthy(args.health_url, time.time() + HEALTH_TIMEOUT)

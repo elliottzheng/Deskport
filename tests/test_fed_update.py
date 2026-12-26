@@ -201,7 +201,7 @@ def test_apply_health_path_reads_args_correctly(tree, tmp_path, monkeypatch):
     """
     mod = loadApply(monkeypatch)
     monkeypatch.setattr(mod, 'watchdogAlive', lambda root: False)
-    monkeypatch.setattr(mod, 'launch', lambda root: False)
+    monkeypatch.setattr(mod, 'launch', lambda root: False); monkeypatch.setattr(mod, 'launchPosix', lambda *a: False)
     monkeypatch.setattr(mod, 'portGone', lambda url: True)
     monkeypatch.setattr(mod, 'killPid', lambda pid: True)
     path, build, _sha = fed_update.buildBundle(force=True)

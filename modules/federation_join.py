@@ -31,6 +31,7 @@ from flask import jsonify, request
 
 import config
 from modules import events, federation_crypto as fc, federation_ws
+from modules.client_ip import clientIp
 
 INVITE_TTL_SEC = 30 * 60
 MAX_REMOTES = 20                    # 与 settings.py 的远端上限一致
@@ -135,18 +136,21 @@ def join():
     addr = request.remote_addr or ''
     if not addr:
         return jsonify({'error': '无法识别来源地址'}), 400
-    if _rateLimited(addr):
+    # 限速按真实客户端 IP (反代头受信任才解析); addr 仍是连接来源,
+    # pull 成员 base/回连探测必须用它, 不能用 XFF 的公网地址
+    rate_key = clientIp(request)
+    if _rateLimited(rate_key):
         return jsonify({'error': '尝试次数过多，请稍后再试'}), 429
 
     code = str(data.get('code') or '')
     with _lock:
         inv = _loadInvite()
     if not inv or not code or not hmac.compare_digest(str(inv.get('code') or ''), code):
-        _recordFail(addr)
+        _recordFail(rate_key)
         events.log('federation.join', addr, 'fail', '邀请码无效', addr)
         return jsonify({'error': '邀请码无效'}), 403
     if time.time() > float(inv.get('expiresAt') or 0):
-        _recordFail(addr)
+        _recordFail(rate_key)
         events.log('federation.join', addr, 'fail', '邀请码已过期', addr)
         return jsonify({'error': '邀请码已过期，请 hub 主人重新生成'}), 400
 
@@ -180,7 +184,7 @@ def join():
 
     probeError = None if transport == 'ws' else _probe(base, token)
     if probeError:
-        _recordFail(addr)
+        _recordFail(rate_key)
         events.log('federation.join', addr, 'fail', probeError, addr)
         return jsonify({'error': probeError}), 502
 

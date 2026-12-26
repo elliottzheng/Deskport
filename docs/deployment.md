@@ -41,6 +41,7 @@ copy config.example.json config.json    # 填写密码
 | `aiCommand` | 自动 | 终端里启动的 AI CLI；空 = 探测 `omp` / `kimi`，都无则 `pwsh.exe` |
 | `decisionApiKey` | 空 | SiliconFlow Key；空则使用本地词面匹配 |
 | `pinnedApps` | `[]` | 控制台固定应用：开始菜单名或 `.exe/.lnk` 路径 |
+| `trustedProxies` | `[]` | 受信任反代来源 IP/CIDR 列表；缺省不信任 `X-Forwarded-For`。部署在反代/隧道后（如 cloudflared 本机转发填 `["127.0.0.1", "::1"]`）时，网页登录/CLI 登录/联邦敲门限速按 XFF 真实客户端 IP 计（从链尾跳过受信任跳，防链头伪造） |
 | `sessiondUrl` / `sshSessiondUrl` | `http://127.0.0.1:6791` / `6792` | sessiond front 地址。front 只做代理，实际 ConPTY/SSH 会话在独立 broker 中；**没有退回 web 进程内的兜底**。front/broker 不在时终端接口 503，由 watchdog 拉起 |
 
 改密细节：

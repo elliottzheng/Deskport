@@ -206,6 +206,12 @@ def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIME
     return member, info, None, 200
 
 def _memberCall(member, method, path, payload=None, timeout=20):
+    """成员调用分发: WS 走上报缓存/task.call 通道, pull 走 HTTP。"""
+    return federation_node_health.memberCall(
+        member, method, path, payload, timeout, http_call=_httpMemberCall)
+
+
+def _httpMemberCall(member, method, path, payload=None, timeout=20):
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8') \
         if payload is not None else None
     req = urllib.request.Request(member['base'] + path, data=data,
@@ -261,23 +267,10 @@ class FederationTaskClient:
 
     def _call(self, method, path, payload=None, timeout=20):
         member = self._member()
+        # WS 通道等待下限 30s (任务 REST 封 task.call 帧); pull 按原超时
         if member.get('transport') == 'ws':
-            return self._callWs(member, method, path, payload, timeout)
+            timeout = max(timeout, 30)
         return _memberCall(member, method, path, payload, timeout)
-
-    def _callWs(self, member, method, path, payload, timeout):
-        """纯 NAT 成员: 任务 REST 封进 task.call 帧经 registry 下发,
-        事件镜像/审批/续聊语义与 HTTP 路径一致。"""
-        from modules.federation_ws import registry
-        result = registry().call(
-            member['id'], 'task.call',
-            {'method': method, 'path': path, 'body': payload},
-            actor='hub-owner', capability='tasks',
-            need='read' if str(method).upper() == 'GET' else 'write',
-            timeout=max(timeout, 30))
-        if not isinstance(result, dict) or 'status' not in result:
-            return 502, {'error': (result or {}).get('error') or 'WS 成员无响应'}
-        return int(result['status']), result.get('body') or {}
 
     def start(self, session_id=None):
         if session_id:

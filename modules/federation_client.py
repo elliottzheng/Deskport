@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import config
-from modules import events, federation_crypto as fc
+from modules import events, federation_crypto as fc, federation_report
 from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
                                    hello_signed_bytes,
                                    RevocationStore, check_command,
@@ -58,7 +58,7 @@ def _health_report():
 
 class FederationClient:
     def __init__(self, hub_base, member_id, name, scope=None, handlers=None,
-                 connect=None, pinned_public=None):
+                 connect=None, pinned_public=None, report_provider=None):
         self.hub_base = hub_base.rstrip('/')
         self.member_id = member_id
         self.name = name
@@ -77,6 +77,19 @@ class FederationClient:
         self.heartbeat_sec = HEARTBEAT_SEC
         self.pong_timeout_sec = PONG_TIMEOUT_SEC
         self._ping_sent_at = 0.0    # 最近 ping 发出时刻 (0=无待回 pong)
+        # 观测上报 (summary+nodes): hello 首份 + 每 report_every 个
+        # 心跳周期帧 nodes.report 刷新; provider 可注入 (测试)
+        self._report_provider = report_provider or \
+            federation_report.collect_report
+        self.report_every = 3
+        self._heartbeat_ticks = 0
+
+    def _observation(self):
+        try:
+            report = self._report_provider(self.scope)
+        except Exception:   # 观测采集失败不拦握手/心跳
+            return {}
+        return report if isinstance(report, dict) else {}
 
     # ------------------------------------------------------------ 握手
     def hello_frame(self, challenge=''):
@@ -84,7 +97,9 @@ class FederationClient:
         payload = {'protocol': PROTOCOL_VERSION, 'memberId': self.member_id,
                    'name': self.name, 'challenge': challenge,
                    'ts': int(time.time()), 'scope': self.scope,
-                   'report': _health_report()}
+                   # summary/nodes 在既有 report 内: 签名材料兼容旧成员/
+                   # 旧 Hub (report 已纳入签名, 未知键忽略)
+                   'report': dict(_health_report(), **self._observation())}
         payload['signature'] = fc.b64u(fc.sign(
             fc.b64u_decode(ident['seed']), hello_signed_bytes(payload)))
         return {'id': 'hello-' + secrets.token_hex(4), 'type': 'hello',
@@ -270,6 +285,21 @@ class FederationClient:
                     self._ping_sent_at = time.time()
             except Exception:
                 return
+            self._heartbeat_ticks += 1
+            if self._heartbeat_ticks % max(1, self.report_every) == 0:
+                # 周期观测帧: 采集可能慢 (服务探测), 独立线程不堵心跳
+                threading.Thread(target=self._send_report, args=(ws,),
+                                 daemon=True).start()
+
+    def _send_report(self, ws):
+        report = self._observation()
+        if not report or self._ws is not ws:
+            return
+        try:
+            self._send({'id': 'report-' + secrets.token_hex(4),
+                        'type': 'nodes.report', 'payload': report}, ws)
+        except Exception:
+            pass    # 连接已断: 下次 hello 带首份, 不必重试
 
     def stop(self):
         self._stop.set()
