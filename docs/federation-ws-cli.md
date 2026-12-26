@@ -27,16 +27,23 @@ Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
 - 文件大小：全通道缺省不限（0=不限），显式配置才限。
 
 
-注：update-all 暂只支持 pull 成员；WS 成员会被明确跳过（code=ws_unsupported），反向通道更新未实现。Hub 下行帧全部签名，成员用钉扎公钥验签。
+Hub 下行帧全部签名，成员用钉扎公钥验签。
 
 CLI 全覆盖子命令：login/profile/nodes/status/hosts/lead/registry、
 exec/task/task-list/task-status/task-wait/task-message/task-close/
 task-permission（--allow-once/--deny）、inbox/inbox-ack、
 wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
 feedback <text>|--get <id>、sftp-list/get/put、
-call METHOD PATH [JSON]、federation invite|join-out|update-all。
+call METHOD PATH [JSON]、federation invite|join-out|update-all|update-status。
 
 ## 协议级三项（2026-12-26）
 - WS 反向更新：update-all 对 WS 成员下发签名帧 update.offer（build/codeRev/sha256/一次性下载令牌），成员出站拉包校验后复用缓应用落盘并回报；纯 WS 成员可被推更新。
 - 直连验票：成员 API 接受 `X-Deskport-Ticket` 头，钉扎 Hub 公钥验签+member 绑定+iss/exp+吊销，effectiveTier=min(票据档,actor 档)，read 只读、write/full 可 exec/task。
 - 任务 API 走 WS：FederationTaskClient 对 ws 成员把任务 REST 封进 task.call 帧，事件镜像/审批/续聊/取消/关闭语义一致，纯 NAT 成员可当完整任务节点。
+
+## 更新推送可靠性（2026-12-26）
+- 推送状态落盘：每成员目标 build/当前 build/state（pending/applying/done/failed/offline）/deferred/attempts/失败原因/时间存 Hub `stateDir/fed-update/push-status.json`；`GET /api/agent/federation/update-status`（全权主管）或 `deskport federation update-status` 可查，pull 成员查询时顺带 info 对账。
+- 失败重试：可重试失败（408/429/5xx/推送异常）退避重试至多 3 次（间隔 5/15/45 秒，`DESKPORT_UPDATE_RETRY_DELAYS` 可覆盖）；离线与永久错误（403 未开启等）不重试。
+- 离线补推：WS 成员离线记 offline+目标 build，上线 hello 时若目标仍是 Hub 当前 build 且未生效，后台自动补推（缓应用 deferred 不重推）。
+- 健康确认：成员 hello 带签名健康回报（build/codeRev/fed_apply 状态）；done 只认回报 build==目标，rolled-back/failed 对账为 failed 并记原因。成员侧 fed_apply 应用前备份、重启后健康探测、失败自动回滚旧包并落盘 health/ok。
+- update-all 返回 summary 分类：applying/deferred/offline/failed/skipped/total/ok，results 每行带 state/deferred/attempts。

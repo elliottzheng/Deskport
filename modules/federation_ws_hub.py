@@ -59,6 +59,7 @@ class HubRegistry:
         self._lock = threading.Lock()
         self.connections = {}
         self.handlers = {}          # type -> callable(member, frame) -> payload
+        self.on_connect = []        # callable(conn, report) hello 后触发 (补推等)
         self._challenges = {}       # challenge -> expire (一次性, 防重放)
 
     def issue_challenge(self):
@@ -117,6 +118,15 @@ class HubRegistry:
                                'revocations': hub_revocations().snapshot()}}
         send(sign_frame(welcome))
         self._flush_queue(conn)
+        report = payload.get('report') if isinstance(
+            payload.get('report'), dict) else {}
+        conn.report['hello'] = report
+        for callback in list(self.on_connect):
+            try:
+                callback(conn, report)
+            except Exception:   # 钩子失败不许断连接 (补推/对账)
+                events.log('federation.ws', member_id, 'warn',
+                           'on_connect 钩子异常', '')
         return conn, ''
 
     def handle_frame(self, conn, frame):

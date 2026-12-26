@@ -274,6 +274,8 @@ def _dispatch(args, base, token, prof):
         if args.action == 'update-all':
             return _out(call(base, '/api/agent/federation/update-all',
                              token, {}, timeout=300))
+        if args.action == 'update-status':
+            return _out(call(base, '/api/agent/federation/update-status', token))
         if args.action == 'join-out':
             if args.json_body:
                 body = json.loads(args.json_body)
@@ -334,7 +336,7 @@ def main(argv=None):
     p = sub.add_parser('sftp-put'); p.add_argument('--node', default='local')
     p.add_argument('local_file'); p.add_argument('remote_path'); p.add_argument('--no-mkdirs', action='store_true')
     p = sub.add_parser('federation')
-    p.add_argument('action', choices=['invite', 'join-out', 'update-all']); p.add_argument('json_body', nargs='?')
+    p.add_argument('action', choices=['invite', 'join-out', 'update-all', 'update-status']); p.add_argument('json_body', nargs='?')
     p.add_argument('--hub'); p.add_argument('--code'); p.add_argument('--id'); p.add_argument('--name')
     p = sub.add_parser('task-watch'); p.add_argument('task_ids', nargs='+')
     p.add_argument('--interval', type=int, default=20); p.add_argument('--auto-approve', action='store_true')

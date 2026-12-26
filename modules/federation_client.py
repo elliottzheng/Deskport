@@ -29,6 +29,25 @@ _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
                   'update.offer': ('update', 'read')}
 
 
+def _health_report():
+    """更新后健康自检回报: 当前 build + fed_apply 落盘状态 (done/rolled-back)。
+    Hub 据此对账推送状态; 读不到也不拦握手。"""
+    report = {'health': 'ok'}
+    try:
+        import modules.meta as meta
+        report.update(meta.versionFields())
+    except Exception:
+        pass
+    try:
+        from modules import update_notes
+        st = update_notes.readStatus()
+        report['updateState'] = str(st.get('state') or '')
+        report['message'] = str(st.get('message') or '')[:200]
+    except Exception:
+        pass
+    return report
+
+
 class FederationClient:
     def __init__(self, hub_base, member_id, name, scope=None, handlers=None,
                  connect=None, pinned_public=None):
@@ -51,7 +70,8 @@ class FederationClient:
         ident = load_identity()
         payload = {'protocol': PROTOCOL_VERSION, 'memberId': self.member_id,
                    'name': self.name, 'challenge': challenge,
-                   'ts': int(time.time()), 'scope': self.scope}
+                   'ts': int(time.time()), 'scope': self.scope,
+                   'report': _health_report()}
         payload['signature'] = fc.b64u(fc.sign(
             fc.b64u_decode(ident['seed']), hello_signed_bytes(payload)))
         return {'id': 'hello-' + secrets.token_hex(4), 'type': 'hello',

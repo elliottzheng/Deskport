@@ -15,7 +15,6 @@ from modules import fed_update
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-
 def makeTree(tmp_path, files):
     root = tmp_path / 'install'
     for rel, text in files.items():
@@ -23,7 +22,6 @@ def makeTree(tmp_path, files):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
     return root
-
 
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
@@ -312,6 +310,7 @@ def fakeMembers(monkeypatch, states):
     monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [dict(r) for r in remotes])
     monkeypatch.setattr(fed_update.requests, 'get', fakeGet)
     monkeypatch.setattr(fed_update.requests, 'post', fakePost)
+    monkeypatch.setattr(fed_update.fed_update_push, 'RETRY_DELAYS', (0, 0))
     return posts
 
 
@@ -335,9 +334,10 @@ def test_update_all_skips_and_continues_after_failure(tree, monkeypatch):
     r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
     assert r.status_code == 200
     body = r.get_json()
-    assert posts == ['a', 'd']
+    assert posts == ['a', 'd', 'd', 'd']  # d 失败退避重试共 3 次
     assert [(x['id'], x['ok']) for x in body['results']] == [('a', True), ('d', False)]
     assert body['results'][1]['error'] == 'boom'
+    assert body['results'][1]['attempts'] == 3 and body['summary']['failed'] == 1
     assert {x['id']: x['code'] for x in body['skipped']} == {'b': 'unreachable', 'c': 'disabled'}
     assert any(x[0] == 'settings.federation.update-all' for x in audit)
 

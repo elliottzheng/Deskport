@@ -256,8 +256,10 @@ def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations,
 def hello_signed_bytes(payload):
     """hello 全字段签名材料: challenge/memberId/name/ts/scope 全部覆盖,
     防截获帧改 ts/scope 重放 (审计 P0)。"""
-    body = {k: payload.get(k) for k in
-            ('challenge', 'memberId', 'name', 'ts', 'scope', 'protocol')}
+    keys = ['challenge', 'memberId', 'name', 'ts', 'scope', 'protocol']
+    if 'report' in payload:     # 健康回报纳入签名; 旧成员不发则不纳入 (兼容)
+        keys.append('report')
+    body = {k: payload.get(k) for k in keys}
     return json.dumps(body, ensure_ascii=False, sort_keys=True,
                       separators=(',', ':')).encode('utf-8')
 

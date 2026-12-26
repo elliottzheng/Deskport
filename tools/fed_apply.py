@@ -315,7 +315,8 @@ def main(argv=None):
         return 0
     ok = healthy(args.health_url, time.time() + HEALTH_TIMEOUT)
     if ok:
-        log(status, state='done', build=args.build, restart=how, files=len(written))
+        log(status, state='done', build=args.build, restart=how,
+            files=len(written), health='ok', ok=True)
         return 0
 
     log(status, state='rolled-back', build=args.build, step='rollback',
@@ -328,7 +329,8 @@ def main(argv=None):
     restart(args, root)
     healthy(args.health_url, time.time() + HEALTH_TIMEOUT)
     log(status, state='rolled-back', build=args.build, step='rollback',
-        message='已回滚并重启，新版本未生效', backup=len(saved))
+        message='已回滚并重启，新版本未生效', backup=len(saved),
+        health='rolled-back', ok=False)
     return 4
 
 

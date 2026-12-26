@@ -20,7 +20,7 @@ from flask import Blueprint, jsonify, request
 
 import config
 import modules.meta as meta
-from modules import events, federation, update_notes
+from modules import events, fed_update_push, federation, update_notes
 
 _log = logging.getLogger('fed-update')
 blueprint = Blueprint('fed_update', __name__)
@@ -297,8 +297,15 @@ def hubPush():
     if not remote:
         return jsonify({'error': '联邦成员不存在: %s' % (mid or '(空)')}), 404
     path, build, sha = _bundleBytes()
-    payload, code = _pushRemote(remote, path, build, sha,
-                                update_notes.currentSummary(), request.remote_addr or '')
+    upd = update_notes.currentSummary()
+    doPush = (lambda: _pushRemoteWs(remote, path, build, sha, upd)) \
+        if remote.get('transport') == 'ws' else \
+        (lambda: _pushRemote(remote, path, build, sha, upd,
+                             request.remote_addr or ''))
+    payload, code, row = fed_update_push.pushWithRetry(
+        remote, doPush, build, meta.CODEREV)
+    payload = dict(payload, pushState=row.get('state'),
+                   attempts=row.get('attempts'))
     return jsonify(payload), (200 if 200 <= code < 300 else code)
 @blueprint.route('/api/settings/federation/update-all', methods=['POST'])
 def hubPushAll():
@@ -317,35 +324,14 @@ def hubPushAll():
            'hubUpdateStale': upd.get('summaryStale') is True,
            'hubUpdateReason': upd.get('summaryReason') or ''}
     fromAddr = request.remote_addr or ''
-    for remote in remotes:
-        if remote.get('transport') == 'ws':
-            payload, code = _pushRemoteWs(remote, path, build, sha, upd)
-            ok = code < 300 and payload.get('accepted') is True
-            if payload.get('code') == 'offline':
-                out['skipped'].append({'id': remote['id'], 'name': remote['name'],
-                                       'reason': 'WS 成员离线', 'code': 'offline'})
-            else:
-                out['results'].append({'id': remote['id'], 'name': remote['name'],
-                                       'ok': ok, 'via': 'ws',
-                                       'error': None if ok else payload.get('error'),
-                                       'member': payload, 'update': upd})
-            continue
-        info, why = _memberInfo(remote)
-        if why:
-            out['skipped'].append({'id': remote['id'], 'name': remote['name'],
-                                   'reason': why, 'code': 'unreachable'})
-            continue
-        if info.get('enabled') is not True:
-            out['skipped'].append({'id': remote['id'], 'name': remote['name'],
-                                   'reason': '成员未开启联邦更新', 'code': 'disabled'})
-            continue
-        payload, code = _pushRemote(remote, path, build, sha, upd, fromAddr)
-        ok = 200 <= code < 300
-        out['results'].append({'id': remote['id'], 'name': remote['name'], 'ok': ok,
-                               'error': None if ok else (payload.get('error')
-                                        or (payload.get('member') or {}).get('error')
-                                        or 'HTTP %d' % code),
-                               'member': payload.get('member'), 'update': upd})
+    results, skipped, summary = fed_update_push.pushAll(
+        remotes, build, meta.CODEREV,
+        lambda r: _pushRemoteWs(r, path, build, sha, upd),
+        lambda r: _pushRemote(r, path, build, sha, upd, fromAddr),
+        _memberInfo)
+    for row in results:
+        row['update'] = upd
+    out.update(results=results, skipped=skipped, summary=summary)
     events.log('settings.federation.update-all', '', 'ok',
                'build=%s results=%d skipped=%d%s %s' % (
                    build, len(out['results']), len(out['skipped']),
@@ -394,6 +380,21 @@ def bundleDownload():
     return send_file(entry[1], mimetype='application/zip',
                      download_name='bundle.zip')
 
+def _repushOnOnline(conn, report):
+    remote = federation.findRemote(conn.member_id)
+    if not remote or remote.get('transport') != 'ws':
+        return
+    def repush(r):
+        path, build, sha = _bundleBytes()
+        fed_update_push.pushWithRetry(
+            r, lambda: _pushRemoteWs(r, path, build, sha,
+                                     update_notes.currentSummary()),
+            build, meta.CODEREV)
+    fed_update_push.onMemberOnline(remote, report, repush)
+
 def register(app):
     app.register_blueprint(blueprint)
+    app.register_blueprint(fed_update_push.blueprint)
     update_notes.register(app)
+    from modules.federation_ws import registry
+    registry().on_connect.append(_repushOnOnline)
