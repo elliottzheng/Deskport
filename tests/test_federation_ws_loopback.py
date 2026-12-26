@@ -119,4 +119,7 @@ def test_raw_ws_bad_signature_hello_rejected(hub):
         assert reply['type'] == 'error'
         assert 'm-loop' not in federation_ws_hub.registry().connections
     finally:
-        ws.close()
+        try:
+            ws.close()
+        except Exception:
+            pass  # 服务端先断连时 close 抛 ConnectionClosed (竞态)

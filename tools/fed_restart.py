@@ -114,6 +114,7 @@ def _snapshot(pid, root):
 def _launchdLabel(root):
     """macOS: ~/Library/LaunchAgents 里 ProgramArguments 指向本目录
     app.py 的 plist label; 找不到返回 ''。"""
+    root = os.path.abspath(root)
     pattern = os.path.expanduser('~/Library/LaunchAgents/*.plist')
     for path in sorted(glob.glob(pattern)):
         try:

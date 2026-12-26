@@ -186,7 +186,7 @@ def test_register_no_duplicate_on_connect_hook():
     """Gemini 回归 5: 多次 create_app/register 不重复挂 _repushOnOnline。"""
     from flask import Flask
     from modules import fed_update
-    from modules.federation_ws import registry
+    from modules.federation_ws_hub import registry
     reg = registry()
     before = reg.on_connect.count(fed_update._repushOnOnline)
     fed_update.register(Flask('t1'))

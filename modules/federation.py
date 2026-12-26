@@ -120,7 +120,7 @@ def refreshOnce():
                     _cache.pop(r['id'], None)
 
             # 外部应用发现: apps 白名单为空的机器不接 (缺省不接, 显式接受)
-            if r['apps']:
+            if r.get('apps'):
                 apps = fetchExternalApps(r)
                 picked = None
                 if apps is not None:

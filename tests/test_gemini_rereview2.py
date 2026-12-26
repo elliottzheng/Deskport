@@ -14,9 +14,10 @@ from flask import Flask
 
 import config
 from modules import (fed_update, fed_update_board, fed_update_push as push,
-                     federation, federation_ws)
+                     federation)
 from modules.federation_queue import OfflineQueue
 from modules.federation_ws import direct_ticket_allows
+from modules import federation_ws_hub
 from modules.federation_ws_hub import HubRegistry, MemberConnection
 
 
@@ -117,7 +118,7 @@ def _ws_info(monkeypatch, hello, push_state, target='b2'):
     if push_state:
         push.record(M1, push_state, target, 'rev2', lastError='boom')
     conn = _ws_conn(hello)
-    monkeypatch.setattr(federation_ws, 'registry',
+    monkeypatch.setattr(federation_ws_hub, 'registry',
                         lambda: types.SimpleNamespace(
                             connections={'m1': conn}))
     info, _why = fed_update_board.wsMemberInfo(M1)

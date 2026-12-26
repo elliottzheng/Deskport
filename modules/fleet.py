@@ -126,7 +126,7 @@ def _probe(remote):
 
 
 def _wsStatus():
-    from modules.federation_ws import ws_status
+    from modules.federation_ws_hub import ws_status
     return {str(x.get('id') or ''): x for x in (ws_status() or [])}
 
 

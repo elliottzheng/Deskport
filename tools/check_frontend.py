@@ -327,7 +327,17 @@ CHECKS = [
 ]
 
 
+def _utf8_stdio():
+    # Windows GBK/cp1252 控制台打印 node TAP 的 ℹ 会 UnicodeEncodeError
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main():
+    _utf8_stdio()
     parser = argparse.ArgumentParser()
     parser.add_argument('--strict', action='store_true', help='warning 也视为失败')
     args = parser.parse_args()

@@ -4,7 +4,6 @@ Linux-macOS 自重启/反代真实 IP 限速。"""
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 from types import SimpleNamespace

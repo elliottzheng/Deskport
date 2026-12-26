@@ -71,7 +71,7 @@ class WsTransport(FederationTransport):
     def _reg(self):
         if self._registry is not None:
             return self._registry
-        from modules.federation_ws import registry
+        from modules.federation_ws_hub import registry
         return registry()
 
     def frame_call(self, member, frame_type, payload, actor,

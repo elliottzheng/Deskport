@@ -58,7 +58,7 @@ def test_hub_push_ws_uses_registry(monkeypatch, tmp_path):
                  need='read', timeout=30):
             sent.update(mid=mid, ftype=ftype, payload=payload)
             return {'accepted': True, 'code': 202, 'build': 'b1'}
-    monkeypatch.setattr('modules.federation_ws.registry', lambda: Reg())
+    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: Reg())
     src = _bundle(tmp_path)
     body, code = fed_update._pushRemoteWs(
         {'id': 'xmu', 'name': 'XMU'}, src, 'b1', 'sha', {'title': 't'})
@@ -97,7 +97,7 @@ def test_task_call_ws_dispatch(monkeypatch):
             seen.update(ftype=ftype, payload=payload, need=need)
             return {'status': 200, 'body': {'status': 'waiting',
                                             'events': []}}
-    monkeypatch.setattr('modules.federation_ws.registry', lambda: Reg())
+    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: Reg())
     client = FederationTaskClient(cwd='/x', member='XMU')
     status, data = client._call('GET', '/api/tasks/t1/events?after=0')
     assert status == 200 and seen['ftype'] == 'task.call'

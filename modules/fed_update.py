@@ -333,7 +333,7 @@ def _pushRemoteWs(remote, path, build, sha, upd):
     """WS 反向更新: 签名帧 update.offer 带一次性下载令牌, 成员出站拉包。
     与 pull 路径同口径: 同成员并发推送 409 拒绝 (手动推/补推/update-all
     不能叠), 错误结果归一成 HTTP 码 (超时/断连无 code 不能冒充 202)。"""
-    from modules.federation_ws import registry
+    from modules.federation_ws_hub import registry
     if not _beginPush(remote['id']):
         return {'error': '成员 %s 已在推送中' % remote['name'],
                 'status': 'pushing'}, 409
@@ -391,7 +391,7 @@ def register(app):
     app.register_blueprint(blueprint)
     app.register_blueprint(fed_update_push.blueprint)
     update_notes.register(app)
-    from modules.federation_ws import registry
+    from modules.federation_ws_hub import registry
     reg = registry()
     if _repushOnOnline not in reg.on_connect:   # 多次 create_app 防重复挂载
         reg.on_connect.append(_repushOnOnline)

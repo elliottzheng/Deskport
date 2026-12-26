@@ -15,6 +15,8 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -44,3 +46,10 @@ jobs:
           tests/test_agent_federation_token.py
           tests/test_federation_join.py
           tests/test_settings_federation.py
+          tests/test_fed_update.py
+          tests/test_fed_update_push.py
+          tests/test_gemini_p0_34.py
+          tests/test_gemini_security_tail.py
+          tests/test_gemini_rereview2.py
+          tests/test_gemini_second_priority_ops.py
+          tests/test_agent_docs_coverage.py

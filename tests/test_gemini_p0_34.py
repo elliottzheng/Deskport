@@ -200,7 +200,7 @@ def test_hub_status_ws_member_online_and_offline(monkeypatch, tmp_path):
     reg = HubRegistry(lambda mid: fc.public_from_seed(seed),
                       queue=OfflineQueue(os.path.join(
                           tempfile.mkdtemp(), 'q.json')))
-    monkeypatch.setattr('modules.federation_ws.registry', lambda: reg)
+    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: reg)
     payload = {'memberId': 'nat1', 'name': 'NAT',
                'challenge': reg.issue_challenge(), 'ts': int(time.time()),
                'scope': {'capabilities': {'update': True}},
@@ -250,7 +250,7 @@ def test_push_remote_ws_error_codes_and_concurrency(tmp_path, monkeypatch):
             seen.append(ftype)
             return next(results)
 
-    monkeypatch.setattr('modules.federation_ws.registry', lambda: Reg())
+    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: Reg())
     codes = [fed_update._pushRemoteWs(remote, str(bundle), 'b1', 'sha', {})[1]
              for _ in range(4)]
     assert codes == [502, 502, 502, 202]

@@ -50,7 +50,8 @@ def wsMemberInfo(remote):
     registry 连接的 hello 健康报告 + 推送落盘状态合成, 形状与 pull
     成员 _memberInfo 对齐。返回 (info, why); 离线 why 非空但 info 带
     上次已知 build, 看板不至于一片空白。"""
-    from modules.federation_ws import OFFLINE_AFTER_SEC, registry
+    from modules.federation_ws import OFFLINE_AFTER_SEC
+    from modules.federation_ws_hub import registry
     conn = registry().connections.get(remote['id'])
     row = fed_update_push.get(remote['id']) or {}
     online = bool(conn) and not getattr(conn, 'closed', False) \

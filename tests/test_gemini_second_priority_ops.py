@@ -5,7 +5,6 @@ import plistlib
 import sys
 from types import SimpleNamespace
 
-import pytest
 
 from modules import client_ip
 
@@ -20,6 +19,8 @@ def _load_restart():
 
 def test_restart_systemd_user_and_launchd_and_nohup(tmp_path, monkeypatch):
     fed_restart = _load_restart()
+    monkeypatch.setattr(os, 'name', 'posix')   # Windows 上也测 POSIX 分支
+    monkeypatch.setattr(os, 'getuid', lambda: 501, raising=False)
     args = SimpleNamespace(kill_pid=4242, health_url='http://127.0.0.1:1/',
                            state_dir=str(tmp_path))
     run_calls = []
@@ -91,8 +92,14 @@ def test_launchd_label_and_real_nohup_launch(tmp_path, monkeypatch):
                        'ProgramArguments': ['/usr/bin/python3',
                                             '/srv/app/app.py']}, fh)
     monkeypatch.setenv('HOME', str(tmp_path))
+    # Windows expanduser 认 USERPROFILE 不认 HOME, 直接打桩
+    monkeypatch.setattr(os.path, 'expanduser',
+                        lambda p: p.replace('~', str(tmp_path), 1))
     assert fed_restart._launchdLabel('/srv/app') == 'top.deskport'
+    assert fed_restart._launchdLabel('/srv/app/') == 'top.deskport'
     assert fed_restart._launchdLabel('/elsewhere') == ''
+    if os.name == 'nt':
+        return      # start_new_session/setsid 仅 POSIX, Windows 不真跑
     # 真自拉起一个短命进程
     args = SimpleNamespace(state_dir=str(tmp_path))
     plan = {'cmdline': [sys.executable, '-c', 'pass'], 'cwd': str(tmp_path)}

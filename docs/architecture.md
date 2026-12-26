@@ -131,6 +131,8 @@ federation_transport / federation_challenge 两个平铺模块承接新抽象，
 改约 50 处 import 与结构门禁的 FEATURES 扫描（当前只扫 modules/ 顶层，
 子包会逃逸行数预算与横向 import 检查）——须先扩门禁到子包再搬，
 否则是拿门禁覆盖换目录好看，暂缓并在此登记。
+前端 `fleet.js` 尚未纳入 `tests/js/` 原生单测（仅 Python 抽测
+`canBrowseFiles`），与子包拆分同列下一迭代登记项。
 
 CLI 正本是 `sdk/deskport_cli.py`（`deskport` 命令，分发拆在
 `sdk/deskport_cli_commands.py`）；`.agents/skills/deskport/deskport.py`
@@ -139,8 +141,9 @@ CLI 正本是 `sdk/deskport_cli.py`（`deskport` 命令，分发拆在
 
 合入门禁 `.github/workflows/ci.yml`：windows-latest + ubuntu-latest
 同跑静态门禁（check_structure/frontend/coupling）与核心 pytest 集
-（CLI/联邦 WS 含真实 socket 环回 test_federation_ws_loopback/机群/
-协议三项）。Windows 是主战场，GBK 编码/fchmod/路径语义只在那里暴露。
+19 文件（CLI/联邦 WS 含真实 socket 环回/机群/协议三项/更新推送/
+Gemini 各轮回归），job 级 `PYTHONUTF8=1` 防 Windows GBK/cp1252
+编码崩溃。Windows 是主战场，编码/fchmod/路径语义只在那里暴露。
 
 ## 页面路由表与静态资源
 

@@ -197,3 +197,43 @@ def test_dual_cli_convergence_pointer():
                               'deskport.py'), encoding='utf-8').read()
     assert 'CLI 正本是仓库 sdk/deskport_cli.py' in skill
     assert '不再新增子命令' in skill
+
+
+def test_check_frontend_utf8_stdio_and_ci_env(monkeypatch):
+    """三次复审: check_frontend 在 Windows GBK/cp1252 下打印 ℹ 必崩,
+    入口须 reconfigure utf-8, CI 须设 PYTHONUTF8 并含核心 19 文件。"""
+    spec = importlib.util.spec_from_file_location(
+        'check_frontend', os.path.join(ROOT, 'tools', 'check_frontend.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seen = []
+
+    class FakeStream:
+        def reconfigure(self, **kw):
+            seen.append(kw)
+
+    monkeypatch.setattr(mod.sys, 'stdout', FakeStream())
+    monkeypatch.setattr(mod.sys, 'stderr', FakeStream())
+    mod._utf8_stdio()
+    assert seen == [{'encoding': 'utf-8', 'errors': 'replace'}] * 2
+    with open(os.path.join(ROOT, '.github', 'workflows', 'ci.yml'),
+              encoding='utf-8') as fh:
+        ci = fh.read()
+    assert "PYTHONUTF8: '1'" in ci
+    for name in ('test_fed_update.py', 'test_fed_update_push.py',
+                 'test_gemini_p0_34.py', 'test_gemini_security_tail.py',
+                 'test_gemini_rereview2.py',
+                 'test_gemini_second_priority_ops.py',
+                 'test_agent_docs_coverage.py'):
+        assert 'tests/' + name in ci, name
+
+
+def test_registry_import_path_unified():
+    """三次复审: registry 统一从 federation_ws_hub 取, 不走
+    federation_ws.__getattr__ 转发 (monkeypatch 会污染 __dict__)。"""
+    import glob
+    for path in glob.glob(os.path.join(ROOT, 'modules', '*.py')):
+        with open(path, encoding='utf-8') as fh:
+            src = fh.read()
+        assert 'from modules.federation_ws import registry' not in src, path
+        assert 'federation_ws import OFFLINE_AFTER_SEC, registry' not in src
