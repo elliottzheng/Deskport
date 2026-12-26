@@ -127,6 +127,11 @@ def test_transport_pull_and_ws_unified_call():
     assert ft.member_call(ws, 'POST', '/api/tasks', {},
                           registry=FakeRegistry()) \
         == (201, {'ok': '/api/tasks'})
+    # 终审非阻断: 全仓判传输种类只走 transport_name/is_ws
+    assert ft.is_ws(ws) and not ft.is_ws(pull)
+    assert ft.is_ws('ws') and not ft.is_ws('pull') and not ft.is_ws(None)
+    assert ft.transport_name({}) == 'pull'
+    assert ft.transport_name({'transport': 'bogus'}) == 'pull'
 
 
 def test_member_call_entrypoints_route_through_transport(monkeypatch):
@@ -229,11 +234,36 @@ def test_check_frontend_utf8_stdio_and_ci_env(monkeypatch):
 
 
 def test_registry_import_path_unified():
-    """三次复审: registry 统一从 federation_ws_hub 取, 不走
-    federation_ws.__getattr__ 转发 (monkeypatch 会污染 __dict__)。"""
+    """三次复审+终审: registry 统一从 federation.ws_hub 取, 不走
+    federation.ws.__getattr__ 转发 (monkeypatch 会污染 __dict__)。
+    AST 递归扫 modules/**/*.py (含 federation 子包): 禁从 ws 导入
+    registry、禁 ws.registry 属性访问 (别名导入同样抓)。"""
+    import ast
     import glob
-    for path in glob.glob(os.path.join(ROOT, 'modules', '*.py')):
+    ws_aliases = {'ws'}          # from modules.federation import ws [as x]
+    offenders = []
+    for path in glob.glob(os.path.join(ROOT, 'modules', '**', '*.py'),
+                          recursive=True):
         with open(path, encoding='utf-8') as fh:
-            src = fh.read()
-        assert 'from modules.federation.ws import registry' not in src, path
-        assert 'federation_ws import OFFLINE_AFTER_SEC, registry' not in src
+            tree = ast.parse(fh.read(), path)
+        aliases = set(ws_aliases)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ''
+                names = {a.name for a in node.names}
+                if mod in ('modules.federation.ws', 'federation.ws') \
+                        and 'registry' in names:
+                    offenders.append((path, node.lineno, 'from ws import registry'))
+                if mod == 'modules.federation':
+                    for a in node.names:
+                        if a.name == 'ws':
+                            aliases.add(a.asname or 'ws')
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name == 'modules.federation.ws' and a.asname:
+                        aliases.add(a.asname)
+            elif isinstance(node, ast.Attribute) and node.attr == 'registry' \
+                    and isinstance(node.value, ast.Name) \
+                    and node.value.id in aliases:
+                offenders.append((path, node.lineno, 'ws.registry'))
+    assert not offenders, offenders

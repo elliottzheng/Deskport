@@ -100,9 +100,20 @@ class WsTransport(FederationTransport):
         return int(result['status']), result.get('body') or {}
 
 
+def transport_name(member):
+    """成员条目 (或 transport 字符串) -> 'ws'/'pull'; 缺省 pull。
+    全仓判传输种类只走这里, 不再散写 == 'ws' 分叉 (终审非阻断项)。"""
+    value = member.get('transport') if isinstance(member, dict) else member
+    return 'ws' if value == 'ws' else 'pull'
+
+
+def is_ws(member):
+    return transport_name(member) == 'ws'
+
+
 def transport_for(member, http_call=None, registry=None):
     """按成员 transport 选实现; 缺省 pull (旧成员条目无 transport)。"""
-    if (member or {}).get('transport') == 'ws':
+    if is_ws(member):
         return WsTransport(registry)
     return PullTransport(http_call)
 

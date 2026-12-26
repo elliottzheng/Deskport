@@ -75,3 +75,27 @@ sdk/deskport_cli.py（分发在 sdk/deskport_cli_commands.py）；
 - 离线补推：WS 成员离线记 offline+目标 build，上线 hello 时若目标仍是 Hub 当前 build 且未生效，后台自动补推（缓应用 deferred 不重推）。
 - 健康确认：成员 hello 带签名健康回报（build/codeRev/fed_apply 状态）；done 只认回报 build==目标，rolled-back/failed 对账为 failed 并记原因。成员侧 fed_apply 应用前备份、重启后健康探测、失败自动回滚旧包并落盘 health/ok。
 - update-all/update-remote 后台异步执行、立即 202 受理（alreadyRunning 表示已有同类任务在跑），进度轮询 update-status；summary 分类：done/applying/deferred/offline/failed/skipped/unknown/total/ok（unknown=从未推送，不算离线）。
+
+## 代码结构与 CI（终态，2026-12-26 终审后）
+- 联邦代码在 `modules/federation/` 子包（core/ws/ws_hub/client/
+  transport/update/update_board/update_push/download/join/member/
+  queue/report/challenge/crypto/write/node_health），无平铺垫片；
+  `agent_federation`/`tasks_federation`/`files_federation`/`fleet`
+  留顶层。registry 只从 `modules.federation.ws_hub` 取（防回退
+  单测 AST 递归扫 `modules/**/*.py`，含 `ws.registry` 属性访问）。
+- 判传输种类只走 `transport.transport_name/is_ws`（成员条目或
+  transport 字符串均可，缺省/未知归 pull），分发只走
+  `FederationTransport.call/frame_call`；全仓不再散写
+  `== 'ws'` 分叉。
+- CI：`.github/workflows/ci.yml` 双平台（windows/ubuntu）跑
+  3 门禁 + 核心 19 文件 pytest，job 级 `PYTHONUTF8: '1'`；
+  `nightly.yml` 每日北京时间 02:17 双平台全量 pytest + 门禁。
+  Gemini 终审建议开启 GitHub main 的 `ci / core` 分支保护
+  （required status check），需仓库管理员在 GitHub 设置开启，
+  代码侧无阻断。
+- 机群页 `fleet.js` 纯函数（scopeText/canBrowseFiles/buildView/
+  diskView/legacyText/fmtPollTime 等）经 `window.WPFleet` 暴露、
+  `tests/js/fleet.test.mjs` 单测，`fleet.html` 模板直接复用
+  buildView/diskView/legacyText，不再内联等价表达式。
+  fmtPollTime 与 common.js 的 fmtTime 口径不同（MM-DD HH:MM、
+  空值 ''），故独立命名。

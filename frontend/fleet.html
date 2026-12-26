@@ -24,7 +24,7 @@
             <button class="btn btn-secondary" @click="refresh(true)" :disabled="busy">
                 {{ busy ? '探测中…' : '立即探测' }}
             </button>
-            <span class="fleet-hint" v-if="polledAt">上次探测：{{ fmtTime(polledAt) }}</span>
+            <span class="fleet-hint" v-if="polledAt">上次探测：{{ fmtPollTime(polledAt) }}</span>
             <span class="load-error" v-if="error">{{ error }}</span>
         </div>
 
@@ -51,12 +51,11 @@
                     <span v-if="scopeText(m)">{{ scopeText(m) }}</span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok && (m.summary.build || m.transport !== 'ws')">
+                <div class="fleet-row" v-if="buildView(m).show">
                     <span class="fleet-label">构建</span>
-                    <code>{{ m.summary.build || '未知' }}</code>
-                    <em :class="{ 'fleet-stale': m.summary.build !== hubBuild }"
-                        v-if="m.summary.build && m.summary.build !== hubBuild">与本机不一致</em>
-                    <em v-else-if="m.summary.build">与本机一致</em>
+                    <code>{{ buildView(m).text }}</code>
+                    <em :class="{ 'fleet-stale': buildView(m).stale }"
+                        v-if="buildView(m).verdict">{{ buildView(m).verdict }}</em>
                 </div>
 
                 <div class="fleet-row" v-if="m.ok && m.summary.services">
@@ -67,11 +66,11 @@
                     </span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok && (m.summary.disk || m.transport !== 'ws')">
+                <div class="fleet-row" v-if="diskView(m).show">
                     <span class="fleet-label">磁盘</span>
-                    <span>{{ freeText(m) }}</span>
+                    <span>{{ diskView(m).text }}</span>
                     <span class="fleet-sep">·</span>
-                    <span>在跑任务 {{ m.summary.runningTasks || 0 }}</span>
+                    <span>在跑任务 {{ diskView(m).runningTasks }}</span>
                 </div>
 
                 <div class="fleet-row" v-if="!m.ok">
@@ -83,7 +82,7 @@
                     <span>{{ m.ageSeconds === null ? '从未连上' : ('最后在线 ' + ageText(m.ageSeconds) + '前') }}</span>
                     <span v-if="m.latencyMs">· {{ m.latencyMs }}ms</span>
                     <span v-if="m.base">· {{ m.base }}</span>
-                    <span v-if="m.legacy && m.legacy.length">· 旧 pull 条目 {{ m.legacy.map(x => x.id).join(', ') }} 已合并</span>
+                    <span v-if="legacyText(m)">· {{ legacyText(m) }}</span>
                 </div>
 
                 <div class="fleet-actions" v-if="canBrowseFiles(m)">

@@ -132,7 +132,13 @@ def _wsStatus():
 
 
 def _transport(remote):
-    return 'ws' if remote.get('transport') == 'ws' else 'pull'
+    from modules.federation.transport import transport_name
+    return transport_name(remote)
+
+
+def _isWs(remote):
+    from modules.federation.transport import is_ws
+    return is_ws(remote)
 
 
 def _machineRow(remote, entry, now):
@@ -171,7 +177,7 @@ def poll(force=False):
             continue
         seenIds.add(mid)
         entry = dict(machines.get(mid) or {})
-        if _transport(remote) == 'ws':   # WS 成员无 HTTP base, 看连接状态
+        if _isWs(remote):   # WS 成员无 HTTP base, 看连接状态
             if wsMap is None:
                 try:
                     wsMap = _wsStatus()
@@ -238,14 +244,14 @@ def machines():
     # 成行不误合并, pull 归属不明时也独立成行 (不吞任何一台)
     wsCount = {}
     for r in remotes:
-        if _transport(r) == 'ws':
+        if _isWs(r):
             key = str(r.get('name') or r['id']).strip().lower()
             wsCount[key] = wsCount.get(key, 0) + 1
     mergeNames = {name for name, count in wsCount.items() if count == 1}
     merged = {}
     for remote in remotes:
         name = str(remote.get('name') or remote['id']).strip().lower()
-        if name in mergeNames and _transport(remote) != 'ws':
+        if name in mergeNames and not _isWs(remote):
             legacy = {'id': remote['id'], 'transport': _transport(remote),
                       'base': remote.get('base') or '',
                       'ok': bool((entries.get(remote['id']) or {}).get('ok'))}

@@ -14,7 +14,8 @@ from flask import Blueprint, jsonify, request
 
 import config
 from modules import node_path, task_node
-from modules.federation import node_health as federation_node_health
+from modules.federation import (node_health as federation_node_health,
+                                transport as fed_transport)
 
 log = logging.getLogger('federation-tasks')
 
@@ -41,10 +42,10 @@ def nodesList():
         if plat['defaultCwd']:
             item['defaultCwd'] = plat['defaultCwd']
         if kind == 'federation':
-            item['capabilities'] = (['exec', 'task', 'task.create'] if transport == 'ws'
+            item['capabilities'] = (['exec', 'task', 'task.create'] if fed_transport.is_ws(transport)
                                     else ['exec', 'sftp:ro', 'sessions'])
             item['hint'] = ('WS 联邦成员：反向通道 exec/完整任务节点（sftp/sessions 未开放）'
-                            if transport == 'ws' else
+                            if fed_transport.is_ws(transport) else
                             '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）')
         elif kind == 'federation-agent':
             item['member'] = member
@@ -257,7 +258,7 @@ class FederationTaskClient:
     def _call(self, method, path, payload=None, timeout=20):
         member = self._member()
         # WS 通道等待下限 30s (任务 REST 封 task.call 帧); pull 按原超时
-        if member.get('transport') == 'ws':
+        if fed_transport.is_ws(member):
             timeout = max(timeout, 30)
         return _memberCall(member, method, path, payload, timeout)
 

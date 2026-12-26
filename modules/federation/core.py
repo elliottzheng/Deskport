@@ -22,7 +22,8 @@ import requests
 
 import config
 from modules import external_proxy as externalProxy
-from modules.federation import join as federation_join, ws as federation_ws
+from modules.federation import (join as federation_join, transport,
+                                ws as federation_ws)
 
 _log = logging.getLogger('federation')
 
@@ -91,7 +92,7 @@ def _refreshLoop():
 def refreshOnce():
     """刷新一轮: 按各远端的消费策略拉取终端会话与外部应用清单, 并同步发现挂载。"""
     for r in remotes():
-            if r.get('transport') == 'ws':
+            if transport.is_ws(r):
                 continue    # WS 成员不走 HTTP 拉取/不发令牌 (P0-2)
             # 终端: 策略 terminal=false 的机器不拉取、不清缓存条目 (直接清空)
             if r.get('terminal'):
@@ -234,7 +235,7 @@ def wsUpstreamFor(sessionId, query=''):
     mid = ownerOf(sessionId)
     remote = findRemote(mid) if mid else None
     if not remote or not remote.get('terminal') \
-            or remote.get('transport') == 'ws':
+            or transport.is_ws(remote):
         return None     # WS 成员无 HTTP 上游 (base 可空), 终端不经此路由
     base = remote['base']
     scheme = 'wss://' if base.startswith('https://') else 'ws://'
@@ -248,7 +249,7 @@ def killUpstreamFor(sessionId):
     mid = ownerOf(sessionId)
     remote = findRemote(mid) if mid else None
     if not remote or not remote.get('terminal') \
-            or remote.get('transport') == 'ws':
+            or transport.is_ws(remote):
         return None
     return (remote['base'] + '/api/terminal/sessions/' + sessionId,
             _headers(remote))

@@ -5,14 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fleet from '../../frontend/assets/js/fleet.js';
 
-const { fmtTime, ageText, transportText, transportTitle, scopeText,
+const { fmtPollTime, ageText, transportText, transportTitle, scopeText,
         canBrowseFiles, freeText, buildView, diskView, legacyText } = fleet;
 
 // 与 common.js WPCommon.fmtSize 同口径的注入桩（freeText/diskView 可注入）
 const fmtSize = n => n + ' B';
 
 test('导出面齐全，Node 下无 Vue/window 也能加载', () => {
-    for (const fn of [fmtTime, ageText, transportText, transportTitle,
+    for (const fn of [fmtPollTime, ageText, transportText, transportTitle,
                       scopeText, canBrowseFiles, freeText, buildView,
                       diskView, legacyText]) {
         assert.equal(typeof fn, 'function');
@@ -150,7 +150,7 @@ test('transportText/Title 覆盖 ws/local/pull 与空值回退', () => {
     assert.match(transportTitle(null), /旧通道/);
 });
 
-test('ageText/fmtTime 边界与空值', () => {
+test('ageText/fmtPollTime 边界与空值', () => {
     assert.equal(ageText(null), '');
     assert.equal(ageText(undefined), '');
     assert.equal(ageText(0), '0 秒');
@@ -160,9 +160,9 @@ test('ageText/fmtTime 边界与空值', () => {
     assert.equal(ageText(3600), '1 小时');
     assert.equal(ageText(86399), '23 小时');
     assert.equal(ageText(86400), '1 天');
-    assert.equal(fmtTime(0), '');
-    assert.equal(fmtTime(null), '');
+    assert.equal(fmtPollTime(0), '');
+    assert.equal(fmtPollTime(null), '');
     // 用本地时间构造，避免时区影响期望值
     const ts = new Date(2026, 0, 5, 9, 7).getTime() / 1000;
-    assert.equal(fmtTime(ts), '01-05 09:07');
+    assert.equal(fmtPollTime(ts), '01-05 09:07');
 });

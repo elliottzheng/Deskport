@@ -31,7 +31,8 @@ from flask import jsonify, request
 
 import config
 from modules import events
-from modules.federation import crypto as fc, ws as federation_ws
+from modules.federation import (crypto as fc, transport as fed_transport,
+                                ws as federation_ws)
 from modules.client_ip import clientIp
 
 INVITE_TTL_SEC = 30 * 60
@@ -166,9 +167,9 @@ def join():
         return jsonify({'error': '机器 id 需为 1-20 位小写字母/数字/-/_'}), 400
     if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
         return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
-    transport = 'ws' if data.get('transport') == 'ws' else 'pull'
+    transport = fed_transport.transport_name(data)
     public_key = str(data.get('publicKey') or '')
-    if transport == 'ws':
+    if fed_transport.is_ws(transport):
         # WS 成员主动出站连 Hub, 不需要入站可见性/回连探测; 信任锚是
         # 邀请码 + 敲门时登记的 Ed25519 公钥, 之后 hello 验签。
         try:
@@ -183,7 +184,7 @@ def join():
     host = '[%s]' % addr if ':' in addr else addr
     base = 'http://%s:%d' % (host, port) if port else ''
 
-    probeError = None if transport == 'ws' else _probe(base, token)
+    probeError = None if fed_transport.is_ws(transport) else _probe(base, token)
     if probeError:
         _recordFail(rate_key)
         events.log('federation.join', addr, 'fail', probeError, addr)
@@ -209,7 +210,7 @@ def join():
                                          '设置页删除该成员再重新加入' % mid}), 409
             entry['base'] = base
             entry['name'] = name
-            entry['token'] = '' if transport == 'ws' else token
+            entry['token'] = '' if fed_transport.is_ws(transport) else token
             entry['transport'] = transport
             if public_key:
                 entry['publicKey'] = public_key
@@ -218,7 +219,7 @@ def join():
                 return jsonify({'error': 'hub 成员已满（%d 台），请先删一台再接入'
                                          % MAX_REMOTES}), 400
             entry = {'id': mid, 'name': name, 'base': base,
-                     'token': '' if transport == 'ws' else token,
+                     'token': '' if fed_transport.is_ws(transport) else token,
                      'transport': transport, 'publicKey': public_key,
                      'terminal': True, 'apps': [], 'files': False,
                      'filesWrite': False, 'models': [], 'model': '',

@@ -21,6 +21,7 @@ import config
 import modules.meta as meta
 from modules import events, update_notes
 from modules.federation import (core as federation, download as fed_download,
+                                transport,
                                 update_board as fed_update_board,
                                 update_push as fed_update_push)
 
@@ -166,7 +167,7 @@ def hubStatus():
            'hubUpdateStale': hubUpdate.get('summaryStale') is True,
            'hubUpdateReason': hubUpdate.get('summaryReason') or '', 'members': []}
     for remote in [r for r in remotes if r]:
-        ws = remote.get('transport') == 'ws'   # WS 成员无 HTTP 上游可问
+        ws = transport.is_ws(remote)   # WS 成员无 HTTP 上游可问
         info, why = fed_update_board.wsMemberInfo(remote) if ws \
             else _memberInfo(remote)
         member = info or {}
@@ -267,7 +268,7 @@ def hubPush():
         fed_update_push.recordPending([remote], meta.BUILD, meta.CODEREV)
         path, build, sha = _bundleBytes()
         doPush = (lambda: _pushRemoteWs(remote, path, build, sha, upd)) \
-            if remote.get('transport') == 'ws' else \
+            if transport.is_ws(remote) else \
             (lambda: _pushRemote(remote, path, build, sha, upd, fromAddr))
         return fed_update_push.pushWithRetry(remote, doPush, build,
                                             meta.CODEREV)
@@ -379,7 +380,7 @@ def bundleDownload():
 
 def _repushOnOnline(conn, report):
     remote = federation.findRemote(conn.member_id)
-    if not remote or remote.get('transport') != 'ws':
+    if not remote or not transport.is_ws(remote):
         return
     def repush(r):
         path, build, sha = _bundleBytes()

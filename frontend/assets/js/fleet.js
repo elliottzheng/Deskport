@@ -7,7 +7,7 @@
 (function () {
     'use strict';
 
-    function fmtTime(ts) {
+    function fmtPollTime(ts) {
         if (!ts) { return ''; }
         const d = new Date(ts * 1000);
         const p = n => String(n).padStart(2, '0');
@@ -99,7 +99,7 @@
     }
 
     const api = {
-        fmtTime: fmtTime, ageText: ageText,
+        fmtPollTime: fmtPollTime, ageText: ageText,
         transportText: transportText, transportTitle: transportTitle,
         scopeText: scopeText, canBrowseFiles: canBrowseFiles,
         freeText: freeText, buildView: buildView, diskView: diskView,
@@ -131,7 +131,7 @@
             if (this.timer) { clearInterval(this.timer); }
         },
         methods: {
-            fmtTime: fmtTime,
+            fmtPollTime: fmtPollTime,
             ageText: ageText,
             transportText: transportText,
             transportTitle: transportTitle,

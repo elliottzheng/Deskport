@@ -24,6 +24,7 @@ from flask import Blueprint, jsonify
 import config
 import modules.meta as meta
 from modules import events
+from modules.federation import transport
 
 _log = logging.getLogger('fed-update-push')
 blueprint = Blueprint('fed_update_push', __name__)
@@ -238,7 +239,7 @@ def statusView(remotes, memberInfo=None):
     members = []
     for remote in remotes:
         row = dict(store.get(remote['id']) or {})
-        if memberInfo and remote.get('transport') != 'ws' and row:
+        if memberInfo and not transport.is_ws(remote) and row:
             info, why = memberInfo(remote)
             if not why and info:
                 row = reconcile(remote, {
@@ -336,7 +337,7 @@ PUSH_WORKERS = max(1, min(8, int(os.environ.get(
 def _pushOne(remote, build, codeRev, pushWs, pushPull, memberInfo):
     """单台推送 -> (kind, row): kind=result/skipped。pushAll 并发调用,
     状态落盘经 record 的锁串行化, 同成员并发由 _beginPush 守卫。"""
-    if remote.get('transport') == 'ws':
+    if transport.is_ws(remote):
         payload, code, row = pushWithRetry(
             remote, lambda r=remote: pushWs(r), build, codeRev)
         if row.get('state') == 'offline':

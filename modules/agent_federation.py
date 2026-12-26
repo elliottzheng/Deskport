@@ -69,8 +69,9 @@ def findMember(node):
         if item['id'] == wanted:
             return item
     matches = [r for r in remotes if r['name'] == wanted]
+    from modules.federation.transport import is_ws
     for item in matches:            # 同名多条时 WS 成员优先 (新通道)
-        if item.get('transport') == 'ws':
+        if is_ws(item):
             return item
     return matches[0] if matches else None
 
@@ -108,7 +109,8 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     成员令牌。
     """
     from modules.agent_api import auditAgentAction
-    if member.get('transport') == 'ws':
+    from modules.federation.transport import is_ws
+    if is_ws(member):
         return _relayWs(agent, action, member, path, payload, node)
     timeout = (CONNECT_TIMEOUT, BASE_READ_TIMEOUT if readTimeout is None
                else BASE_READ_TIMEOUT + readTimeout)

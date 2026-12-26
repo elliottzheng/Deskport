@@ -12,7 +12,7 @@ from flask import Blueprint, jsonify, request
 
 import config
 from modules import agent_node_deploy, device_auth, events, sensitive_values, ssh_hosts
-from modules.federation import core as federation, write as federation_write
+from modules.federation import core as federation, transport as fed_transport, write as federation_write
 blueprint = Blueprint('settings', __name__)
 agent_node_deploy.register(blueprint)
 
@@ -124,7 +124,7 @@ def setRemotes():
             return jsonify({'error': 'id 需为 1-20 位小写字母/数字/-/_ 且不重复: %r' % rid}), 400
         if not name or len(name) > 24:
             return jsonify({'error': '名称需为 1-24 个字符'}), 400
-        transport = 'ws' if item.get('transport') == 'ws' else 'pull'
+        transport = fed_transport.transport_name(item)
         public_key = str(item.get('publicKey') or '')
         if (transport == 'pull' or base) and not base.startswith(('http://', 'https://')):
             return jsonify({'error': '地址需以 http:// 或 https:// 开头（WS 成员可空）: %s' % base}), 400
@@ -157,7 +157,7 @@ def setRemotes():
                                       '（0=不限；缺省继承 taskMaxRunning）: %r'
                                       % (maxRunning,)}), 400
         cleaned.append({'id': rid, 'name': name, 'base': base,
-                        'token': '' if transport == 'ws' else token,
+                        'token': '' if fed_transport.is_ws(transport) else token,
                         'transport': transport, 'publicKey': public_key,
                         'terminal': terminal, 'files': files,
                         'filesWrite': filesWrite,

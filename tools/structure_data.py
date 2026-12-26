@@ -203,6 +203,7 @@ ALLOWED_WINDOW = {'WPFeedback', 'WPFeedbackCapture', 'WPFeedbackPanel',   # 反�
                   # 设置页「我的权限」卡片（settings-capability.js，view/kindText 有 node 单测；mixin 把三态和 loadCapability 挂进 settings.js）
                   'WPSettingsCapability', 'WPFeedbackMine', 'WPSettingsFeedback',   # 批次 F1 后两个：反馈「我的反馈」页签 + 设置页「反馈」处理卡片（纯函数有 node 单测）
                   'WPSettingsFederation',   # 设置页联邦更新卡片（纯函数有 node 单测）
+                  'WPFleet',   # 机群页纯函数（fleet.js，tests/js/fleet.test.mjs 单测）
                   'WPSettingsNodes'}   # 设置页执行点卡片（纯函数有 node 单测）
 # 跨模块私有接缝存量白名单（批次 C, C2/C4）: (使用方, 提供方) → 私有名集合。
 # 规则: 跨模块 import 不得出现单下划线前缀（引私有名 / 公有名起私有别名都算）。
