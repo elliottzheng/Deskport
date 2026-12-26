@@ -295,8 +295,28 @@ def joinOut():
     return jsonify(body), (200 if ok else resp.status_code)
 
 
+def _agentInvite():
+    from modules.agent_api import requireAgentScope
+    agent, err = requireAgentScope()
+    if agent is None:
+        return err
+    return invite()
+
+
+def _agentJoinOut():
+    from modules.agent_api import requireAgentScope
+    agent, err = requireAgentScope()
+    if agent is None:
+        return err
+    return joinOut()
+
+
 def register(app):
     app.add_url_rule('/api/federation/join', 'federation-join', join, methods=['POST'])
+    app.add_url_rule('/api/agent/federation/invite', 'agent-federation-invite',
+                     _agentInvite, methods=['GET', 'POST'])
+    app.add_url_rule('/api/agent/federation/join-out', 'agent-federation-join-out',
+                     _agentJoinOut, methods=['POST'])
     app.add_url_rule('/api/settings/federation/invite', 'federation-invite',
                      invite, methods=['GET', 'POST'])
     app.add_url_rule('/api/settings/federation/join', 'federation-join-out',
