@@ -28,12 +28,9 @@ DEFAULTS = {'port': 6789, 'password': '', 'stateDirName': 'web-platform',
 
 
 def getRemotes():
-    """联邦远端列表 [{id,name,base,token,terminal,apps,files,filesWrite,
-    models,model,maxRunning}]；策略缺省: terminal=true, apps=[]（["*"] 全收）,
-    files/filesWrite=false, maxRunning=None=继承 taskMaxRunning。"""
+    """联邦远端列表；策略缺省 terminal=true, apps=[], files=false。"""
     raw = load().get('remotes')
-    if not isinstance(raw, list):
-        return []
+    if not isinstance(raw, list): return []
     out = []
     for item in raw:
         if not isinstance(item, dict):
@@ -42,8 +39,7 @@ def getRemotes():
         base = str(item.get('base') or '').strip().rstrip('/')
         if not re.match(r'^[a-z0-9_-]{1,20}$', rid) or not base.startswith(('http://', 'https://')):
             continue
-        apps = _strList(item.get('apps'))
-        models = _strList(item.get('models'))
+        apps, models = _strList(item.get('apps')), _strList(item.get('models'))
         out.append({'id': rid,
                     'name': str(item.get('name') or rid)[:24],
                     'base': base,
