@@ -1,0 +1,143 @@
+# -*- coding: utf-8 -*-
+"""CLI 登录链接 (Cloudflare 式): 智能体 `deskport login <url>` 发起,
+主人已登录浏览器打开链接核对短码点确认, CLI 轮询换 token+主管+profile。
+一次性码 5 分钟过期、用后即焚; 确认页防钓鱼 (显示申请者/短码/scope)。"""
+import hashlib
+import html
+import json
+import os
+import secrets
+import threading
+import time
+
+from flask import Blueprint, jsonify, request, session
+
+import config
+from modules import events, leads_store
+from modules.agent_api import tokenHash
+
+blueprint = Blueprint('cli_login', __name__)
+_lock = threading.Lock()
+TTL_SEC = 300
+
+
+def _path():
+    return config.statePath('cli-login.json')
+
+
+def _load():
+    try:
+        with open(_path(), encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data):
+    os.makedirs(os.path.dirname(_path()), exist_ok=True)
+    tmp = _path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, _path())
+
+
+def _hash(code):
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _prune(data):
+    now = time.time()
+    return {k: v for k, v in data.items() if v.get('expiresAt', 0) > now}
+
+
+@blueprint.route('/api/agent/cli/login/start', methods=['POST'])
+def login_start():
+    data = request.get_json(force=True, silent=True) or {}
+    name = str(data.get('name') or 'cli-agent').strip()[:40] or 'cli-agent'
+    code = secrets.token_urlsafe(24)
+    short = '%04d' % secrets.randbelow(10000)
+    with _lock:
+        store = _prune(_load())
+        if len(store) >= 20:
+            return jsonify({'error': '待确认登录过多, 稍后再试'}), 429
+        store[_hash(code)] = {'name': name, 'shortCode': short,
+                              'status': 'pending',
+                              'expiresAt': time.time() + TTL_SEC,
+                              'from': request.remote_addr or ''}
+        _save(store)
+    events.log('cli.login', name, 'ok', '登录链接已生成', request.remote_addr)
+    return jsonify({'code': code, 'shortCode': short,
+                    'loginPath': '/cli/login?code=' + code,
+                    'expiresInSec': TTL_SEC})
+
+
+@blueprint.route('/cli/login')
+def login_page():
+    code = request.args.get('code') or ''
+    with _lock:
+        entry = _prune(_load()).get(_hash(code))
+    if not entry:
+        return '<h1>链接无效或已过期</h1>', 404
+    if not session.get('authenticated'):
+        return ('<h1>请先登录 Deskport</h1><p>登录后重新打开此链接。</p>'
+                '<p><a href="/login">去登录</a></p>'), 401
+    return ('<h1>确认 CLI 登录</h1>'
+            '<p>申请者: <b>%s</b></p><p>短码: <b>%s</b>（与 CLI 显示一致才确认）</p>'
+            '<p>权限: 智能体主管（派任务/exec/文件, 按共享范围）</p>'
+            '<form method="post" action="/api/agent/cli/login/confirm">'
+            '<input type="hidden" name="code" value="%s">'
+            '<button type="submit">确认登录</button></form>'
+            % (html.escape(entry['name']), entry['shortCode'],
+               html.escape(code, quote=True)))
+
+
+@blueprint.route('/api/agent/cli/login/confirm', methods=['POST'])
+def login_confirm():
+    if not session.get('authenticated'):
+        return jsonify({'error': '请先登录'}), 401
+    code = (request.form.get('code') or
+            (request.get_json(silent=True) or {}).get('code') or '')
+    with _lock:
+        store = _prune(_load())
+        entry = store.get(_hash(code))
+        if not entry or entry['status'] != 'pending':
+            return jsonify({'error': '链接无效、已过期或已确认'}), 404
+        name = entry['name']
+        lead, lead_err = leads_store.create(name, kind='external')
+        if lead_err:
+            return jsonify({'error': lead_err}), 400
+        token = 'dk_' + secrets.token_urlsafe(32)
+        tokens = config.getAgentTokens()
+        tokens.append({'id': secrets.token_hex(8), 'name': name,
+                       'tokenHash': tokenHash(token),
+                       'lead': (lead or {}).get('id') or ''})
+        config.setAgentTokens(tokens)
+        from modules.federation_ws import load_identity
+        entry.update({'status': 'confirmed', 'token': token,
+                      'lead': (lead or {}).get('id') or '',
+                      'instanceId': load_identity().get('hubId') or '',
+                      'instanceName': config.getBrandName()})
+        store[_hash(code)] = entry
+        _save(store)
+    events.log('cli.login', name, 'ok', '主人已确认', request.remote_addr)
+    return '<h1>已确认</h1><p>回到 CLI, 登录会自动完成。</p>'
+
+
+@blueprint.route('/api/agent/cli/login/poll', methods=['POST'])
+def login_poll():
+    code = str((request.get_json(silent=True) or {}).get('code') or '')
+    with _lock:
+        store = _prune(_load())
+        entry = store.get(_hash(code))
+        if not entry:
+            return jsonify({'error': '链接无效或已过期'}), 404
+        if entry['status'] != 'confirmed':
+            return jsonify({'status': 'pending'})
+        result = {'status': 'confirmed', 'token': entry.pop('token'),
+                  'lead': entry.get('lead'), 'name': entry.get('name'),
+                  'instanceId': entry.get('instanceId'),
+                  'instanceName': entry.get('instanceName')}
+        del store[_hash(code)]          # 用后即焚
+        _save(store)
+    return jsonify(result)

@@ -23,6 +23,9 @@ EXEMPT_PREFIXES = (
     '/api/agent/skill.zip',     # 公开整包: 无令牌下一个 zip 拿全技能目录
     '/api/system/drain',        # 部署排空: 端点内自检(回环或网页会话), 远程匿名 403
     '/api/federation/join',     # 联邦邀请接入: 成员凭一次性邀请码敲门(端点内验码+限速)
+    '/api/agent/cli/login/start',  # CLI 登录链接发起 (一次性码)
+    '/api/agent/cli/login/poll',   # CLI 轮询换 token (一次性码, 用后即焚)
+    '/cli/login',                  # 确认页 (页内查会话)
     '/api/federation/ws',       # 联邦 WS 反向通道: hello 帧 Ed25519 签名鉴权(端点内验签)
     '/assets/css/tokens.css',
     '/assets/css/login.css',

@@ -33,6 +33,7 @@ from modules import capability_api as capabilityApiModule  # noqa: E402
 from modules import agent_tokens as agentTokensModule  # noqa: E402
 from modules import leads_api as leadsApiModule  # noqa: E402
 from modules import agent_peer as agentPeerModule  # noqa: E402  批次 PM：平级消息与登记薄
+from modules import cli_login as cliLoginModule
 from modules import leads_announce as leadsAnnounceModule  # noqa: E402  批次 BD：系统公告（上线预告/完成通知）+ 设置页主管收件箱读取
 from modules import leads_hosted as leadsHostedModule  # noqa: E402
 from modules import leads_inbox as leadsInboxModule  # noqa: E402
@@ -269,7 +270,7 @@ BLUEPRINT_MODULES = (filesModule, commandModule, screenModule, aiModule,
                      tasksRenameModule,
                      taskKimiSessionsModule, taskResultApiModule,
                      taskResultMcpModule, workitemApiModule,
-                     agentPeerModule, leadsAnnounceModule)
+                     agentPeerModule, leadsAnnounceModule, cliLoginModule)
 # agent_sessions / agent_sftp / agent_upload / agent_share / share_web / agent_skill_files 与 agent_api 共用同一蓝图对象：
 # 上面的 import 已把路由挂到该蓝图，随 agentApiModule 一次注册，无需重复登记。
 REGISTER_MODULES = (systemModule, metaModule, tasksModule,
