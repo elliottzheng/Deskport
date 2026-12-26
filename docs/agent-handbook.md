@@ -139,6 +139,13 @@ POST /api/agent/leads/report   {"text": "..."}      向用户汇报（你唯一�
 `name` 就是建任务时 `node` 的取值；`local` 是本机。`models` 优先取显式白名单，否则由执行点 `/health` 自动发现补齐。`federation-agent`（`成员/节点`）支持派任务、健康探测与直接 exec；sftp/kimi-sessions 使用成员本机节点。
 `os`（`windows` / `linux` / `darwin`，未知时缺省）与 `shells` 同样由执行点自报——**路径和 shell 按它选**（见「执行命令」开头），`cwdRoots` 是执行点声明的允许根。
 
+**联邦 WS 成员**：成员主动出站连 Hub 的 `/api/federation/ws`（Ed25519 签名鉴权），
+不需要入站可见性；对主管透明——节点名、派任务、exec 用法与 pull 成员一致。
+共享范围缺省保守（tasks 可写、exec/files 关闭），由成员主人在本机开启；
+成员离线时 task.create 排队（TTL 10 分钟，返回 202 offline_queued），
+exec 不排队直接报错。外部主管可凭 Hub 令牌换 1 天直连票据直连成员，
+有效档位被成员共享范围封顶。
+
 ```bash
 curl -s -H "X-Agent-Token: $T" "$D/api/tasks/nodes"
 ```

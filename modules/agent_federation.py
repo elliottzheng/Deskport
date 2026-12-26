@@ -97,6 +97,8 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     成员令牌。
     """
     from modules.agent_api import auditAgentAction
+    if member.get('transport') == 'ws':
+        return _relayWs(agent, action, member, path, payload, node)
     url = member['base'] + path
     timeout = (CONNECT_TIMEOUT, BASE_READ_TIMEOUT if readTimeout is None
                else BASE_READ_TIMEOUT + readTimeout)
@@ -128,6 +130,32 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     else:
         auditAgentAction(agent, action, member.get('name') or '', 'ok', '')
     return jsonify(_memberContext(body, node, member, resp.status_code)), resp.status_code
+
+
+_WS_PATHS = {'/api/agent/ssh/exec': ('exec.run', 'exec', 'write'),
+             '/api/tasks': ('task.create', 'tasks', 'write')}
+
+
+def _relayWs(agent, action, member, path, payload, node=''):
+    """WS 成员: 经反向通道下发指令, 不回连成员 base。"""
+    from modules.agent_api import auditAgentAction
+    from modules import federation_ws
+    route = _WS_PATHS.get(path)
+    if route is None:
+        body = {'error': 'WS 联邦成员暂不支持 %s' % path, 'code': 'ws_unsupported'}
+        return jsonify(_memberContext(body, node, member, 502)), 502
+    ftype, capability, need = route
+    result = federation_ws.registry().call(
+        member['id'], ftype, payload or {}, 'agent-token:%s' % agent,
+        capability=capability, need=need, timeout=120)
+    code = int(result.pop('status', 200)) if isinstance(result, dict) else 200
+    if result.get('code') == 'offline_queued':
+        code = 202
+    elif result.get('error') and code == 200:
+        code = int(result.get('code') or 502) if str(result.get('code')).isdigit() else 502
+    auditAgentAction(agent, action, member.get('name') or '',
+                     'ok' if code < 300 else 'fail', 'via ws %s' % ftype)
+    return jsonify(_memberContext(result, node, member, code)), code
 
 
 def _localPayload():

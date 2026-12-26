@@ -164,6 +164,9 @@ def verify(public, msg, sig):
             return False
         R = _decodepoint(sig[:32])
         A = _decodepoint(public)
+        # 小阶/单位元公钥或 R 可伪造签名 (审计 P1): 8*P 为单位元即小阶, 拒绝
+        if _scalarmult(A, 8) == (0, 1) or _scalarmult(R, 8) == (0, 1):
+            return False
         S = _decodeint(sig[32:])
         if S >= _l:
             return False
@@ -212,11 +215,12 @@ def verify_ticket(public, ticket, now=None, skew=CLOCK_SKEW_SEC):
         return None
     try:
         claims = json.loads(raw.decode('utf-8'))
-    except ValueError:
+        if not isinstance(claims, dict):
+            return None
+        exp, iat = int(claims.get('exp') or 0), int(claims.get('iat') or 0)
+    except (ValueError, TypeError, AttributeError):
         return None
     now = int(time.time() if now is None else now)
-    if int(claims.get('exp') or 0) + skew < now:
-        return None
-    if int(claims.get('iat') or 0) - skew > now:
+    if exp + skew < now or iat - skew > now:
         return None
     return claims

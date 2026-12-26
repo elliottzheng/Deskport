@@ -140,3 +140,41 @@ def test_hello_replay_and_scope_tamper_rejected():
     frame2['payload']['scope'] = {'capabilities': {'exec': 'write'}}
     conn3, why = reg.handle_hello(frame2, [].append)
     assert conn3 is None and '验签' in why
+
+
+def test_p1_ticket_member_binding_and_tier_cap():
+    from modules import federation_crypto as fc
+    from modules.federation_ws import (RevocationStore, issue_direct_ticket,
+                                       verify_direct_ticket, hub_public,
+                                       normalize_scope)
+    scope = normalize_scope({'capabilities': {'tasks': 'write'},
+                             'actors': {'lead:*': 'read'}})
+    ticket, _ = issue_direct_ticket('lead:abc', tier='full-scope', member='m1')
+    # 绑定 m1 的票据在 m2 上拒绝
+    claims, why = verify_direct_ticket(ticket, hub_public(), scope,
+                                       RevocationStore(), member_id='m2')
+    assert claims is None and '绑定' in why
+    # 在 m1 上通过, 有效档被成员 read 封顶 (票据 full-scope 不生效越权)
+    claims, why = verify_direct_ticket(ticket, hub_public(), scope,
+                                       RevocationStore(), member_id='m1')
+    assert claims and claims['effectiveTier'] == 'read'
+
+
+def test_p1_malformed_ticket_claims_no_exception():
+    from modules import federation_crypto as fc
+    seed, public = fc.generate_keypair()
+    for bad in ('x', 'a.b.c', '', None, 123):
+        assert fc.verify_ticket(public, bad) is None
+    # 签名合法但 claims 畸形 (exp 非数字 / 非 dict) 不抛异常
+    import json as _json
+    for payload in ({'exp': 'soon'}, ['not', 'dict'], {'exp': None}):
+        raw = _json.dumps(payload).encode()
+        ticket = fc.b64u(raw) + '.' + fc.b64u(fc.sign(seed, raw))
+        assert fc.verify_ticket(public, ticket) is None
+
+
+def test_p1_identity_point_public_key_rejected():
+    from modules import federation_crypto as fc
+    # 单位元公钥 (0,1) 编码: y=1 -> 01 00...; 伪造签名须被拒
+    identity_public = bytes([1]) + bytes(31)
+    assert fc.verify(identity_public, b'msg', bytes(64)) is False

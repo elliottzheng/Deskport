@@ -286,9 +286,11 @@ def _startMemberClient():
         hub_base, member_id = ident.get('hubBase'), ident.get('memberId')
         if not hub_base or not member_id:
             return
+        from modules.federation_member import handlers
         client = FederationClient(hub_base, member_id,
                                   ident.get('memberName') or member_id,
-                                  scope=ident.get('scope'))
+                                  scope=ident.get('scope'),
+                                  handlers=handlers())
         threading.Thread(target=client.run_forever, daemon=True,
                          name='federation-ws-client').start()
     except Exception:  # noqa: BLE001 成员客户端起不来不拖垮主服务

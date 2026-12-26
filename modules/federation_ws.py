@@ -206,15 +206,27 @@ def issue_direct_ticket(actor, tier='full-scope', member=None):
     return ticket, claims
 
 
-def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations):
-    """成员侧验直连票据: 验签+吊销+成员封顶。返回 (claims|None, why)。"""
+_TIER_RANK = {'deny': 0, 'read': 1, 'read-only': 1, 'write': 2, 'full-scope': 3}
+
+
+def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations,
+                         member_id=None):
+    """成员侧验直连票据: 验签+吊销+绑定成员+档位封顶 (审计 P1)。
+    有效档 = min(票据 tier, 成员对该 actor 的档), 写 claims['effectiveTier']。"""
     claims = fc.verify_ticket(pinned_hub_public, ticket)
     if claims is None:
         return None, '票据验签失败或已过期'
+    bound = claims.get('member') or ''
+    if bound and member_id and bound != member_id:
+        return None, '票据绑定其他成员, 不可在此使用'
     if revocations is not None and revocations.is_revoked(claims):
         return None, '票据已被吊销'
-    if actor_tier(scope, claims.get('actor') or '') == 'deny':
+    member_tier = actor_tier(scope, claims.get('actor') or '')
+    ticket_tier = claims.get('tier') if claims.get('tier') in _TIER_RANK else 'read'
+    effective = min((member_tier, ticket_tier), key=lambda t: _TIER_RANK[t])
+    if effective == 'deny':
         return None, '成员拒绝该 actor 直连'
+    claims['effectiveTier'] = effective
     return claims, ''
 
 
