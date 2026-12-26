@@ -176,8 +176,9 @@ def requireAgentScope(scope=SCOPE_FULL):
     """
     agent = agentFromRequest()
     if agent is None:
-        if getattr(g, 'directTicketTier', '') in ('write', 'full', 'full-scope'):
-            return {'name': getattr(g, 'agentTokenName', 'direct-ticket'), 'scope': SCOPE_FULL}, None
+        from modules.agent_ticket import ticketAgent
+        agent, err = ticketAgent(scope)   # 直连票据分档 (agent_ticket)
+        if agent is not None or err is not None: return agent, err
         return None, (jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401)
     denied = scopeDenied(agent, scope)
     if denied is not None:

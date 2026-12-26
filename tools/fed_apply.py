@@ -86,6 +86,30 @@ def writeDeployVersion(root, metadata):
     return path
 
 
+def safeRel(rel):
+    """zip-slip 防护 (Gemini P1-2): 包内/清单相对路径归一化校验。
+    拒绝绝对路径、盘符、.. 段、空段与 NUL; 反斜杠按分隔符处理
+    (Windows 上 ..\\evil 同样是穿越)。返回归一化正斜杠相对路径。"""
+    rel = str(rel or '').replace('\\', '/')
+    if not rel or '\x00' in rel or rel.startswith('/') or ':' in rel.split('/')[0]:
+        raise ValueError('非法包内路径: %r' % rel)
+    parts = [p for p in rel.split('/') if p not in ('', '.')]
+    if not parts or '..' in parts:
+        raise ValueError('非法包内路径: %r' % rel)
+    return '/'.join(parts)
+
+
+def safeJoin(base, rel):
+    """rel 落在 base 之下才返回目标路径, 否则 ValueError。
+    realpath 解析父目录符号链接, 防 staging/root 内链接指外。"""
+    rel = safeRel(rel)
+    base = os.path.realpath(base)
+    dst = os.path.realpath(os.path.join(base, *rel.split('/')))
+    if os.path.commonpath([base, dst]) != base:
+        raise ValueError('包内路径越界: %r' % rel)
+    return dst
+
+
 def entriesOf(zpath):
     """返回 [(zip 内名, 目标相对路径)]；GitHub zipball 那种单一顶层目录会剥掉。"""
     with zipfile.ZipFile(zpath) as z:
@@ -102,7 +126,7 @@ def entriesOf(zpath):
         k = n[len(strip):] if strip and n.startswith(strip) else n
         if not k or k == '_manifest.json':
             continue
-        out.append((n, k))
+        out.append((n, safeRel(k)))   # zip-slip: 入口即拒穿越条目
     return out
 
 
@@ -110,10 +134,10 @@ def backupFiles(root, rels, backupDir):
     os.makedirs(backupDir, exist_ok=True)
     saved = []
     for rel in rels:
-        src = os.path.join(root, rel)
+        src = safeJoin(root, rel)
         if not os.path.isfile(src):
             continue
-        dst = os.path.join(backupDir, rel)
+        dst = safeJoin(backupDir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
         saved.append(rel)
@@ -129,8 +153,11 @@ def restoreFiles(root, backupDir):
     with io.open(meta, encoding='utf-8') as f:
         saved = json.load(f)
     for rel in saved:
-        src = os.path.join(backupDir, rel)
-        dst = os.path.join(root, rel)
+        try:
+            src = safeJoin(backupDir, rel)
+            dst = safeJoin(root, rel)
+        except ValueError:
+            continue    # 备份清单被篡改的越界条目跳过, 不写穿 root
         if os.path.isfile(src):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
@@ -148,14 +175,14 @@ def applyBundle(zpath, root, staging):
             base = os.path.basename(rel)
             if base in PROTECTED:
                 continue
-            dst = os.path.join(staging, rel)
+            dst = safeJoin(staging, rel)   # 必须落在 staging 之下
             os.makedirs(os.path.dirname(dst) or staging, exist_ok=True)
             with z.open(src) as fin, open(dst, 'wb') as fout:
                 shutil.copyfileobj(fin, fout)
             written.append(rel)
     for rel in written:
-        src = os.path.join(staging, rel)
-        dst = os.path.join(root, rel)
+        src = safeJoin(staging, rel)
+        dst = safeJoin(root, rel)   # 必须落在 root 之下
         os.makedirs(os.path.dirname(dst) or root, exist_ok=True)
         tmp = dst + '.fed-new'
         shutil.copy2(src, tmp)
@@ -280,7 +307,12 @@ def main(argv=None):
             message='包内构建号 %s 与请求 %s 不一致' % (manifest.get('build'), args.build))
         return 2
 
-    rels = sorted(manifest.get('files') or {})
+    try:
+        rels = sorted(safeRel(r) for r in (manifest.get('files') or {}))
+    except ValueError as exc:
+        log(status, state='failed', build=args.build, step='verify',
+            message='包内路径非法 (zip-slip 防护): %s' % exc)
+        return 2
     metadata = deployMetadata(manifest, args.build)
     log(status, state='running', build=args.build, commit=metadata['commit'],
         dirty=metadata['dirty'], step='backup', files=len(rels))
@@ -292,7 +324,7 @@ def main(argv=None):
     log(status, state='running', build=args.build, step='apply', backup=len(saved))
     try:
         written = applyBundle(args.zip, root, staging)
-    except (OSError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
         restoreFiles(root, backupDir)
         log(status, state='failed', build=args.build, step='apply',
             message='覆盖失败，已还原: %s' % exc, backup=len(saved))

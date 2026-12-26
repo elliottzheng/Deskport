@@ -288,9 +288,13 @@ def register(app):
             from modules import agent_api as agentModule
             agent = agentModule.agentFromRequest()
             if agent is not None:
-                denied = agentModule.scopeDenied(agent, agentModule.SCOPE_FULL)
-                if denied is not None:
-                    return denied
+                # GET 只读: 任何有效令牌放行 (与上方注释一致, Gemini P1-1
+                # 曾强制 SCOPE_FULL 与注释矛盾); 建/改/删仍全权令牌
+                if request.method != 'GET':
+                    denied = agentModule.scopeDenied(
+                        agent, agentModule.SCOPE_FULL)
+                    if denied is not None:
+                        return denied
                 g.agentTokenName = agent.get('name') or ''
                 g.agentOnBehalfOf = str(agent.get('onBehalfOf') or '')
                 g.agentLead = str(agent.get('lead') or '')

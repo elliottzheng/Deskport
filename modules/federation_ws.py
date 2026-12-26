@@ -251,6 +251,35 @@ def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations,
     return claims, ''
 
 
+# 直连票据端点分档 (Gemini P1-1): 管理面端点只有 full-scope 票据可打,
+# write 不再直接等同 SCOPE_FULL; read 只打 GET 只读端点。
+_TICKET_FULL_ONLY = ('/api/agent/federation/invite',
+                     '/api/agent/federation/join-out',
+                     '/api/agent/federation/remove-member',
+                     '/api/agent/federation/direct-ticket',
+                     '/api/agent/federation/update-all',
+                     '/api/agent/announce', '/api/agent/lead')
+
+
+def direct_ticket_allows(tier, method, path, scope='full'):
+    """票据档位 -> 端点放行判定。返回 (ok, why)。
+    read: 仅 GET 且非管理面 (hosts/skills/update-status/share 只读等);
+    write: 业务写端点 (exec/sftp/sessions/share/upload/tasks) 可打,
+    管理面 (联邦邀请/删成员/发新票/全机群更新/公告/主管注册) 不可;
+    full-scope: 全放行。scope 是端点要求的令牌 scope (full/share/upload)。"""
+    tier = {'read-only': 'read', 'full': 'full-scope'}.get(tier, tier)
+    if tier == 'full-scope':
+        return True, ''
+    if tier not in ('read', 'write'):
+        return False, '直连票据档位 %s 不可访问' % (tier or '(空)')
+    if any(path == p or path.startswith(p + '/')
+           for p in _TICKET_FULL_ONLY):
+        return False, '直连票据档位 %s 不可访问管理端点 %s' % (tier, path)
+    if tier == 'read' and str(method or '').upper() != 'GET':
+        return False, '直连票据档位 read 不可写'
+    return True, ''
+
+
 # ---------------------------------------------------------------- Hub 注册表
 
 def hello_signed_bytes(payload):

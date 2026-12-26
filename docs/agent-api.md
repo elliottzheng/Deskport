@@ -343,8 +343,11 @@ POST /api/agent/federation/update-all
 
 直连票据用法：拿票后直连成员实例，请求带 `X-Deskport-Ticket: <票据>`
 （不带令牌）；成员用钉扎的 hub 公钥验签并核对绑定成员，有效档 =
-`min(票据 tier, 成员对该 actor 的档)`，`read` 只读、且只开放
-`/api/tasks*` 与 `/api/agent/*`。票据等同短期全权凭证，按令牌保管。
+`min(票据 tier, 成员对该 actor 的档)`，且只开放 `/api/tasks*` 与
+`/api/agent/*`。端点按档分级：`read` 只打 GET 只读端点（hosts/skills/
+update-status 等）；`write` 可打业务写端点（exec/sftp/sessions/tasks）
+但不可打管理面（联邦 invite/join-out/remove-member/direct-ticket/
+update-all、announce、lead 注册）；`full-scope` 全放行。票据按令牌保管。
 
 ## 认证与错误格式
 
