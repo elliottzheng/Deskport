@@ -219,8 +219,6 @@ def getAgentNodes():
                     'models': _strList(item.get('models')),
                     'model': str(item.get('model') or '').strip(),
                     'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
-                    'transport': transport,
-                    'publicKey': str(item.get('publicKey') or '')})
     return out
 
 
