@@ -19,7 +19,6 @@ import os
 import threading
 import time
 
-import requests
 from flask import Blueprint, jsonify
 
 import config
@@ -206,8 +205,9 @@ def onMemberOnline(remote, report, repush):
 
 def summarize(results, skipped):
     """update-all 汇总分类: 成功(已接受应用中)/缓应用/离线/失败/跳过。"""
-    summary = {'total': len(results) + len(skipped), 'applying': 0,
-               'deferred': 0, 'offline': 0, 'failed': 0, 'skipped': 0}
+    summary = {'total': len(results) + len(skipped), 'done': 0,
+               'applying': 0, 'deferred': 0, 'offline': 0, 'failed': 0,
+               'skipped': 0, 'unknown': 0}
     for row in results:
         state = row.get('state') or ('applying' if row.get('ok') else 'failed')
         if state == 'pending':
@@ -219,6 +219,8 @@ def summarize(results, skipped):
     for row in skipped:
         if row.get('code') in ('offline', 'unreachable'):
             summary['offline'] += 1
+        elif row.get('code') == 'unknown' or row.get('state') == 'unknown':
+            summary['unknown'] += 1     # 从未推送 != 离线 (Gemini 回归)
         else:
             summary['skipped'] += 1
     summary['ok'] = summary['failed'] == 0
@@ -253,87 +255,7 @@ def statusView(remotes, memberInfo=None):
             'members': members,
             'summary': summarize(
                 [{'state': m['state'], 'ok': m['state'] in ('done', 'applying')}
-                 for m in members if m['state'] != 'unknown'],
-                [{'code': 'offline'} for m in members
-                 if m['state'] == 'unknown'])}
-
-
-def memberStatus(remote):
-    try:
-        r = requests.get(remote['base'] + '/api/federation/update/status',
-                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
-        return r.json() if r.status_code == 200 else {}, 'HTTP %d' % r.status_code
-    except (requests.RequestException, ValueError) as exc:
-        return {}, '成员不可达: %s' % exc
-
-def nodeView(item):
-    status = item.get('modelStatus') or {}
-    status = status if isinstance(status, dict) else {}
-    good = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is True)
-    bad = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is False)
-    unknown = max(0, len(status) - good - bad)
-    health = ('%d 可用 / %d 不可用 / %d 未确认' % (good, bad, unknown)
-              if status else '未探测')
-    return {'name': str(item.get('name') or ''), 'kind': str(item.get('kind') or ''),
-            'via': str(item.get('via') or ''), 'os': str(item.get('os') or ''),
-            'health': health, 'usable': good, 'unavailable': bad}
-
-def memberNodes(remote):
-    try:
-        r = requests.get(remote['base'] + '/api/tasks/nodes?modelStatus=1',
-                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
-        if r.status_code != 200:
-            return [], '成员执行点 HTTP %d' % r.status_code
-        data = r.json()
-        if not isinstance(data, dict) or not isinstance(data.get('nodes'), list):
-            return [], '成员执行点响应格式错误'
-        return [nodeView(n) for n in data['nodes'] if isinstance(n, dict)], ''
-    except (requests.RequestException, ValueError) as exc:
-        return [], '成员执行点不可达: %s' % exc
-
-def wsMemberInfo(remote):
-    """WS 成员的更新看板 info (hubStatus 用): 无 HTTP 上游可问, 从
-    registry 连接的 hello 健康报告 + 推送落盘状态合成, 形状与 pull
-    成员 _memberInfo 对齐。返回 (info, why); 离线 why 非空但 info 带
-    上次已知 build, 看板不至于一片空白。"""
-    from modules.federation_ws import OFFLINE_AFTER_SEC, registry
-    conn = registry().connections.get(remote['id'])
-    row = get(remote['id']) or {}
-    online = bool(conn) and not getattr(conn, 'closed', False) \
-        and time.time() - conn.last_seen <= OFFLINE_AFTER_SEC
-    report = (conn.report.get('hello') or {}) if conn else {}
-    caps = ((conn.scope or {}).get('capabilities') or {}) if conn else {}
-    info = {'build': report.get('build') or row.get('currentBuild') or '',
-            'commit': report.get('commit') or '',
-            'codeRev': report.get('codeRev')
-            or row.get('currentCodeRev') or '',
-            'dirty': report.get('dirty') is True,
-            'enabled': bool(caps.get('update')) if online else False,
-            'transport': 'ws', 'online': online,
-            'lastSeen': int(conn.last_seen) if conn else 0,
-            'pushState': row.get('state') or '',
-            # hello 报告不带更新摘要: 标记未知, 别让 delta 误报摘要不同
-            'summaryUnknown': True,
-            'applied': {'state': report.get('updateState') or '',
-                        'message': report.get('message') or ''}}
-    state = str(report.get('updateState') or '')
-    if not online:
-        status = {'state': 'running', 'step': '成员离线, 等待重连',
-                  'build': info['build']}
-    elif state in ('done', 'applied', 'rolled-back', 'failed', 'dry-run'):
-        status = {'state': state, 'message': report.get('message') or '',
-                  'build': info['build']}
-    elif row.get('state') == 'done':
-        status = {'state': 'done', 'build': info['build']}
-    else:
-        status = {'state': 'running', 'build': info['build'],
-                  'step': row.get('state') or '已连接'}
-    info['status'] = status
-    nodes = (conn.report.get('nodes.report') if conn else None)
-    if isinstance(nodes, dict):
-        nodes = nodes.get('nodes')
-    info['nodes'] = nodes if isinstance(nodes, list) else []
-    return info, ('' if online else 'WS 成员离线（上线自动补推）')
+                 for m in members], [])}
 
 
 @blueprint.route('/api/agent/federation/update-status', methods=['GET'])
@@ -346,6 +268,60 @@ def agentUpdateStatus():
         return err
     return jsonify(statusView(federation.remotes(),
                               memberInfo=fed_update._memberInfo))
+
+
+_jobs = {}              # key -> Thread (后台推送任务, 防同键重复启动)
+_jobResults = {}        # key -> 最近一次结果/异常文案 (update-status 旁证)
+
+
+def startJob(key, fn):
+    """后台线程跑推送 (含退避重试), 请求线程立即返回 (Gemini 回归 4:
+    同步退避可达十余分钟堵死请求)。同 key 已在跑返回 False 不重复启动;
+    结果落盘状态经 update-status 查, 这里只留最近结果供诊断/测试等待。"""
+    with _lock:
+        cur = _jobs.get(key)
+        if cur is not None and cur.is_alive():
+            return False
+
+        def run():
+            try:
+                _jobResults[key] = {'ok': True, 'result': fn()}
+            except Exception as exc:    # 后台失败不炸请求线程, 落日志+结果
+                _log.warning('后台推送任务 %s 失败: %s', key, exc)
+                _jobResults[key] = {'ok': False, 'error': str(exc)}
+            finally:
+                with _lock:
+                    if _jobs.get(key) is threading.current_thread():
+                        _jobs.pop(key, None)
+        thread = threading.Thread(target=run, daemon=True,
+                                  name='fed-push-%s' % key)
+        _jobs[key] = thread
+    thread.start()
+    return True
+
+
+def jobRunning(key):
+    with _lock:
+        cur = _jobs.get(key)
+        return bool(cur is not None and cur.is_alive())
+
+
+def jobResult(key):
+    return _jobResults.get(key) or {}
+
+
+def waitJobs(timeout=30):
+    """等全部后台推送任务收尾 (测试/停机收尾用); 返回是否全收尾。"""
+    deadline = time.time() + timeout
+    while True:
+        with _lock:
+            alive = [t for t in _jobs.values() if t.is_alive()]
+        if not alive:
+            return True
+        if time.time() >= deadline:
+            return False
+        for thread in alive:
+            thread.join(timeout=max(0.0, deadline - time.time()))
 
 
 def pushAll(remotes, build, codeRev, pushWs, pushPull, memberInfo):

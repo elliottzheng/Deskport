@@ -46,4 +46,4 @@ call METHOD PATH [JSON]、federation invite|join-out|update-all|update-status。
 - 失败重试：可重试失败（408/429/5xx/推送异常）退避重试至多 3 次（间隔 5/15/45 秒，`DESKPORT_UPDATE_RETRY_DELAYS` 可覆盖）；离线与永久错误（403 未开启等）不重试。
 - 离线补推：WS 成员离线记 offline+目标 build，上线 hello 时若目标仍是 Hub 当前 build 且未生效，后台自动补推（缓应用 deferred 不重推）。
 - 健康确认：成员 hello 带签名健康回报（build/codeRev/fed_apply 状态）；done 只认回报 build==目标，rolled-back/failed 对账为 failed 并记原因。成员侧 fed_apply 应用前备份、重启后健康探测、失败自动回滚旧包并落盘 health/ok。
-- update-all 返回 summary 分类：applying/deferred/offline/failed/skipped/total/ok，results 每行带 state/deferred/attempts。
+- update-all/update-remote 后台异步执行、立即 202 受理（alreadyRunning 表示已有同类任务在跑），进度轮询 update-status；summary 分类：done/applying/deferred/offline/failed/skipped/unknown/total/ok（unknown=从未推送，不算离线）。

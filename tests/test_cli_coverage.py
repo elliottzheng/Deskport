@@ -170,3 +170,19 @@ def test_federation_remove_member_and_direct_ticket(monkeypatch, tmp_path):
         run(monkeypatch, tmp_path, ['federation', 'remove-member'])
     with pytest.raises(SystemExit):
         run(monkeypatch, tmp_path, ['federation', 'direct-ticket'])
+
+
+def test_federation_invite_update_all_body_passthrough(monkeypatch, tmp_path):
+    """Gemini 回归 3: invite/update-all 的 JSON body 不能被静默丢弃
+    (invite revoke 曾变发新码, update-all ids 曾变全机群推送)。"""
+    c = run(monkeypatch, tmp_path,
+            ['federation', 'invite', '{"revoke": true}'])
+    assert c[0][1].endswith('/api/agent/federation/invite')
+    assert c[0][3] == {'revoke': True}
+    c = run(monkeypatch, tmp_path,
+            ['federation', 'update-all', '{"ids": ["m1"]}'])
+    assert c[0][3] == {'ids': ['m1']}
+    c = run(monkeypatch, tmp_path, ['federation', 'update-all'])
+    assert c[0][3] == {}
+    c = run(monkeypatch, tmp_path, ['federation', 'update-status'])
+    assert c[0][0] == 'GET' and c[0][3] is None

@@ -125,8 +125,9 @@ def test_push_all_summary(monkeypatch):
     results, skipped, summary = push.pushAll(
         remotes, 'b2', 'rev2', push_ws,
         lambda r: ({'member': {'accepted': True}}, 202), member_info)
-    assert summary == {'total': 4, 'applying': 1, 'deferred': 1,
-                       'offline': 2, 'failed': 0, 'skipped': 0, 'ok': True}
+    assert summary == {'total': 4, 'done': 0, 'applying': 1, 'deferred': 1,
+                       'offline': 2, 'failed': 0, 'skipped': 0,
+                       'unknown': 0, 'ok': True}
     assert push.get('lap')['state'] == 'offline'
     assert push.get('i7')['currentBuild'] == 'b1'
 
@@ -148,3 +149,46 @@ def test_hello_report_signed_and_compat():
     assert b'report' not in hello_signed_bytes(base)
     with_report = dict(base, report={'build': 'b2'})
     assert b'b2' in hello_signed_bytes(with_report)
+
+
+def test_summarize_done_and_unknown_not_failed_or_offline():
+    """Gemini 回归 1: done 曾被误算 failed 使 summary.ok=False;
+    从未推送的 unknown 曾被误算 offline。"""
+    s = push.summarize([{'state': 'done', 'ok': True}], [])
+    assert s['done'] == 1 and s['failed'] == 0 and s['ok'] is True
+    s = push.summarize([{'state': 'unknown'}, {'state': 'done'}],
+                       [{'code': 'unknown'}])
+    assert s['unknown'] == 2 and s['offline'] == 0 and s['ok'] is True
+    push.record(WS, 'done', 'b2', healthOk=True)
+    view = push.statusView([WS, PULL])
+    assert view['summary']['done'] == 1
+    assert view['summary']['unknown'] == 1
+    assert view['summary']['offline'] == 0 and view['summary']['ok'] is True
+
+
+def test_start_job_async_immediate_and_no_duplicate():
+    """Gemini 回归 4: 退避重试在后台线程跑, startJob 立即返回;
+    同 key 重复启动被拒, waitJobs 等收尾。"""
+    import threading
+    gate = threading.Event()
+    started = time.time()
+    assert push.startJob('t-async', lambda: gate.wait(5)) is True
+    assert time.time() - started < 1          # 不堵调用线程等任务完成
+    assert push.jobRunning('t-async')
+    assert push.startJob('t-async', lambda: None) is False
+    gate.set()
+    assert push.waitJobs(timeout=5)
+    assert not push.jobRunning('t-async')
+    assert push.jobResult('t-async')['ok'] is True
+
+
+def test_register_no_duplicate_on_connect_hook():
+    """Gemini 回归 5: 多次 create_app/register 不重复挂 _repushOnOnline。"""
+    from flask import Flask
+    from modules import fed_update
+    from modules.federation_ws import registry
+    reg = registry()
+    before = reg.on_connect.count(fed_update._repushOnOnline)
+    fed_update.register(Flask('t1'))
+    fed_update.register(Flask('t2'))
+    assert reg.on_connect.count(fed_update._repushOnOnline) == max(before, 1)

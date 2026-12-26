@@ -141,7 +141,7 @@ console.log(JSON.stringify(cases.map(c => methods.scopeText(c))));
     out = subprocess.run(
         [node, '-e', script,
          os.path.join(root, 'frontend', 'assets', 'js', 'fleet.js')],
-        capture_output=True, text=True, timeout=30)
+        capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == [
         '共享 tasks=write exec=read terminal apps=a,b',

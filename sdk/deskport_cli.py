@@ -265,7 +265,7 @@ def _dispatch(args, base, token, prof):
         body = json.loads(args.json_body) if (args.json_body or '').startswith('{') else None
         if args.action in ('invite', 'update-all', 'update-status'):
             return _out(call(base, '/api/agent/federation/' + args.action, token,
-                             None if args.action == 'update-status' else {},
+                             None if args.action == 'update-status' else (body or {}),
                              timeout=300 if args.action == 'update-all' else 30))
         if args.action == 'join-out':
             return _out(call(base, '/api/agent/federation/join-out', token, body or

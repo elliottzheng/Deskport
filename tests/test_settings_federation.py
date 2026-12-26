@@ -251,7 +251,7 @@ console.log(JSON.stringify({
 }));
 '''
     res = subprocess.run([node, '-e', probe, script],
-                         capture_output=True, text=True, timeout=20)
+                         capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert res.returncode == 0, res.stderr
     data = json.loads(res.stdout)
     assert data['same']['hint'] == '同代码（构建戳不同）'
@@ -281,7 +281,8 @@ def test_update_all_accepts_full_federation_token(cfgfile, monkeypatch):
     with app.test_client() as c:
         r = c.post('/api/settings/federation/update-all', json={},
                    headers={'X-Deskport-Token': 'fed-token-123'})
-    assert r.status_code == 200 and r.get_json()['results'] == []
+    assert r.status_code == 202 and r.get_json()['async'] is True
+    assert r.get_json()['members'] == []
 
 
 def test_settings_federation_update_ui_contract():

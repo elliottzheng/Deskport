@@ -20,7 +20,8 @@ from flask import Blueprint, jsonify, request
 
 import config
 import modules.meta as meta
-from modules import events, fed_update_push, federation, update_notes
+from modules import (events, fed_update_board, fed_update_push,
+                     federation, update_notes)
 
 _log = logging.getLogger('fed-update')
 blueprint = Blueprint('fed_update', __name__)
@@ -44,9 +45,10 @@ _pushing = set()
 codeRevOf = meta.codeRevOf
 compareVersions = meta.compareVersions
 # 成员状态/执行点查询在 fed_update_push (本文件撞 400 行预算), 别名保接缝
-_memberStatus = fed_update_push.memberStatus
-_nodeView = fed_update_push.nodeView
-_memberNodes = fed_update_push.memberNodes
+_memberStatus = fed_update_board.memberStatus
+_nodeView = fed_update_board.nodeView
+_memberNodes = fed_update_board.memberNodes
+_memberDelta = fed_update_board.memberDelta
 
 def _summaryBlob(summary):
     return json.dumps(summary, ensure_ascii=False, indent=1).encode('utf-8')
@@ -135,33 +137,6 @@ def _memberInfo(remote):
         return None, '成员不可达: %s' % exc
 
 
-def _memberDelta(info, hubUpdate, hubVersion):
-    applied = info.get('applied') if isinstance(info.get('applied'), dict) else {}
-    hubBuild = str(hubUpdate.get('build') or hubVersion.get('build') or '')
-    memberBuild = str(info.get('build') or '')
-    appliedBuild = str(applied.get('summaryBuild') or applied.get('build') or '')
-    buildMatch = bool(hubBuild and memberBuild and hubBuild == memberBuild)
-    hubCode, memberCode = codeRevOf(hubVersion), codeRevOf(info)
-    if hubCode and memberCode:
-        compareBy = 'codeRev'
-        codeRevMatch = hubCode == memberCode
-        versionMatch = codeRevMatch
-    else:
-        compareBy = 'build' if hubBuild and memberBuild else ''
-        codeRevMatch = None
-        versionMatch = buildMatch if compareBy else False
-    summaryMatch = info.get('summaryUnknown') is True or (
-        applied.get('title') == hubUpdate.get('title')
-        and applied.get('urgency') == hubUpdate.get('urgency'))
-    return {'hubBuild': hubBuild, 'memberBuild': memberBuild,
-            'buildMatch': buildMatch, 'hubCodeRev': hubCode, 'memberCodeRev': memberCode,
-            'codeRevMatch': codeRevMatch, 'compareBy': compareBy,
-            'versionMatch': versionMatch, 'hubTitle': hubUpdate.get('title') or '',
-            'hubUrgency': hubUpdate.get('urgency') or '',
-            'appliedBuild': appliedBuild, 'appliedTitle': applied.get('title') or '',
-            'appliedUrgency': applied.get('urgency') or '', 'summaryMatch': summaryMatch,
-            'needsUpdate': bool(compareBy) and (not versionMatch or not summaryMatch)}
-
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
 def updateConfig():
     """本机作为成员: 开不开联邦更新、自拉源地址（空 = 只收中枢推送）。"""
@@ -192,7 +167,7 @@ def hubStatus():
            'hubUpdateReason': hubUpdate.get('summaryReason') or '', 'members': []}
     for remote in [r for r in remotes if r]:
         ws = remote.get('transport') == 'ws'   # WS 成员无 HTTP 上游可问
-        info, why = fed_update_push.wsMemberInfo(remote) if ws \
+        info, why = fed_update_board.wsMemberInfo(remote) if ws \
             else _memberInfo(remote)
         member = info or {}
         comparison = ({'relation': 'unreachable', 'label': why} if why
@@ -273,26 +248,39 @@ def _endPush(mid):
 
 @blueprint.route('/api/settings/federation/update-remote', methods=['POST'])
 def hubPush():
-    """把本机当前版本推给一台成员；摘要过期仍推送并显式返回警告。"""
+    """把本机当前版本推给一台成员: 后台任务执行 (打包+退避重试可达
+    十余分钟, 不堵请求线程, Gemini 回归 4), 立即 202 受理; 进度/结果
+    查 update-status 的落盘状态。摘要过期仍推送并显式返回警告。"""
     data = request.get_json(silent=True) or {}
     mid = str(data.get('id') or '').strip()
     remote = federation.findRemote(mid) if mid else None
     if not remote:
         return jsonify({'error': '联邦成员不存在: %s' % (mid or '(空)')}), 404
-    path, build, sha = _bundleBytes()
     upd = update_notes.currentSummary()
-    doPush = (lambda: _pushRemoteWs(remote, path, build, sha, upd)) \
-        if remote.get('transport') == 'ws' else \
-        (lambda: _pushRemote(remote, path, build, sha, upd,
-                             request.remote_addr or ''))
-    payload, code, row = fed_update_push.pushWithRetry(
-        remote, doPush, build, meta.CODEREV)
-    payload = dict(payload, pushState=row.get('state'),
-                   attempts=row.get('attempts'))
-    return jsonify(payload), (200 if 200 <= code < 300 else code)
+    fromAddr = request.remote_addr or ''
+    fed_update_push.record(remote, 'pending', meta.BUILD, meta.CODEREV,
+                           attempts=0, lastError='', deferred=False)
+
+    def run():
+        path, build, sha = _bundleBytes()
+        doPush = (lambda: _pushRemoteWs(remote, path, build, sha, upd)) \
+            if remote.get('transport') == 'ws' else \
+            (lambda: _pushRemote(remote, path, build, sha, upd, fromAddr))
+        return fed_update_push.pushWithRetry(remote, doPush, build,
+                                            meta.CODEREV)
+    started = fed_update_push.startJob('one:' + mid, run)
+    return jsonify({'accepted': True, 'async': True,
+                    'alreadyRunning': not started, 'id': mid,
+                    'build': meta.BUILD, 'commit': meta.COMMIT,
+                    'codeRev': meta.CODEREV, 'dirty': meta.DIRTY,
+                    'pushState': 'pending', 'update': upd,
+                    'hubUpdateStale': upd.get('summaryStale') is True,
+                    'hubUpdateReason': upd.get('summaryReason') or ''}), 202
 @blueprint.route('/api/settings/federation/update-all', methods=['POST'])
 def hubPushAll():
-    """逐台推送全部可达且已开启的成员；单台失败不阻断后续成员。"""
+    """推送全部/所选成员: 后台任务逐台 (有界并发见 pushAll) 执行,
+    立即 202 受理不堵请求线程; 单台失败不阻断后续, 结果查
+    update-status 落盘状态与 summary。"""
     data = request.get_json(silent=True) or {}
     wanted = data.get('ids')
     if wanted is not None and (not isinstance(wanted, list)
@@ -300,27 +288,37 @@ def hubPushAll():
         return jsonify({'error': 'ids 必须是字符串数组'}), 400
     selected = set(wanted or [])
     remotes = [r for r in federation.remotes() if not selected or r['id'] in selected]
-    path, build, sha = _bundleBytes()
     upd = update_notes.currentSummary()
-    out = {'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
-           'dirty': meta.DIRTY, 'results': [], 'skipped': [],
-           'hubUpdateStale': upd.get('summaryStale') is True,
-           'hubUpdateReason': upd.get('summaryReason') or ''}
     fromAddr = request.remote_addr or ''
-    results, skipped, summary = fed_update_push.pushAll(
-        remotes, build, meta.CODEREV,
-        lambda r: _pushRemoteWs(r, path, build, sha, upd),
-        lambda r: _pushRemote(r, path, build, sha, upd, fromAddr),
-        _memberInfo)
-    for row in results:
-        row['update'] = upd
-    out.update(results=results, skipped=skipped, summary=summary)
-    events.log('settings.federation.update-all', '', 'ok',
-               'build=%s results=%d skipped=%d%s %s' % (
-                   build, len(out['results']), len(out['skipped']),
-                   ' SUMMARY_STALE' if out['hubUpdateStale'] else '',
-                   ','.join('%s:%s' % (x['id'], x['code']) for x in out['skipped'])), fromAddr)
-    return jsonify(out)
+    for remote in remotes:
+        fed_update_push.record(remote, 'pending', meta.BUILD, meta.CODEREV,
+                               attempts=0, lastError='', deferred=False)
+
+    def run():
+        path, build, sha = _bundleBytes()
+        results, skipped, summary = fed_update_push.pushAll(
+            remotes, build, meta.CODEREV,
+            lambda r: _pushRemoteWs(r, path, build, sha, upd),
+            lambda r: _pushRemote(r, path, build, sha, upd, fromAddr),
+            _memberInfo)
+        for row in results:
+            row['update'] = upd
+        events.log('settings.federation.update-all', '', 'ok',
+                   'build=%s results=%d skipped=%d%s %s' % (
+                       build, len(results), len(skipped),
+                       ' SUMMARY_STALE' if upd.get('summaryStale') else '',
+                       ','.join('%s:%s' % (x['id'], x['code'])
+                                for x in skipped)), fromAddr)
+        return results, skipped, summary
+    started = fed_update_push.startJob('all', run)
+    return jsonify({'accepted': True, 'async': True,
+                    'alreadyRunning': not started,
+                    'build': meta.BUILD, 'commit': meta.COMMIT,
+                    'codeRev': meta.CODEREV, 'dirty': meta.DIRTY,
+                    'members': [r['id'] for r in remotes],
+                    'results': [], 'skipped': [],
+                    'hubUpdateStale': upd.get('summaryStale') is True,
+                    'hubUpdateReason': upd.get('summaryReason') or ''}), 202
 @blueprint.route('/api/agent/federation/update-all', methods=['POST'])
 def agentPushAll():
     """全权主管令牌推送成员更新 (主人指示: 推送不需主人手动点)。"""
@@ -394,4 +392,6 @@ def register(app):
     app.register_blueprint(fed_update_push.blueprint)
     update_notes.register(app)
     from modules.federation_ws import registry
-    registry().on_connect.append(_repushOnOnline)
+    reg = registry()
+    if _repushOnOnline not in reg.on_connect:   # 多次 create_app 防重复挂载
+        reg.on_connect.append(_repushOnOnline)

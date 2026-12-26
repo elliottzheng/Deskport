@@ -407,7 +407,7 @@
                              + (warning ? '\n警告：' + warning : '')
                              + '\n逐台执行，单台失败不阻断其它成员。')) { return; }
                 this.fedUpdateAllBusy = true;
-                this.fedUpdateAllMsg = '正在逐台推送…';
+                this.fedUpdateAllMsg = '正在受理推送…';
                 try {
                     const resp = await fetch('/api/settings/federation/update-all', {
                         method: 'POST',
@@ -418,18 +418,13 @@
                     if (!resp.ok) { throw new Error(d.error || ('HTTP ' + resp.status)); }
                     this.fedUpdateStale = d.hubUpdateStale === true;
                     this.fedUpdateReason = d.hubUpdateReason || '';
-                    this.fedUpdateResults = d.results || [];
-                    this.fedUpdateSkipped = d.skipped || [];
-                    const ok = this.fedUpdateResults.filter(row => row.ok).length;
-                    const failed = this.fedUpdateResults.length - ok;
-                    this.fedUpdateAllMsg = '推送完成：成功 ' + ok + '，失败 ' + failed
-                        + '，跳过 ' + this.fedUpdateSkipped.length;
-                    const msgs = Object.assign({}, this.fedUpdateMsg);
-                    this.fedUpdateResults.forEach(row => {
-                        msgs[row.id] = pushResultText(row);
-                        if (row.ok) { this.pollUpdate(row.id); }
-                    });
-                    this.fedUpdateMsg = msgs;
+                    // 后台异步推送: 立即受理, 进度查 update-status 落盘状态
+                    this.fedUpdateResults = [];
+                    this.fedUpdateSkipped = [];
+                    this.fedUpdateAllMsg = d.alreadyRunning
+                        ? '已有推送任务在后台执行，进度见下方成员状态'
+                        : '已受理，后台逐台推送中，进度见下方成员状态';
+                    (d.members || []).forEach(id => this.pollUpdate(id));
                     this.loadUpdateStatus();
                 } catch (err) {
                     this.fedUpdateAllMsg = '推送失败: ' + err.message;

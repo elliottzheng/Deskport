@@ -1,12 +1,6 @@
 # -*- coding: utf-8 -*-
 """联邦更新分发 — 打包白名单、成员收包、落盘器（备份/回滚/不动配置）。"""
-import hashlib
-import io
-import json
-import os
-import subprocess
-import sys
-import zipfile
+import hashlib, io, json, os, subprocess, sys, zipfile  # noqa: E401
 
 import pytest
 
@@ -44,7 +38,6 @@ def tree(tmp_path, monkeypatch):
     monkeypatch.setattr(fed_update.meta, 'DIRTY', False)
     monkeypatch.setattr(config, 'stateDir', lambda: str(tmp_path / 'state'))
     return root
-
 
 def test_bundle_only_code_surface(tree):
     path, build, sha = fed_update.buildBundle(force=True)
@@ -95,8 +88,13 @@ def client(monkeypatch):
     c = app.test_client()
     with c.session_transaction() as sess:
         sess['authenticated'] = True
+    # 推送已异步化: 本文件集成用例让后台任务同步跑完再断言落盘/审计,
+    # 真异步 (立即返回/防重复) 在 test_fed_update_push 单测覆盖
+    def _run_job(key, fn):
+        fed_update.fed_update_push._jobResults[key] = {'ok': True, 'result': fn()}
+        return True
+    monkeypatch.setattr(fed_update.fed_update_push, 'startJob', _run_job)
     return c
-
 
 def test_member_requires_opt_in(tree, monkeypatch):
     from modules import update_notes
@@ -240,7 +238,7 @@ def test_hub_push_posts_bundle_to_member(tree, monkeypatch):
                                      'token': 'tok-b'} if mid == 'b' else None)
     c = client(monkeypatch)
     r = c.post('/api/settings/federation/update-remote', json={'id': 'b'})
-    assert r.status_code == 200
+    assert r.status_code == 202 and r.get_json()['async'] is True
     assert sent['url'] == 'http://b:6789/api/federation/update'
     assert sent['data']['build'] == 'b-test-2'
     assert sent['data']['commit'] == 'a' * 40
@@ -317,13 +315,14 @@ def fakeMembers(monkeypatch, states):
 def test_update_all_reachable_members(tree, monkeypatch):
     posts = fakeMembers(monkeypatch, {'a': 'ok', 'b': 'ok'})
     r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
-    assert r.status_code == 200
+    assert r.status_code == 202 and r.get_json()['async'] is True
     body = r.get_json()
-    assert posts == ['a', 'b'] and body['skipped'] == []
-    assert [x['id'] for x in body['results']] == ['a', 'b']
-    assert all(x['ok'] and x['error'] is None and x['member'] for x in body['results'])
-    assert body['results'][0]['member']['deferred'] is True
-    assert body['hubUpdateStale'] is True
+    results, skipped, _s = fed_update.fed_update_push.jobResult('all')['result']
+    assert posts == ['a', 'b'] and skipped == []
+    assert [x['id'] for x in results] == ['a', 'b']
+    assert all(x['ok'] and x['error'] is None and x['member'] for x in results)
+    assert results[0]['member']['deferred'] is True
+    assert body['hubUpdateStale'] is True and body['members'] == ['a', 'b']
     assert body['commit'] == 'a' * 40 and body['codeRev'] == 'a' * 40
 
 
@@ -332,13 +331,13 @@ def test_update_all_skips_and_continues_after_failure(tree, monkeypatch):
     audit = []
     monkeypatch.setattr(fed_update.events, 'log', lambda *args: audit.append(args))
     r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
-    assert r.status_code == 200
-    body = r.get_json()
+    assert r.status_code == 202
+    results, skipped, summary = fed_update.fed_update_push.jobResult('all')['result']
     assert posts == ['a', 'd', 'd', 'd']  # d 失败退避重试共 3 次
-    assert [(x['id'], x['ok']) for x in body['results']] == [('a', True), ('d', False)]
-    assert body['results'][1]['error'] == 'boom'
-    assert body['results'][1]['attempts'] == 3 and body['summary']['failed'] == 1
-    assert {x['id']: x['code'] for x in body['skipped']} == {'b': 'unreachable', 'c': 'disabled'}
+    assert [(x['id'], x['ok']) for x in results] == [('a', True), ('d', False)]
+    assert results[1]['error'] == 'boom'
+    assert results[1]['attempts'] == 3 and summary['failed'] == 1
+    assert {x['id']: x['code'] for x in skipped} == {'b': 'unreachable', 'c': 'disabled'}
     assert any(x[0] == 'settings.federation.update-all' for x in audit)
 
 
@@ -349,9 +348,10 @@ def test_update_all_concurrent_member_is_not_pushed_twice(tree, monkeypatch):
         r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
     finally:
         fed_update._endPush('a')
-    body = r.get_json()
-    assert posts == [] and body['results'][0]['ok'] is False
-    assert '已在推送中' in body['results'][0]['error']
+    assert r.status_code == 202
+    results = fed_update.fed_update_push.jobResult('all')['result'][0]
+    assert posts == [] and results[0]['ok'] is False
+    assert '已在推送中' in results[0]['error']
 
 
 def test_update_status_nodes_delta_and_detail(tree, monkeypatch):

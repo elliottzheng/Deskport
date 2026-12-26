@@ -332,11 +332,12 @@ GET  /api/agent/federation/update-status
 
 POST /api/agent/federation/update-all
 {"ids": ["<成员 id>", ...]}         ← 可选; 省略 = 全部可达且已开启成员
-→ 200 {"build", "commit", "codeRev", "dirty", "results": [...],
-       "skipped": [...], "summary": {...},
+→ 202 {"accepted": true, "async": true, "alreadyRunning": false,
+       "build", "commit", "codeRev", "dirty", "members": [...],
        "hubUpdateStale", "hubUpdateReason"}
-      单台失败/离线不阻断后续成员, 逐台结果看 results/skipped 与
-      update-status 的落盘状态（离线成员上线自动补推）
+      后台任务执行（打包+退避重试不堵请求线程）; 单台失败/离线不阻断
+      后续成员, 逐台结果轮询 update-status 的落盘状态与 summary
+      （离线成员上线自动补推）
 → 400 {"error": "ids 必须是字符串数组"}
 ```
 

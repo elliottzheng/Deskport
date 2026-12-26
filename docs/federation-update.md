@@ -71,8 +71,8 @@
 | POST | `/api/federation/update` | 收包（`file`+`build`+`sha256`+摘要字段）或自拉（`source`）→ 202（忙时 `deferred: true`） |
 | POST | `/api/settings/federation/update-config` | 本机开关与自拉源 |
 | GET | `/api/settings/federation/update-status[?id=]` | 中枢看板：`hubBuild`/`hubCommit`/`hubCodeRev`/`hubDirty` + `hubUpdate` + `hubUpdateStale`/`hubUpdateReason` + 各成员构建号/代码版本/`applied`/开关/`delta`/`nodes`/比较结果；带 `id` 时另回最近落盘 `status` |
-| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 成员 202 原样回传，响应带 `update`、`hubUpdateStale`/`hubUpdateReason` |
-| POST | `/api/settings/federation/update-all` | 批量推送（`{}` 全部，或 `{ids: [...]}` 选择）→ `{build, commit, codeRev, dirty, results, skipped, hubUpdateStale, hubUpdateReason}` |
+| POST | `/api/settings/federation/update-remote` | 中枢推送（`{id}`）→ 后台任务执行、立即 202 `{accepted, async, alreadyRunning, pushState: pending, update, hubUpdateStale/hubUpdateReason}`，进度查 update-status 落盘状态 |
+| POST | `/api/settings/federation/update-all` | 批量推送（`{}` 全部，或 `{ids: [...]}` 选择）→ 后台任务执行、立即 202 `{accepted, async, alreadyRunning, build, commit, codeRev, dirty, members, hubUpdateStale, hubUpdateReason}`，逐台结果查 update-status |
 
 鉴权：中枢带成员令牌（`X-Deskport-Token`）+ `X-Deskport-From`；成员侧不需要
 网页登录态。审计：`settings.federation.update`、`files.federation.update`。
@@ -121,10 +121,12 @@
 
 ### 6.1 批量推送与并发
 
-`POST /api/settings/federation/update-all` 依次处理 `remotes[]` 中可达且成员端
-`federationUpdate=true` 的机器。不可达、未开启的进 `skipped`；正在推送的成员
-返回明确错误（HTTP 409 语义），不会重复并发推送。单台失败写一条 `ok=false`
-结果后继续下一台。成员返回的忙时 `deferred` 原样放在 `member`，UI 显示等待空闲。
+`POST /api/settings/federation/update-all` 立即 202 受理，后台任务处理
+`remotes[]` 中可达且成员端 `federationUpdate=true` 的机器（打包与退避重试
+不堵请求线程）。不可达、未开启的记入落盘状态；正在推送的成员不会重复
+并发推送。单台失败不阻断后续成员；进度与逐台结果查
+`GET /api/agent/federation/update-status`（或设置页看板）的落盘状态，
+summary 分类含 done/applying/deferred/offline/failed/skipped/unknown。
 
 响应契约：
 
