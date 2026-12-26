@@ -49,8 +49,6 @@ URGENCY_LABELS = {
 }
 
 
-# ---------------------------------------------------------------- 摘要
-
 def summaryBinding(summary, build=None):
     """摘要声明 build 与当前构建的关系；build 缺失/不一致都算过期。"""
     current = str(meta.BUILD if build is None else build or '').strip()
@@ -62,7 +60,6 @@ def summaryBinding(summary, build=None):
         reason = 'update-summary.json build=%s 与当前构建 %s 不一致' % (declared, current)
     return {'build': current, 'summaryBuild': declared,
             'summaryStale': bool(reason), 'summaryReason': reason}
-
 
 def currentSummary(baseDir=None):
     """本机更新摘要；build 取当前运行构建，summaryBuild 保留文件原声明。"""
@@ -76,7 +73,6 @@ def currentSummary(baseDir=None):
     summary = dict(summary)
     summary.update(summaryBinding(summary))
     return summary
-
 
 def validate(summary):
     """部署门禁与打包前的同一把尺子；返回错误文本，'' = 合格。"""
@@ -101,7 +97,6 @@ def validate(summary):
         return 'changes 必须是非空数组'
     return ''
 
-
 def pendingFromForm(form, build, commit='', dirty=False):
     """推送方带来的摘要字段收敛成 status 里的 pending 条目（都可选，
     缺省 normal/web-only——摘要正文以包里的 update-summary.json 为准）。"""
@@ -118,17 +113,13 @@ def pendingFromForm(form, build, commit='', dirty=False):
             'summaryText': str(form.get('summaryText') or '')[:600]}
 
 
-# ---------------------------------------------------------------- 状态文件
-
 def updDir():
     path = os.path.join(config.stateDir(), UPD_DIR)
     os.makedirs(path, exist_ok=True)
     return path
 
-
 def statusPath():
     return os.path.join(updDir(), 'status.json')
-
 
 def readStatus():
     try:
@@ -136,7 +127,6 @@ def readStatus():
             return json.load(f)
     except (OSError, ValueError):
         return {}
-
 
 def writeStatus(**fields):
     """web 进程侧写状态（fed_apply 落盘器用它自己的 log() 合并写同一份）。"""
@@ -152,16 +142,12 @@ def writeStatus(**fields):
         pass
 
 
-# ---------------------------------------------------------------- 配置与成员面工具
-
 def enabled():
     """config.federationUpdate（缺省 False：默认收包 = 默认被远程改代码）。"""
     return config.load().get('federationUpdate') is True
 
-
 def source():
     return str(config.load().get('updateSource') or '').strip()
-
 
 def saveCfg(**changes):
     """config.py 有行数预算（存量只减不增），两个联邦更新键的读写放这里；
@@ -170,14 +156,12 @@ def saveCfg(**changes):
     cfg.update(changes)
     config._save(cfg)      # noqa: PLC2701 同包复用配置写回
 
-
 def sha256File(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
         for chunk in iter(lambda: f.read(1 * MB), b''):
             h.update(chunk)
     return h.hexdigest()
-
 
 def download(sourceUrl, dest):
     """成员自拉：源可以是 GitHub zipball 直链，写盘并返回 sha256。"""
@@ -199,7 +183,6 @@ def download(sourceUrl, dest):
                 f.write(chunk)
     return h.hexdigest()
 
-
 def runHelper(zipPath, build):
     """以脱离进程启动落盘器：它要杀掉当前 web 进程，不能跑在请求里。"""
     helper = os.path.join(meta.BASE_DIR, 'tools', 'fed_apply.py')
@@ -218,8 +201,6 @@ def runHelper(zipPath, build):
     return proc, ''
 
 
-# ---------------------------------------------------------------- 缓应用
-
 def inflightCount():
     """在飞回合数（status=running 且有活客户端）。
 
@@ -229,7 +210,6 @@ def inflightCount():
     closed）。口径与部署排空 task_drain 一致。"""
     from modules import task_drain
     return len(task_drain.snapshot())
-
 
 def watchIdle(build):
     """等空闲 → 交给落盘器。每 15s 看一眼在飞回合数，最多等 6 小时；
@@ -254,7 +234,6 @@ def watchIdle(build):
     if proc is None:
         writeStatus(state='failed', message=why)
 
-
 def resumeIfWaiting():
     """web 重启后接回 waiting-idle 的更新（包和状态都在盘上，不会丢）。"""
     st = readStatus()
@@ -266,7 +245,6 @@ def resumeIfWaiting():
     threading.Thread(target=watchIdle, args=(str(pending.get('build') or ''),),
                      daemon=True).start()
 
-
 def _resumeSoon():
     time.sleep(10)                      # 等端口起来再判断，别和启动赛跑
     try:
@@ -274,8 +252,6 @@ def _resumeSoon():
     except Exception as exc:            # 接回失败不拦启动
         _log.warning('resume waiting update failed: %s', exc)
 
-
-# ---------------------------------------------------------------- 成员面端点
 
 @blueprint.route('/api/federation/update/info', methods=['GET'])
 def memberInfo():
@@ -287,14 +263,12 @@ def memberInfo():
                     'applied': currentSummary(),
                     'pending': (readStatus().get('pending') or {})})
 
-
 @blueprint.route('/api/federation/update/status', methods=['GET'])
 def memberStatus():
     state = readStatus()
     state.update(meta.versionFields())
     state['enabled'] = enabled()
     return jsonify(state)
-
 
 @blueprint.route('/api/federation/update', methods=['POST'])
 def memberReceive():
@@ -315,7 +289,6 @@ def memberReceive():
         return jsonify({'error': '上一轮更新在等空闲（包已收下，空闲后自动应用）；'
                                  '不要重复推', 'status': readStatus()}), 409
 
-    build = (request.form.get('build') or request.args.get('build') or '').strip()
     want = (request.form.get('sha256') or request.args.get('sha256') or '').strip().lower()
     sourceUrl = (request.form.get('source') or request.args.get('source') or '').strip()
     zpath = os.path.join(updDir(), 'incoming.zip')
@@ -331,24 +304,32 @@ def memberReceive():
     except (OSError, ValueError) as exc:
         return jsonify({'error': '收包失败: %s' % exc}), 400
 
-    if want and got != want:
+    form = dict(request.form)
+    form.setdefault('build', request.args.get('build') or '')
+    body, code = apply_bundle(zpath, form, want, got,
+                              request.remote_addr or '',
+                              request.headers.get('X-Deskport-From', ''))
+    return jsonify(body), code
+
+def apply_bundle(zpath, form, want='', got='', remote_addr='', from_name=''):
+    build = str(form.get('build') or '').strip()
+    want = str(form.get('sha256') or want or '').strip().lower()
+    if want and got and got != want:
         os.remove(zpath) if os.path.isfile(zpath) else None
-        return jsonify({'error': '包校验不符: 期望 %s, 实收 %s' % (want, got)}), 400
+        return {'error': '包校验不符: 期望 %s, 实收 %s' % (want, got)}, 400
     try:
         with zipfile.ZipFile(zpath) as z:
             manifest = json.loads(z.read('_manifest.json').decode('utf-8'))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
-        return jsonify({'error': '不是有效的 Deskport 更新包: %s' % exc}), 400
+        return {'error': '不是有效的 Deskport 更新包: %s' % exc}, 400
     if not build:
         build = str(manifest.get('build') or '')
-    commit = str(request.form.get('commit') or request.args.get('commit')
-                 or manifest.get('commit') or '').strip()
-    dirty = (request.form.get('dirty') or request.args.get('dirty')
-             or manifest.get('dirty') or False)
+    commit = str(form.get('commit') or manifest.get('commit') or '').strip()
+    dirty = form.get('dirty') or manifest.get('dirty') or False
     dirty = dirty is True or str(dirty).strip().lower() == 'true'
     codeRev = commit + ('-dirty' if commit and dirty else '')
 
-    pending = pendingFromForm(request.form, build, commit, dirty)
+    pending = pendingFromForm(form, build, commit, dirty)
     busy = pending['urgency'] != 'critical' and inflightCount() > 0
     if busy:
         writeStatus(state='waiting-idle', pending=pending,
@@ -356,24 +337,59 @@ def memberReceive():
         threading.Thread(target=watchIdle, args=(build,), daemon=True).start()
         events.log('files.federation.update', '联邦更新', 'deferred',
                    'build=%s 忙，等空闲（%s）' % (build, pending['urgency']),
-                   request.remote_addr or '')
-        return jsonify({'accepted': True, 'build': build, 'commit': commit,
-                        'codeRev': codeRev, 'dirty': dirty, 'deferred': True,
-                        'reason': URGENCY_LABELS[pending['urgency']]}), 202
+                   remote_addr)
+        return {'accepted': True, 'build': build, 'commit': commit,
+                'codeRev': codeRev, 'dirty': dirty, 'deferred': True,
+                'reason': URGENCY_LABELS[pending['urgency']]}, 202
 
     writeStatus(pending=pending)
     proc, why = runHelper(zpath, build)
     if proc is None:
         writeStatus(state='failed', message=why)
-        return jsonify({'error': why}), 400
+        return {'error': why}, 400
     events.log('files.federation.update', '联邦更新', 'ok',
                'build=%s pid=%d from=%s' % (build, proc.pid,
-                                            request.headers.get('X-Deskport-From', '')),
-               request.remote_addr or '')
-    return jsonify({'accepted': True, 'build': build, 'commit': commit,
-                    'codeRev': codeRev, 'dirty': dirty,
-                    'helperPid': proc.pid}), 202
+                                            from_name),
+               remote_addr)
+    return {'accepted': True, 'build': build, 'commit': commit,
+            'codeRev': codeRev, 'dirty': dirty,
+            'helperPid': proc.pid}, 202
 
+def receive_offer(payload, hub_base):
+    """WS update.offer: 成员出站拉包 (一次性下载令牌在签名帧内), 校验后
+    复用 apply_bundle 落盘/缓应用。返回 dict 给 Hub 回报。"""
+    if not enabled():
+        return {'accepted': False, 'code': 403,
+                'error': '本机未开启联邦更新'}
+    if readStatus().get('state') in ('running', 'waiting-idle'):
+        return {'accepted': False, 'code': 409, 'error': '上一轮更新进行中'}
+    path = str(payload.get('downloadPath') or '')
+    if not hub_base or not path.startswith('/api/federation/update/bundle'):
+        return {'accepted': False, 'code': 400, 'error': 'downloadPath 无效'}
+    zpath = os.path.join(updDir(), 'incoming.zip')
+    try:
+        with requests.get(hub_base.rstrip('/') + path, stream=True,
+                          headers={'X-Deskport-Download-Token':
+                                   str(payload.get('downloadToken') or '')},
+                          timeout=(10, 300)) as r:
+            if r.status_code != 200:
+                return {'accepted': False, 'code': r.status_code,
+                        'error': '拉包失败 HTTP %d' % r.status_code}
+            size = 0
+            with open(zpath, 'wb') as f:
+                for chunk in r.iter_content(256 * 1024):
+                    size += len(chunk)
+                    if size > MAX_BUNDLE_MB * MB:
+                        return {'accepted': False, 'code': 413,
+                                'error': '包超过 %dMB' % MAX_BUNDLE_MB}
+                    f.write(chunk)
+    except requests.RequestException as exc:
+        return {'accepted': False, 'code': 502, 'error': '拉包失败: %s' % exc}
+    got = sha256File(zpath)
+    body, code = apply_bundle(zpath, payload, payload.get('sha256') or '',
+                              got, '', 'hub-ws')
+    body = dict(body, code=code)
+    return body
 
 def register(app):
     app.register_blueprint(blueprint)

@@ -27,6 +27,7 @@ EXEMPT_PREFIXES = (
     '/api/agent/cli/login/poll',   # CLI 轮询换 token (一次性码, 用后即焚)
     '/cli/login',                  # 确认页 (页内查会话)
     '/api/federation/ws',       # 联邦 WS 反向通道: hello 帧 Ed25519 签名鉴权(端点内验签)
+    '/api/federation/update/bundle',  # WS 成员拉包: 一次性下载令牌端点内校验
     '/assets/css/tokens.css',
     '/assets/css/login.css',
     '/manifest.webmanifest',
@@ -98,6 +99,40 @@ def renderLoginPage(errorMessage, nextTarget):
                 .replace('__BUILD__', metaModule.BUILD))
 
 
+
+def _ticketGuard(ticket):
+    """成员侧直连验票: 钉扎 Hub 公钥验签+member绑定+iss/exp+吊销,
+    effectiveTier=min(票据档,actor档); read 只读, write/full 可 exec/task。"""
+    from flask import jsonify
+    try:
+        from modules.federation_client import FederationClient  # noqa
+        from modules.federation_ws import (RevocationStore, load_identity,
+                                           normalize_scope,
+                                           verify_direct_ticket)
+        ident = load_identity()
+        rev = RevocationStore(
+            config.statePath('federation-revocations-member.json'))
+        claims, why = verify_direct_ticket(
+            ticket, ident.get('pinnedHubPublic'),
+            normalize_scope(ident.get('scope')), rev,
+            member_id=ident.get('memberId'))
+    except Exception as exc:  # noqa: BLE001 验票异常 fail-closed
+        return jsonify({'error': '票据校验失败: %s' % exc}), 403
+    if claims is None:
+        return jsonify({'error': why}), 403
+    tier = claims.get('effectiveTier') or 'read'
+    path = request.path
+    if tier in ('read', 'read-only') and request.method != 'GET':
+        return jsonify({'error': '直连票据档位 read 不可写'}), 403
+    if not (path.startswith('/api/tasks') or path.startswith('/api/agent/')):
+        return jsonify({'error': '直连票据只开放任务/agent 面'}), 403
+    g.agentTokenName = claims.get('actor') or 'direct-ticket'
+    g.agentOnBehalfOf = ''
+    g.agentLead = ''
+    g.directTicketTier = tier
+    return None
+
+
 def register(app):
     app.secret_key = hmac.new(
         (config.getPassword() or 'web-platform').encode(),
@@ -166,6 +201,9 @@ def register(app):
     def authGuard():
         # 联邦模式: 门面 Deskport 持有本机 token, header 认证免疫 CSRF
         fedToken = config.getFederationToken()
+        ticket = request.headers.get('X-Deskport-Ticket')
+        if ticket:
+            return _ticketGuard(ticket)
         if fedToken and request.headers.get('X-Deskport-Token') == fedToken:
             # 联邦身份同样进审计留痕（批次 FD）: /api/tasks*、/api/worklines*
             # 的 owner 与 agent.task.* 审计记「联邦:<来源>」而非「面板」

@@ -10,7 +10,7 @@ from modules.fsutil import decodeShellOut
 def _task_create(payload, actor, app=None):
     from modules.tasks_api import createTaskResponse
     allowed = ('title', 'prompt', 'cwd', 'model', 'mode', 'effort',
-               'kimiSessionId')
+               'kimiSessionId', 'policy', 'expects', 'fork', 'node')
     data = {k: v for k, v in (payload or {}).items() if k in allowed}
     data['source'] = 'federation-ws:%s' % actor
     if app is not None:
@@ -49,6 +49,37 @@ def _exec_run(payload, actor):
         return {'error': 'exec 失败: %s' % exc, 'code': 500}
 
 
+def _update_offer(payload, actor):
+    from modules import update_notes
+    from modules.federation_ws import load_identity
+    hub = load_identity().get('hubBase') or ''
+    return update_notes.receive_offer(payload or {}, hub)
+
+
+def _task_call(payload, actor, app=None):
+    """WS 任务协议: Hub 把任务 REST 调用封进 task.call, 成员内部 dispatch
+    (事件镜像/状态/审批/续聊/取消/关闭/模式/策略全走既有路由语义)。"""
+    payload = payload or {}
+    method = str(payload.get('method') or 'GET').upper()
+    path = str(payload.get('path') or '')
+    if method not in ('GET', 'POST') or not path.startswith('/api/tasks'):
+        return {'status': 400, 'body': {'error': 'task.call 只允许 /api/tasks*'}}
+    if app is None:
+        return {'status': 500, 'body': {'error': '成员 app 未注入'}}
+    with app.test_client() as client:
+        with client.session_transaction() as sess:
+            sess['authenticated'] = True
+        resp = client.open(path, method=method,
+                           json=payload.get('body'))
+    try:
+        body = resp.get_json() or {}
+    except Exception:
+        body = {'raw': resp.get_data(as_text=True)[:500]}
+    return {'status': resp.status_code, 'body': body}
+
+
 def handlers(app=None):
     return {'task.create': lambda p, a: _task_create(p, a, app=app),
+            'task.call': lambda p, a: _task_call(p, a, app=app),
+            'update.offer': _update_offer,
             'exec.run': _exec_run}

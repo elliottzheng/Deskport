@@ -227,7 +227,12 @@ def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations,
                          member_id=None):
     """成员侧验直连票据: 验签+吊销+绑定成员+档位封顶 (审计 P1)。
     有效档 = min(票据 tier, 成员对该 actor 的档), 写 claims['effectiveTier']。"""
-    claims = fc.verify_ticket(pinned_hub_public, ticket)
+    try:
+        public = pinned_hub_public if isinstance(pinned_hub_public, bytes) \
+            else fc.b64u_decode(str(pinned_hub_public or ''))
+    except (TypeError, ValueError):
+        return None, '钉扎 Hub 公钥格式错误'
+    claims = fc.verify_ticket(public, ticket)
     if claims is None:
         return None, '票据验签失败或已过期'
     if not claims.get('iss'):

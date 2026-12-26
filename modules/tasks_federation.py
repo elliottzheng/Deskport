@@ -22,14 +22,10 @@ log = logging.getLogger('federation-tasks')
 
 blueprint = Blueprint('federation_tasks', __name__)
 
-# ---------------------------------------------------------------- 节点呈现
-# agent node 与联邦成员统一呈现在 /api/tasks/nodes，供前端徽标、cwd 占位符
-# 与健康探测；平台字段与允许根 cwdRoots 来自节点自报，见 node_path。
 
 @blueprint.route('/api/tasks/nodes')
 def nodesList():
     from modules.agent_nodes import cacheNodeInfo, nodeHealth, nodeModelEffortsMap, nodeModelsFor
-    # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
     def entry(name, via, kind, info=None, member='', transport='pull'):
@@ -47,9 +43,9 @@ def nodesList():
         if plat['defaultCwd']:
             item['defaultCwd'] = plat['defaultCwd']
         if kind == 'federation':
-            item['capabilities'] = (['exec', 'task.create'] if transport == 'ws'
+            item['capabilities'] = (['exec', 'task', 'task.create'] if transport == 'ws'
                                     else ['exec', 'sftp:ro', 'sessions'])
-            item['hint'] = ('WS 联邦成员：反向通道 exec/task.create（sftp/sessions 未开放）'
+            item['hint'] = ('WS 联邦成员：反向通道 exec/完整任务节点（sftp/sessions 未开放）'
                             if transport == 'ws' else
                             '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）')
         elif kind == 'federation-agent':
@@ -145,7 +141,6 @@ def findNode(name):
     from modules.agent_nodes import findNode
     return findNode(name)
 
-
 def _agentNodeHealth(name):
     from modules.agent_nodes import findNode, nodeRequest
     try:
@@ -158,9 +153,7 @@ def _agentNodeHealth(name):
     data['ok'] = True
     return jsonify(data)
 
-
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
 
 def findFederationMember(name):
     """按 id 或 name 查联邦成员；返回 config.getRemotes() 条目或 None。"""
@@ -173,7 +166,6 @@ def findFederationMember(name):
             return item
     return None
 
-
 def _nodeHints(member=None, listing=None):
     from modules.agent_nodes import knownNodeNames
     names = knownNodeNames()
@@ -184,7 +176,6 @@ def _nodeHints(member=None, listing=None):
         names += [task_node.federationNodeName(member['name'], n['name'])
                   for n in federation_node_health.memberAgentNodes(listing)]
     return list(dict.fromkeys(n for n in names if n))
-
 
 def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIMEOUT,
                          withStatus=False):
@@ -214,7 +205,6 @@ def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIME
     cacheNodeInfo(task_node.federationNodeName(member['name'], info['name']), info)
     return member, info, None, 200
 
-
 def _memberCall(member, method, path, payload=None, timeout=20):
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8') \
         if payload is not None else None
@@ -230,7 +220,6 @@ def _memberCall(member, method, path, payload=None, timeout=20):
             return e.code, json.loads(e.read().decode('utf-8', 'replace'))
         except ValueError:
             return e.code, {}
-
 
 class FederationTaskClient:
     """对端任务 REST → AcpClient 契约的代理适配器。"""
@@ -264,7 +253,6 @@ class FederationTaskClient:
         self._firstPending = True
         self._closed = False
 
-    # ---- transport ----
     def _member(self):
         member = findFederationMember(self.member)
         if member is None:
@@ -272,15 +260,28 @@ class FederationTaskClient:
         return member
 
     def _call(self, method, path, payload=None, timeout=20):
-        return _memberCall(self._member(), method, path, payload, timeout)
+        member = self._member()
+        if member.get('transport') == 'ws':
+            return self._callWs(member, method, path, payload, timeout)
+        return _memberCall(member, method, path, payload, timeout)
 
-    # ---- lifecycle ----
+    def _callWs(self, member, method, path, payload, timeout):
+        """纯 NAT 成员: 任务 REST 封进 task.call 帧经 registry 下发,
+        事件镜像/审批/续聊语义与 HTTP 路径一致。"""
+        from modules.federation_ws import registry
+        result = registry().call(
+            member['id'], 'task.call',
+            {'method': method, 'path': path, 'body': payload},
+            actor='hub-owner', capability='tasks', need='write',
+            timeout=max(timeout, 30))
+        if not isinstance(result, dict) or 'status' not in result:
+            return 502, {'error': (result or {}).get('error') or 'WS 成员无响应'}
+        return int(result['status']), result.get('body') or {}
+
     def start(self, session_id=None):
         if session_id:
-            # resume：镜像对端既有任务，从当前 seq 之后开始只推新事件
             self.bid = session_id
             self._firstPending = False
-            # R4-0 详情默认不带 events，显式要一份用于算增量起点
             status, data = self._call('GET', '/api/tasks/%s?events=1' % self.bid,
                                       timeout=20)
             if status != 200:
@@ -304,7 +305,6 @@ class FederationTaskClient:
         threading.Thread(target=self._mirrorLoop, daemon=True).start()
         return self.bid
 
-    # ---- 镜像 ----
     def _mirrorLoop(self):
         fails = 0
         while not self._closed:
@@ -356,8 +356,6 @@ class FederationTaskClient:
     def _mirror(self, event):
         kind = event.get('type')
         if kind == 'result':
-            # 批次 G1：对端（同版本成员中枢）的结构化结果照搬成本任务结果
-            # ——对端已用同一份 schema 校验过，本地只取键落库（adoptMirrored）
             if self.on_result:
                 try:
                     self.on_result(event)
@@ -416,7 +414,6 @@ class FederationTaskClient:
             except Exception as e:
                 log.warning('on_update 异常: %s', e)
 
-    # ---- turns ----
     def prompt(self, text, timeout=None):
         self._turnEvent.clear()
         self._stopReason = ''

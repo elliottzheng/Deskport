@@ -7,6 +7,7 @@
 """
 import hashlib
 import json
+import secrets
 import logging
 import os
 import threading
@@ -38,14 +39,13 @@ SKIP_DIRS = {'__pycache__', '.venv', '.git', '.wt', '.run', '.tmp', 'logs',
 SKIP_FILES = {'config.json', '.agent-token', '.deploy-version'}
 SKIP_SUFFIX = ('.log', '.pyc', '.part')
 _pushLock = threading.Lock()
+_downloadTokens = {}   # token -> (member_id, path, expire) WS 拉包一次性令牌
 _pushing = set()
 codeRevOf = meta.codeRevOf
 compareVersions = meta.compareVersions
 
-
 def _summaryBlob(summary):
     return json.dumps(summary, ensure_ascii=False, indent=1).encode('utf-8')
-
 
 def _cachedBundleMatches(path, build, summary):
     try:
@@ -58,7 +58,6 @@ def _cachedBundleMatches(path, build, summary):
                 and manifest.get('dirty') == meta.DIRTY)
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return False
-
 
 def _packFiles(base):
     """代码面清单 (相对路径, 正斜杠)。只走白名单，绝不排除法扫全盘。"""
@@ -78,7 +77,6 @@ def _packFiles(base):
                 full = os.path.join(dirpath, fn)
                 out.append(os.path.relpath(full, base).replace(os.sep, '/'))
     return out
-
 
 def buildBundle(force=False):
     """把当前安装目录打成 zip；按构建号、代码版本与摘要缓存。"""
@@ -114,11 +112,9 @@ def buildBundle(force=False):
     os.replace(tmp, path)
     return path, build, update_notes.sha256File(path)
 
-
 def _bundleBytes():
     path, build, sha = buildBundle()
     return path, build, sha
-
 
 def _memberInfo(remote):
     """问成员：开没开联邦更新、现在是什么构建号。失败给 (None, 原因)。"""
@@ -134,7 +130,6 @@ def _memberInfo(remote):
     except (requests.RequestException, ValueError) as exc:
         return None, '成员不可达: %s' % exc
 
-
 def _memberStatus(remote):
     try:
         r = requests.get(remote['base'] + '/api/federation/update/status',
@@ -142,7 +137,6 @@ def _memberStatus(remote):
         return r.json() if r.status_code == 200 else {}, 'HTTP %d' % r.status_code
     except (requests.RequestException, ValueError) as exc:
         return {}, '成员不可达: %s' % exc
-
 
 def _nodeView(item):
     status = item.get('modelStatus') or {}
@@ -156,7 +150,6 @@ def _nodeView(item):
             'via': str(item.get('via') or ''), 'os': str(item.get('os') or ''),
             'health': health, 'usable': good, 'unavailable': bad}
 
-
 def _memberNodes(remote):
     try:
         r = requests.get(remote['base'] + '/api/tasks/nodes?modelStatus=1',
@@ -169,7 +162,6 @@ def _memberNodes(remote):
         return [_nodeView(n) for n in data['nodes'] if isinstance(n, dict)], ''
     except (requests.RequestException, ValueError) as exc:
         return [], '成员执行点不可达: %s' % exc
-
 
 def _memberDelta(info, hubUpdate, hubVersion):
     applied = info.get('applied') if isinstance(info.get('applied'), dict) else {}
@@ -197,7 +189,6 @@ def _memberDelta(info, hubUpdate, hubVersion):
             'appliedUrgency': applied.get('urgency') or '', 'summaryMatch': summaryMatch,
             'needsUpdate': bool(compareBy) and (not versionMatch or not summaryMatch)}
 
-
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
 def updateConfig():
     """本机作为成员: 开不开联邦更新、自拉源地址（空 = 只收中枢推送）。"""
@@ -214,7 +205,6 @@ def updateConfig():
                request.remote_addr or '')
     return jsonify({'enabled': update_notes.enabled(),
                     'source': update_notes.source(), **meta.versionFields()})
-
 
 @blueprint.route('/api/settings/federation/update-status', methods=['GET'])
 def hubStatus():
@@ -244,7 +234,6 @@ def hubStatus():
             row['status'], row['statusError'] = _memberStatus(remote)
         out['members'].append(row)
     return jsonify(out)
-
 
 def _pushRemote(remote, path, build, sha, upd, fromAddr):
     if not _beginPush(remote['id']):
@@ -288,7 +277,6 @@ def _pushRemote(remote, path, build, sha, upd, fromAddr):
     finally:
         _endPush(remote['id'])
 
-
 def _beginPush(mid):
     with _pushLock:
         if mid in _pushing:
@@ -296,11 +284,9 @@ def _beginPush(mid):
         _pushing.add(mid)
         return True
 
-
 def _endPush(mid):
     with _pushLock:
         _pushing.discard(mid)
-
 
 @blueprint.route('/api/settings/federation/update-remote', methods=['POST'])
 def hubPush():
@@ -314,8 +300,6 @@ def hubPush():
     payload, code = _pushRemote(remote, path, build, sha,
                                 update_notes.currentSummary(), request.remote_addr or '')
     return jsonify(payload), (200 if 200 <= code < 300 else code)
-
-
 @blueprint.route('/api/settings/federation/update-all', methods=['POST'])
 def hubPushAll():
     """逐台推送全部可达且已开启的成员；单台失败不阻断后续成员。"""
@@ -335,10 +319,16 @@ def hubPushAll():
     fromAddr = request.remote_addr or ''
     for remote in remotes:
         if remote.get('transport') == 'ws':
-            out['skipped'].append({'id': remote['id'], 'name': remote['name'],
-                                   'reason': 'WS 成员暂不支持 update-all'
-                                             '（反向通道更新未实现）',
-                                   'code': 'ws_unsupported'})
+            payload, code = _pushRemoteWs(remote, path, build, sha, upd)
+            ok = code < 300 and payload.get('accepted') is True
+            if payload.get('code') == 'offline':
+                out['skipped'].append({'id': remote['id'], 'name': remote['name'],
+                                       'reason': 'WS 成员离线', 'code': 'offline'})
+            else:
+                out['results'].append({'id': remote['id'], 'name': remote['name'],
+                                       'ok': ok, 'via': 'ws',
+                                       'error': None if ok else payload.get('error'),
+                                       'member': payload, 'update': upd})
             continue
         info, why = _memberInfo(remote)
         if why:
@@ -362,8 +352,6 @@ def hubPushAll():
                    ' SUMMARY_STALE' if out['hubUpdateStale'] else '',
                    ','.join('%s:%s' % (x['id'], x['code']) for x in out['skipped'])), fromAddr)
     return jsonify(out)
-
-
 @blueprint.route('/api/agent/federation/update-all', methods=['POST'])
 def agentPushAll():
     """全权主管令牌推送成员更新 (主人指示: 推送不需主人手动点)。"""
@@ -372,7 +360,39 @@ def agentPushAll():
     if agent is None:
         return err
     return hubPushAll()
+def _pushRemoteWs(remote, path, build, sha, upd):
+    """WS 反向更新: 签名帧 update.offer 带一次性下载令牌, 成员出站拉包。"""
+    from modules.federation_ws import registry
+    token = secrets.token_urlsafe(24)
+    with _pushLock:
+        _downloadTokens[token] = (remote['id'], path, time.time() + 600)
+    result = registry().call(remote['id'], 'update.offer', {
+        'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+        'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
+        'title': str(upd.get('title') or '')[:200],
+        'urgency': str(upd.get('urgency') or 'normal'),
+        'summaryText': str(upd.get('summary') or '')[:600],
+        'restart': str(upd.get('restart') or 'web-only'),
+        'downloadPath': '/api/federation/update/bundle',
+        'downloadToken': token}, actor='hub-owner',
+        capability='update', need='read', timeout=330)
+    with _pushLock:
+        _downloadTokens.pop(token, None)
+    if not isinstance(result, dict) or result.get('error') == '成员离线':
+        return {'code': 'offline', 'error': '成员离线'}, 502
+    return result, int(result.get('code') or 202)
 
+@blueprint.route('/api/federation/update/bundle', methods=['GET'])
+def bundleDownload():
+    """WS 成员拉包: 一次性令牌 (签名帧内下发) 校验, 用后即焚。"""
+    from flask import send_file
+    token = request.headers.get('X-Deskport-Download-Token') or ''
+    with _pushLock:
+        entry = _downloadTokens.pop(token, None)
+    if not entry or entry[2] < time.time() or not os.path.isfile(entry[1]):
+        return jsonify({'error': '下载令牌无效或已过期'}), 403
+    return send_file(entry[1], mimetype='application/zip',
+                     download_name='bundle.zip')
 
 def register(app):
     app.register_blueprint(blueprint)

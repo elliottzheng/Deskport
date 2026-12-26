@@ -35,3 +35,8 @@ task-permission（--allow-once/--deny）、inbox/inbox-ack、
 wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
 feedback <text>|--get <id>、sftp-list/get/put、
 call METHOD PATH [JSON]、federation invite|join-out|update-all。
+
+## 协议级三项（2026-12-26）
+- WS 反向更新：update-all 对 WS 成员下发签名帧 update.offer（build/codeRev/sha256/一次性下载令牌），成员出站拉包校验后复用缓应用落盘并回报；纯 WS 成员可被推更新。
+- 直连验票：成员 API 接受 `X-Deskport-Ticket` 头，钉扎 Hub 公钥验签+member 绑定+iss/exp+吊销，effectiveTier=min(票据档,actor 档)，read 只读、write/full 可 exec/task。
+- 任务 API 走 WS：FederationTaskClient 对 ws 成员把任务 REST 封进 task.call 帧，事件镜像/审批/续聊/取消/关闭语义一致，纯 NAT 成员可当完整任务节点。
