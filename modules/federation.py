@@ -47,7 +47,7 @@ def bindApp(app, sock=None):
     _appRef = app
     federation_join.register(app)   # 邀请接入的端点挂这里（app.py 存量超预算不能加行）
     federation_ws.register(app, sock)  # WS 反向通道端点 /api/federation/ws
-    _startMemberClient()
+    start_member_client()
     _ensureThread(force=True)
 
 
@@ -273,10 +273,10 @@ def fileMachines():
 _memberClientStarted = False
 
 
-def _startMemberClient():
+def start_member_client(force=False):
     """本机作为成员时 (identity 记了 hubBase/memberId) 后台连 Hub WS。"""
     global _memberClientStarted
-    if _memberClientStarted:
+    if _memberClientStarted and not force:
         return
     _memberClientStarted = True
     try:

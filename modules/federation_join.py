@@ -287,8 +287,10 @@ def joinOut():
         from modules.federation_client import pin_hub_public
         pin_hub_public(body['hubPublic'], mid)
         ident = federation_ws.load_identity()
-        ident.update({'hubBase': hub, 'memberName': name})
+        ident.update({'hubBase': hub, 'memberName': name, 'memberId': mid})
         federation_ws.save_identity(ident)
+        from modules.federation import start_member_client
+        start_member_client(force=True)   # 加入后立即连 Hub, 不等重启
     events.log('federation.join', name or mid, 'ok' if ok else str(resp.status_code),
                '敲门 %s → %s' % (hub, body.get('base') or body.get('error') or ''),
                request.remote_addr or '')
