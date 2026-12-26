@@ -47,7 +47,7 @@ import tempfile
 import time
 
 import paramiko
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from urllib.parse import unquote
 
 import config
@@ -179,6 +179,10 @@ def requireAgentScope(scope=SCOPE_FULL):
     """
     agent = agentFromRequest()
     if agent is None:
+        tier = getattr(g, 'directTicketTier', '')
+        if tier in ('write', 'full', 'full-scope'):
+            return {'name': getattr(g, 'agentTokenName', 'direct-ticket'),
+                    'scope': SCOPE_FULL}, None
         return None, (jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401)
     denied = scopeDenied(agent, scope)
     if denied is not None:
