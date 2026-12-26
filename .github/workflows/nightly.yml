@@ -1,0 +1,33 @@
+# 夜间全量 (Gemini 四次复审可选第三项): PR/main 门禁只跑核心 19 文件保反馈速度,
+# 其余测试文件靠每日定时全量防静默退化。Windows+Ubuntu 双平台同跑。
+name: nightly
+on:
+  schedule:
+    - cron: '17 18 * * *'   # UTC 18:17 = 北京时间次日 02:17
+  workflow_dispatch:
+
+jobs:
+  full:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: uv sync
+      - name: 静态门禁 (结构/前端/coupling)
+        run: |
+          uv run python tools/check_structure.py
+          uv run python tools/check_frontend.py
+          uv run python tools/check_coupling.py
+      - name: 全量 pytest
+        run: uv run pytest -q
