@@ -23,8 +23,12 @@ def listKimiSessions():
     cwd = (request.args.get('cwd') or '').strip()
     try:
         limit = int(request.args.get('limit') or 30)
+        offset = int(request.args.get('offset') or 0)
     except ValueError:
-        limit = 30
+        limit, offset = 30, 0
+    # title/lastPrompt 仅主人会话可显式 includeText=1 查看 (隐私反馈)
+    include_text = (request.args.get('includeText') == '1'
+                    and not getattr(g, 'agentTokenName', ''))
     node = (request.args.get('node') or '').strip()
     if not node and os.name == 'nt' and cwd.startswith('/'):
         # 反馈 85609d7b：Windows 中枢收到 POSIX 路径却没带 node——静默查本机
@@ -55,7 +59,9 @@ def listKimiSessions():
         items = data.get('sessions') or []
     else:
         try:
-            items = kimi_acp.listSessions(limit=limit, cwd=cwd or None)
+            items = kimi_acp.listSessions(limit=limit, cwd=cwd or None,
+                                          offset=offset,
+                                          include_text=include_text)
         except RuntimeError as e:
             return jsonify({'error': str(e)}), 502
     tokenName = getattr(g, 'agentTokenName', '')

@@ -649,7 +649,7 @@ def test_kimi_sessions_list_endpoint(env, monkeypatch):
     items = [{'id': _sid('e'), 'title': 'T', 'workDir': 'E:\\x',
               'updatedAt': 5, 'lastPrompt': 'p'}]
     monkeypatch.setattr(tasks_api.kimi_acp, 'listSessions',
-                        lambda limit=30, cwd=None: items)
+                        lambda limit=30, cwd=None, offset=0, include_text=False: items)
     resp = env.client.get('/api/tasks/kimi-sessions', headers=H).get_json()
     assert resp['sessions'] == items
     assert 'kimiSessionId' in resp['hint']
@@ -677,6 +677,10 @@ def test_list_sessions_filters_cwd_and_sorts(monkeypatch, tmp_path):
     assert [i['id'] for i in out] == ['session_1', 'session_3']
     out = kacp.listSessions(limit=1)
     assert [i['id'] for i in out] == ['session_2']   # 按 updatedAt 降序
+    # 隐私: 缺省不返回 title/lastPrompt; 分页 offset 生效
+    assert 'title' not in out[0] and 'lastPrompt' not in out[0]
+    out = kacp.listSessions(limit=1, offset=1, include_text=True)
+    assert [i['id'] for i in out] == ['session_1'] and out[0]['title'] == 'a'
 
 
 def test_node_models_from_health_cache(monkeypatch):

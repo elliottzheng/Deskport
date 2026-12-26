@@ -20,6 +20,8 @@ ls/get/exec 与 kimi-sessions?node=<成员> 全部 404——要看一眼成员�
     - 写操作（sftp put/delete/mkdir/rename）一期明确不做：403 + 明确文案，
       绝不静默转发（denyWrite）。
 """
+import re
+
 import requests
 from flask import jsonify, request
 from urllib.parse import quote
@@ -85,6 +87,10 @@ def _redact(text, *tokens):
     for token in tokens:
         if token:
             out = out.replace(str(token), '<redacted>')
+    # 502 错误不泄成员拓扑: URL/IP:端口一律脱敏 (反馈 771810e6)
+    out = re.sub(r'https?://[^\s/\'"]+', '<member>', out)
+    out = re.sub(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b', '<member>', out)
+    out = re.sub(r"host='[^']*', port=\d+", "host='<member>'", out)
     return out
 
 

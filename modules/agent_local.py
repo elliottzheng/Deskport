@@ -31,6 +31,15 @@ LOCAL_SESSION_MAX = 8
 
 # ---------------------------------------------------------------- 开关与主机
 
+
+def _decodeOut(raw):
+    """Windows shell 输出常为 GBK/cp936: utf-8 严格失败回退 gb18030,
+    不再 decode replace 把中文打成乱码 (反馈 051e741f)。"""
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw.decode('gb18030', 'replace')
+
 def localEnabled():
     """agentLocalEnabled 缺省开启；显式 false 才关闭（开源用户可控）。"""
     import config
@@ -447,8 +456,8 @@ def agentLocalExec():
         body['outB64'] = base64.b64encode(result['out'][:MAX_OUTPUT_BYTES]).decode('ascii')
         body['errB64'] = base64.b64encode(result['err'][:MAX_OUTPUT_BYTES]).decode('ascii')
     else:
-        body['out'] = result['out'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
-        body['err'] = result['err'][:MAX_OUTPUT_BYTES].decode('utf-8', 'replace')
+        body['out'] = _decodeOut(result['out'][:MAX_OUTPUT_BYTES])
+        body['err'] = _decodeOut(result['err'][:MAX_OUTPUT_BYTES])
     return jsonify(body)
 
 

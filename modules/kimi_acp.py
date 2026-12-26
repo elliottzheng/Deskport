@@ -49,7 +49,7 @@ def forkSession(sessionId, timeout=90):
     return m.group(0)
 
 
-def listSessions(limit=30, cwd=None):
+def listSessions(limit=30, cwd=None, offset=0, include_text=False):
     """kimi session list --all --json → 智能体可挑的接手候选（按最近更新排序）。
 
     cwd 给定时做前缀过滤（大小写不敏感）；kimi 不可用抛 RuntimeError。
@@ -76,12 +76,16 @@ def listSessions(limit=30, cwd=None):
             norm = workDir.replace('/', '\\').rstrip('\\').lower()
             if norm != wanted and not norm.startswith(wanted + '\\'):
                 continue
-        items.append({'id': str(entry['id']), 'title': str(entry.get('title') or '')[:120],
-                      'lastPrompt': str(entry.get('lastPrompt') or '')[:160],
-                      'workDir': workDir,
-                      'updatedAt': entry.get('updatedAt') or 0})
+        # 隐私 (反馈 aa8688a5): title/lastPrompt 可能含粘贴的密钥, 缺省不返回
+        item = {'id': str(entry['id']), 'workDir': workDir,
+                'updatedAt': entry.get('updatedAt') or 0}
+        if include_text:
+            item['title'] = str(entry.get('title') or '')[:120]
+            item['lastPrompt'] = str(entry.get('lastPrompt') or '')[:160]
+        items.append(item)
     items.sort(key=lambda x: -(x['updatedAt'] or 0))
-    return items[:max(1, min(int(limit), 100))]
+    start = max(0, int(offset or 0))
+    return items[start:start + max(1, min(int(limit), 1000))]
 
 
 class AcpError(Exception):
