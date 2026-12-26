@@ -8,13 +8,16 @@ dependencies = [
     "flask-sock>=0.7",
     "psutil>=7.0",
     "pillow>=11.0",
-    "pynput>=1.8",
-    "pywinpty>=3.1",
+    "pynput>=1.8; sys_platform == 'win32'",
+    "pywinpty>=3.1; sys_platform == 'win32'",
     "requests>=2.32",
     "simple-websocket>=1.1",
     "websocket-client>=1.8",
     "paramiko>=5.0.0",
 ]
+
+[project.scripts]
+deskport = "sdk.deskport_cli:main"
 
 [tool.uv]
 package = false

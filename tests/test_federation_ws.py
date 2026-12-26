@@ -98,27 +98,36 @@ def test_hub_call_dispatch_and_offline_queue():
 
 
 def test_member_client_rechecks_scope():
+    from modules.federation_ws import sign_frame, load_identity
     client = FederationClient('http://hub:6789', 'm1', 'M1',
-                              handlers={'exec.run': lambda p, a: {'out': 'ok'}})
-    frame = {'id': 'r1', 'type': 'exec.run', 'actor': 'lead:1', 'payload': {}}
+                              handlers={'exec.run': lambda p, a: {'out': 'ok'}},
+                              pinned_public=load_identity()['public'])
+    frame = sign_frame({'id': 'r1', 'type': 'exec.run', 'actor': 'lead:1',
+                        'payload': {}})
     reply = client.handle_frame(frame)
     assert reply['payload']['code'] == 403      # 缺省 exec none, 本地复核拒绝
-    client.scope = normalize_scope({'capabilities': {'exec': 'write'}})  # exec=任意 shell, 须 write
-    assert client.handle_frame(frame)['payload'] == {'out': 'ok'}
-    unknown = client.handle_frame({'id': 'r2', 'type': 'nope.x', 'actor': 'lead:1'})
+    client.scope = normalize_scope({'capabilities': {'exec': 'write'}})
+    frame2 = sign_frame({'id': 'r1b', 'type': 'exec.run', 'actor': 'lead:1',
+                         'payload': {}})
+    assert client.handle_frame(frame2)['payload'] == {'out': 'ok'}
+    unknown = client.handle_frame(sign_frame(
+        {'id': 'r2', 'type': 'nope.x', 'actor': 'lead:1', 'payload': {}}))
     assert unknown['payload']['code'] == 'unsupported'
 
 
 def test_direct_ticket_revocation_and_cap():
     hub_seed, hub_public = fc.generate_keypair()
     ticket, claims = fc.issue_ticket(
-        hub_seed, {'actor': 'lead:1', 'tier': 'full-scope'})
+        hub_seed, {'actor': 'lead:1', 'tier': 'full-scope',
+                   'iss': 'hub-x', 'member': 'm1'})
     scope = normalize_scope(None)
     rev = RevocationStore()
-    got, why = verify_direct_ticket(ticket, hub_public, scope, rev)
+    got, why = verify_direct_ticket(ticket, hub_public, scope, rev,
+                                    member_id='m1')
     assert got['actor'] == 'lead:1'
     rev.revoke(jti=claims['jti'])
-    got, why = verify_direct_ticket(ticket, hub_public, scope, rev)
+    got, why = verify_direct_ticket(ticket, hub_public, scope, rev,
+                                    member_id='m1')
     assert got is None and '吊销' in why
     # 吊销名单版本增量应用 (离线成员重连补齐)
     member_rev = RevocationStore()

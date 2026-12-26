@@ -208,6 +208,8 @@ def hub_revocations():
 # ---------------------------------------------------------------- 直连票据
 
 def issue_direct_ticket(actor, tier='full-scope', member=None):
+    if not member:
+        raise ValueError('直连票据必须绑定 member')
     """外部主管凭 Hub Agent Token 换 1 天直连票据 (成员验 Hub 签名)。"""
     ident = load_identity()
     ticket, claims = fc.issue_ticket(hub_signing_seed(), {
@@ -228,8 +230,10 @@ def verify_direct_ticket(ticket, pinned_hub_public, scope, revocations,
     claims = fc.verify_ticket(pinned_hub_public, ticket)
     if claims is None:
         return None, '票据验签失败或已过期'
+    if not claims.get('iss'):
+        return None, '票据缺 iss'
     bound = claims.get('member') or ''
-    if bound and member_id and bound != member_id:
+    if not bound or not member_id or bound != member_id:
         return None, '票据绑定其他成员, 不可在此使用'
     if revocations is not None and revocations.is_revoked(claims):
         return None, '票据已被吊销'
@@ -252,6 +256,44 @@ def hello_signed_bytes(payload):
     return json.dumps(body, ensure_ascii=False, sort_keys=True,
                       separators=(',', ':')).encode('utf-8')
 
+
+
+def frame_signed_bytes(frame):
+    """Hub 下行帧签名材料: id/type/replyTo/ts/actor/nonce/payload 全覆盖。"""
+    body = {k: frame.get(k) for k in
+            ('id', 'type', 'replyTo', 'ts', 'actor', 'nonce', 'payload')}
+    return json.dumps(body, ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':')).encode('utf-8')
+
+
+def sign_frame(frame):
+    """Hub 对下行帧签名 (P0-1): 补 ts/nonce 后用 Hub 私钥签。"""
+    frame = dict(frame)
+    frame.setdefault('id', 'hub-' + secrets.token_hex(6))
+    frame['ts'] = int(time.time())
+    frame['nonce'] = secrets.token_hex(16)
+    frame['sig'] = fc.b64u(fc.sign(hub_signing_seed(),
+                                   frame_signed_bytes(frame)))
+    return frame
+
+
+def verify_frame(frame, pinned_public_b64):
+    """成员验 Hub 下行帧: 签名 + 时间窗。返回 (ok, why)。"""
+    if not isinstance(frame, dict) or not pinned_public_b64:
+        return False, '无钉扎 Hub 公钥'
+    try:
+        ts = float(frame.get('ts') or 0)
+        sig = fc.b64u_decode(str(frame.get('sig') or ''))
+        public = fc.b64u_decode(str(pinned_public_b64))
+    except (TypeError, ValueError):
+        return False, '帧签名格式错误'
+    if abs(time.time() - ts) > fc.CLOCK_SKEW_SEC:
+        return False, '帧时间窗外'
+    if not frame.get('nonce'):
+        return False, '帧缺 nonce'
+    if not fc.verify(public, frame_signed_bytes(frame), sig):
+        return False, 'Hub 帧验签失败'
+    return True, ''
 
 
 def revocations_snapshot():

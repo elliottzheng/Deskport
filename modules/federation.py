@@ -91,6 +91,8 @@ def _refreshLoop():
 def refreshOnce():
     """刷新一轮: 按各远端的消费策略拉取终端会话与外部应用清单, 并同步发现挂载。"""
     for r in remotes():
+            if r.get('transport') == 'ws':
+                continue    # WS 成员不走 HTTP 拉取/不发令牌 (P0-2)
             # 终端: 策略 terminal=false 的机器不拉取、不清缓存条目 (直接清空)
             if r['terminal']:
                 entries = None
@@ -270,15 +272,20 @@ def fileMachines():
     return out
 
 
-_memberClientStarted = False
+_memberClient = None
+_memberClientThread = None
 
 
 def start_member_client(force=False):
-    """本机作为成员时 (identity 记了 hubBase/memberId) 后台连 Hub WS。"""
-    global _memberClientStarted
-    if _memberClientStarted and not force:
+    """本机作为成员时后台连 Hub WS; 单例, force 先停旧实例 (P1-14)。"""
+    global _memberClient, _memberClientThread
+    if _memberClient is not None and not force:
         return
-    _memberClientStarted = True
+    if _memberClient is not None:
+        _memberClient.stop()
+        if _memberClientThread is not None:
+            _memberClientThread.join(timeout=5)
+        _memberClient = None
     try:
         from modules.federation_client import FederationClient
         from modules.federation_ws import load_identity
@@ -290,8 +297,11 @@ def start_member_client(force=False):
         client = FederationClient(hub_base, member_id,
                                   ident.get('memberName') or member_id,
                                   scope=ident.get('scope'),
-                                  handlers=handlers())
-        threading.Thread(target=client.run_forever, daemon=True,
-                         name='federation-ws-client').start()
+                                  handlers=handlers(app=_appRef))
+        _memberClient = client
+        _memberClientThread = threading.Thread(
+            target=client.run_forever, daemon=True,
+            name='federation-ws-client')
+        _memberClientThread.start()
     except Exception:  # noqa: BLE001 成员客户端起不来不拖垮主服务
         _log.exception('联邦 WS 成员客户端启动失败')

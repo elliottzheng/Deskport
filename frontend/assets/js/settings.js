@@ -156,6 +156,7 @@ const app = createApp({
         },
         toRemoteRow(x) {
             return { id: x.id, name: x.name, base: x.base, token: x.token || '',
+                     transport: x.transport || 'pull', publicKey: x.publicKey || '',
                      terminal: x.terminal !== false,
                      files: x.files === true,
                      // 写依赖读：老配置/手改 config.json 里可能出现 files=false
@@ -256,11 +257,12 @@ const app = createApp({
             this.fedError = '';
             this.fedOk = '';
             for (const r of this.fedRemotes) {
-                if (!r.name || !r.base) { this.fedError = '每台机器都需要名称和地址'; return; }
+                if (!r.name || (!r.base && r.transport !== 'ws')) { this.fedError = '每台机器都需要名称和地址（WS 成员地址可空）'; return; }
             }
             const payload = this.fedRemotes.map(function (r) {
                 const apps = (r.appsText || '').split(/[,，\s]+/).filter(Boolean);
                 return { id: r.id, name: r.name, base: r.base, token: r.token || '',
+                         transport: r.transport || 'pull', publicKey: r.publicKey || '',
                          terminal: r.terminal !== false, files: r.files === true,
                          filesWrite: r.files === true && r.filesWrite === true, apps: apps };
             });

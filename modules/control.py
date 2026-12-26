@@ -16,8 +16,8 @@ from modules import control_input  # noqa: F401  注册电源/按键/文本路�
 
 _procCache = {'at': 0.0, 'items': []}
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32 if hasattr(ctypes, 'windll') else None
+kernel32 = ctypes.windll.kernel32 if hasattr(ctypes, 'windll') else None
 
 PROTECTED_NAMES = {
     'system', 'registry', 'smss.exe', 'csrss.exe', 'wininit.exe', 'services.exe',

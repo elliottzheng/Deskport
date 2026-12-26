@@ -39,7 +39,7 @@ def listKimiSessions():
         target = agent_nodes.findNode(node)
         if target is None:
             from modules.agent_federation import sessionsViaMember
-            fed = sessionsViaMember(node, cwd, limit)
+            fed = sessionsViaMember(node, cwd, limit, offset, include_text)
             if fed is not None:
                 return fed
             return jsonify({'error': '节点不存在', 'nodes': agent_nodes.listNodeNames()}), 404
@@ -47,7 +47,7 @@ def listKimiSessions():
         try:
             status, data = agent_nodes.nodeRequest(
                 target, 'GET',
-                '/api/kimi-sessions?cwd=%s&limit=%d' % (quote(cwd), limit),
+                '/api/kimi-sessions?cwd=%s&limit=%d&offset=%d%s' % (quote(cwd), limit, offset, '&includeText=1' if include_text else ''),
                 timeout=120)
         except Exception as e:
             # 隧道瞬断等传输错误：502 JSON 让调用方可重试，不再 500

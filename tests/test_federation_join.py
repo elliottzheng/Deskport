@@ -199,7 +199,7 @@ def test_join_out_relays_and_requires_token(ownerClient, env, monkeypatch):
         'id': 'win4710', 'name': 'i7-4710MQ'})
     assert r.status_code == 200 and r.get_json()['ok'] is True
     assert seen['url'] == 'http://10.126.126.2:8000/api/federation/join'   # 尾斜杠剥掉
-    assert seen['payload']['token'] == 'tok-member-12345'
+    assert 'token' not in seen['payload']  # WS 加入不发令牌 (P0-2)
     # hub 拒绝时原样转述状态码与错误
     monkeypatch.setattr(federation_join, '_directSession',
                         lambda: Sess(502, {'error': '探测不可达'}, {}))

@@ -16,7 +16,7 @@ from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
                                    hello_signed_bytes,
                                    RevocationStore, check_command,
                                    load_identity, normalize_scope,
-                                   save_identity)
+                                   save_identity, verify_frame)
 
 _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
                   'task.prompt': ('tasks', 'write'),
@@ -30,7 +30,7 @@ _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
 
 class FederationClient:
     def __init__(self, hub_base, member_id, name, scope=None, handlers=None,
-                 connect=None):
+                 connect=None, pinned_public=None):
         self.hub_base = hub_base.rstrip('/')
         self.member_id = member_id
         self.name = name
@@ -42,6 +42,8 @@ class FederationClient:
         self._stop = threading.Event()
         self._ws = None
         self._send_lock = threading.Lock()
+        self._pinned = pinned_public
+        self._seen_nonces = {}      # nonce -> expire (防重放)
 
     # ------------------------------------------------------------ 握手
     def hello_frame(self, challenge=''):
@@ -59,7 +61,19 @@ class FederationClient:
             self._ws.send(json.dumps(frame, ensure_ascii=False))
 
     def handle_frame(self, frame):
-        """处理 Hub 下发帧; 返回要回发的帧或 None (可单测)。"""
+        """处理 Hub 下发帧; 先验 Hub 签名 (P0-1), 失败抛错断连。"""
+        pinned = self._pinned or load_identity().get('pinnedHubPublic')
+        ok, why = verify_frame(frame, pinned)
+        if not ok:
+            events.log('federation.ws', self.hub_base, 'deny',
+                       '下行帧验签失败: %s' % why, '')
+            raise ConnectionError('Hub 帧验签失败: %s' % why)
+        now = time.time()
+        self._seen_nonces = {n: e for n, e in self._seen_nonces.items()
+                             if e > now}
+        if frame['nonce'] in self._seen_nonces:
+            raise ConnectionError('Hub 帧 nonce 重放')
+        self._seen_nonces[frame['nonce']] = now + 600
         ftype = frame.get('type') or ''
         if ftype == 'welcome':
             rev = (frame.get('payload') or {}).get('revocations')
@@ -162,7 +176,7 @@ class _SimpleWsAdapter:
 
     def __init__(self, url):
         from simple_websocket import Client
-        self._ws = Client.connect(url)
+        self._ws = Client.connect(url, max_message_size=1048576)
 
     def send(self, text):
         self._ws.send(text)

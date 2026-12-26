@@ -358,6 +358,7 @@ def _installApiJsonErrors(app):
 def create_app(pluginRoots=None, pluginNavDir=None):
     """装配一个独立 Flask 实例；测试可多次调用，互不共享路由状态。"""
     app = Flask(__name__)
+    app.config['SOCK_SERVER_OPTIONS'] = {'max_message_size': 1048576}
     sock = Sock(app)
     # L6：web 启动即取状态目录所有者锁——其它进程（探针脚本/locald/sshd）
     # 再碰 TaskRepository/feedback/leads 等存储时只读；旧进程退出即释放

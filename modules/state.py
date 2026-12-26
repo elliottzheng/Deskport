@@ -7,8 +7,12 @@ web / locald / sshd 都会碰状态目录, 统一走这里:
     - replaceWithRetry: 原子写的共用落盘步, 见下（批 PS2 追件）
 """
 import json
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:  # POSIX
+    msvcrt = None
+    import fcntl
 import tempfile
 import threading
 import time
@@ -75,7 +79,11 @@ class _FileLock:
         deadline = time.time() + 2.0
         while True:
             try:
-                msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+                if msvcrt is not None:
+                    msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(self.handle.fileno(),
+                                fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except OSError:
                 if time.time() > deadline:
@@ -88,7 +96,10 @@ class _FileLock:
         try:
             if self.handle:
                 self.handle.seek(0)
-                msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
+                if msvcrt is not None:
+                    msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
         except OSError:
             pass
         finally:

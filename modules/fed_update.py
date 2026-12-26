@@ -334,6 +334,12 @@ def hubPushAll():
            'hubUpdateReason': upd.get('summaryReason') or ''}
     fromAddr = request.remote_addr or ''
     for remote in remotes:
+        if remote.get('transport') == 'ws':
+            out['skipped'].append({'id': remote['id'], 'name': remote['name'],
+                                   'reason': 'WS 成员暂不支持 update-all'
+                                             '（反向通道更新未实现）',
+                                   'code': 'ws_unsupported'})
+            continue
         info, why = _memberInfo(remote)
         if why:
             out['skipped'].append({'id': remote['id'], 'name': remote['name'],

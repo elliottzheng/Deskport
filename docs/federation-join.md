@@ -79,3 +79,6 @@ hub 直接采用：`http://<remote_addr>:<成员自报端口>`。
   exec 输出 UTF-8 优先、GBK 回退解码（Windows 中文不乱码）。
 - 2026-12-26 真机验证：XMU 以 WS 加入 Hub，exec 下发 scope 封顶 403、
   开 exec=write 后 200 返回输出。
+
+
+注：update-all 暂只支持 pull 成员；WS 成员会被明确跳过（code=ws_unsupported），反向通道更新未实现。Hub 下行帧全部签名，成员用钉扎公钥验签。

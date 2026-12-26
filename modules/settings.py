@@ -22,11 +22,9 @@ MAX_REMOTES = 20
 TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
 REMOTE_ID_RE = re.compile(r'^[a-z0-9_-]{1,20}$')
 
-
 @blueprint.route('/api/settings/brand', methods=['GET'])
 def getBrandSettings():
     return jsonify({'name': config.getBrandName()})
-
 
 @blueprint.route('/api/settings/brand', methods=['POST'])
 def setBrandSettings():
@@ -39,7 +37,6 @@ def setBrandSettings():
     config.setBrandName(name)
     return jsonify({'ok': True, 'name': name})
 
-
 @blueprint.route('/api/settings/inbox', methods=['GET'])
 def getInboxSettings():
     cfg = config.load()
@@ -50,7 +47,6 @@ def getInboxSettings():
         'defaults': config.defaultInboxDirs(),
         'home': os.path.expanduser('~'),
     })
-
 
 @blueprint.route('/api/settings/inbox', methods=['POST'])
 def setInboxSettings():
@@ -128,8 +124,10 @@ def setRemotes():
             return jsonify({'error': 'id 需为 1-20 位小写字母/数字/-/_ 且不重复: %r' % rid}), 400
         if not name or len(name) > 24:
             return jsonify({'error': '名称需为 1-24 个字符'}), 400
-        if not base.startswith(('http://', 'https://')):
-            return jsonify({'error': '地址需以 http:// 或 https:// 开头: %s' % base}), 400
+        transport = 'ws' if item.get('transport') == 'ws' else 'pull'
+        public_key = str(item.get('publicKey') or '')
+        if (transport == 'pull' or base) and not base.startswith(('http://', 'https://')):
+            return jsonify({'error': '地址需以 http:// 或 https:// 开头（WS 成员可空）: %s' % base}), 400
         if token and len(token) > 128:
             return jsonify({'error': '令牌过长'}), 400
         # 消费策略 (见 config.getRemotes): terminal 缺省 true; apps 白名单缺省 [];
@@ -158,7 +156,9 @@ def setRemotes():
             return jsonify({'error': 'remotes 的 maxRunning 需为整数 ≥0'
                                       '（0=不限；缺省继承 taskMaxRunning）: %r'
                                       % (maxRunning,)}), 400
-        cleaned.append({'id': rid, 'name': name, 'base': base, 'token': token,
+        cleaned.append({'id': rid, 'name': name, 'base': base,
+                        'token': '' if transport == 'ws' else token,
+                        'transport': transport, 'publicKey': public_key,
                         'terminal': terminal, 'files': files,
                         'filesWrite': filesWrite,
                         'apps': [a.strip() for a in apps],

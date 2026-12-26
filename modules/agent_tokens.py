@@ -138,6 +138,18 @@ def revokeAgentTokens(tid):
         return jsonify({'error': '不能吊销最后一条全权令牌（否则可能把自己锁在'
                                  '门外）；请先新建一条全权令牌再删这条'}), 400
     config.setAgentTokens([t for t in tokens if t is not hit])
+    try:  # 联邦吊销链 (P1-6): 记录 actor、清离线队列、广播成员
+        from modules.federation_ws import hub_revocations
+        from modules.federation_ws_hub import registry
+        actor = 'agent-token:%s' % (hit.get('name') or hit.get('id') or '')
+        hub_revocations().revoke(actor=actor)
+        reg = registry()
+        for conn in list(reg.connections.values()):
+            conn.queue = [(e, f) for e, f in conn.queue
+                          if f.get('actor') != actor]
+        reg.broadcast_revocation()
+    except Exception:  # noqa: BLE001 吊销主流程不因联邦广播失败
+        pass
     events.log('agent.token.revoked', str(hit.get('name') or ''), 'ok', '',
                request.remote_addr)
     return jsonify({'ok': True})

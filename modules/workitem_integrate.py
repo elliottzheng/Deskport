@@ -111,11 +111,11 @@ def _appendHandover(wid, project, commit):
         return
     try:
         wi = workitem_store.repo.get(wid) or {}
-        result = wi.get('implResult') or wi.get('result') or {}
+        result = wi.get('lastImplResult') or wi.get('implResult') or wi.get('result') or {}
         with open(path, 'a', encoding='utf-8') as f:
             f.write('\n## %s %s\n- 合并提交: %s\n- 摘要: %s\n- 风险: %s\n' % (
                 wid, wi.get('title') or '', commit,
-                result.get('summary') or '', result.get('risks') or '无'))
+                result.get('summary') or '', '; '.join(result['risks']) if isinstance(result.get('risks'), list) and result['risks'] else (result.get('risks') or '无')))
         workitem_store.appendLog(wid, '交接已追加到 %s' % path)
     except Exception as e:  # noqa: BLE001 交接失败不回滚合并
         workitem_store.appendLog(wid, '交接追加失败: %s' % e)

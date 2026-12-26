@@ -22,7 +22,6 @@ log = logging.getLogger('federation-tasks')
 
 blueprint = Blueprint('federation_tasks', __name__)
 
-
 # ---------------------------------------------------------------- 节点呈现
 # agent node 与联邦成员统一呈现在 /api/tasks/nodes，供前端徽标、cwd 占位符
 # 与健康探测；平台字段与允许根 cwdRoots 来自节点自报，见 node_path。
@@ -33,7 +32,7 @@ def nodesList():
     # R5-4：默认不带探测字段（恢复精简形态）；?modelStatus=1 才带已探测条目
     withStatus = request.args.get('modelStatus') == '1'
     nodes = []
-    def entry(name, via, kind, info=None, member=''):
+    def entry(name, via, kind, info=None, member='', transport='pull'):
         models, defaultModel = nodeModelsFor(name, info)
         plat = (node_path.platformEntry(info) if info is not None else node_path.nodePlatform(name))
         efforts = (dict(info.get('modelEfforts') or {}) if info is not None else nodeModelEffortsMap(name))
@@ -48,8 +47,11 @@ def nodesList():
         if plat['defaultCwd']:
             item['defaultCwd'] = plat['defaultCwd']
         if kind == 'federation':
-            item['capabilities'] = ['exec', 'sftp:ro', 'sessions']
-            item['hint'] = '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）'
+            item['capabilities'] = (['exec', 'task.create'] if transport == 'ws'
+                                    else ['exec', 'sftp:ro', 'sessions'])
+            item['hint'] = ('WS 联邦成员：反向通道 exec/task.create（sftp/sessions 未开放）'
+                            if transport == 'ws' else
+                            '联邦成员：智能体面只读代理 exec/sftp list,get/kimi-sessions（写操作一期未开放）')
         elif kind == 'federation-agent':
             item['member'] = member
             item['capabilities'] = ['task', 'health', 'exec']
@@ -75,7 +77,8 @@ def nodesList():
         localInfo = federation_node_health.localNode(listing)
         if localInfo is not None:
             cacheNodeInfo(member['name'], localInfo)
-        entry(member['name'], 'federation', 'federation', localInfo)
+        entry(member['name'], 'federation', 'federation', localInfo,
+              transport=member.get('transport') or 'pull')
         if status != 200:
             continue
         for info in federation_node_health.memberAgentNodes(listing):
@@ -83,7 +86,6 @@ def nodesList():
             cacheNodeInfo(name, info)
             entry(name, 'federation', 'federation-agent', info, member['name'])
     return jsonify({'nodes': nodes, 'modelProbeTimeoutSec': config.getModelProbeTimeoutSec()})
-
 
 @blueprint.route('/api/tasks/nodes/<path:name>/probe', methods=['POST'])
 def nodeProbe(name):
@@ -114,7 +116,6 @@ def nodeProbe(name):
                     'models': payload.get('models') or [],
                     'timeoutSec': int(effectiveTimeout)}), status
 
-
 @blueprint.route('/api/tasks/nodes/<path:name>/health')
 def nodeHealth(name):
     if task_node.isFederationNode(name):
@@ -139,7 +140,6 @@ def nodeHealth(name):
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)[:200]})
     return jsonify(data), status
-
 
 def findNode(name):
     from modules.agent_nodes import findNode

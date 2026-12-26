@@ -19,9 +19,7 @@ import time
 from urllib.parse import urlparse
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
-MODEL_PROBE_TIMEOUT_SEC = 30
-MODEL_PROBE_TIMEOUT_MIN_SEC = 5
-MODEL_PROBE_TIMEOUT_MAX_SEC = 600
+MODEL_PROBE_TIMEOUT_SEC, MODEL_PROBE_TIMEOUT_MIN_SEC, MODEL_PROBE_TIMEOUT_MAX_SEC = 30, 5, 600
 DEFAULTS = {'port': 6789, 'password': '', 'stateDirName': 'web-platform',
             'inboxEnabled': False, 'brandName': 'Deskport',
             'modelProbeTimeoutSec': MODEL_PROBE_TIMEOUT_SEC}
@@ -37,8 +35,9 @@ def getRemotes():
             continue
         rid = str(item.get('id') or '').strip()
         base = str(item.get('base') or '').strip().rstrip('/')
-        if not re.match(r'^[a-z0-9_-]{1,20}$', rid) or not base.startswith(('http://', 'https://')):
-            continue
+        transport = 'ws' if item.get('transport') == 'ws' else 'pull'
+        if not re.match(r'^[a-z0-9_-]{1,20}$', rid): continue
+        if transport == 'pull' and not base.startswith(('http://', 'https://')): continue
         apps, models = _strList(item.get('apps')), _strList(item.get('models'))
         out.append({'id': rid,
                     'name': str(item.get('name') or rid)[:24],
@@ -51,7 +50,7 @@ def getRemotes():
                     'models': models,
                     'model': str(item.get('model') or '').strip(),
                     'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
-                    'transport': item.get('transport') or 'pull',
+                    'transport': transport,
                     'publicKey': str(item.get('publicKey') or '')})
     return out
 
@@ -220,7 +219,7 @@ def getAgentNodes():
                     'models': _strList(item.get('models')),
                     'model': str(item.get('model') or '').strip(),
                     'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
-                    'transport': item.get('transport') or 'pull',
+                    'transport': transport,
                     'publicKey': str(item.get('publicKey') or '')})
     return out
 

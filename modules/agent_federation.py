@@ -157,7 +157,7 @@ def _relayWs(agent, action, member, path, payload, node=''):
         return jsonify(_memberContext(body, node, member, 502)), 502
     ftype, capability, need = route
     result = federation_ws.registry().call(
-        member['id'], ftype, payload or {}, 'agent-token:%s' % agent,
+        member['id'], ftype, payload or {}, 'agent-token:%s' % ((agent or {}).get('name') or (agent or {}).get('id') or 'unknown'),
         capability=capability, need=need,
         timeout=min(max(int((payload or {}).get('timeoutSec') or 120), 10), 3600)
         if str((payload or {}).get('timeoutSec') or '').isdigit() else 120)
@@ -247,13 +247,15 @@ def denyWrite(node, op):
     return jsonify(_memberContext(body, node, member, 403)), 403
 
 
-def sessionsViaMember(node, cwd, limit):
+def sessionsViaMember(node, cwd, limit, offset=0, include_text=False):
     """kimi-sessions 路由：联邦成员代理查询，复合节点给可操作错误。"""
     member = findMember(node)
     if member is None:
         return _memberNodeError(node, 'kimi-sessions')
     return _relay(None, 'agent.task.kimilist', member, 'GET',
-                  '/api/tasks/kimi-sessions?cwd=%s&limit=%d' % (quote(cwd), limit),
+                  '/api/tasks/kimi-sessions?cwd=%s&limit=%d&offset=%d%s'
+                  % (quote(cwd), limit, offset,
+                     '&includeText=1' if include_text else ''),
                   node=node)
 
 

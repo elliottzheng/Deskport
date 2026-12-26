@@ -7,6 +7,7 @@ import html
 import json
 import os
 import secrets
+import tempfile
 import threading
 import time
 
@@ -35,11 +36,24 @@ def _load():
 
 
 def _save(data):
-    os.makedirs(os.path.dirname(_path()), exist_ok=True)
-    tmp = _path() + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, _path())
+    parent = os.path.dirname(_path())
+    os.makedirs(parent, exist_ok=True)
+    try:
+        os.chmod(parent, 0o700)
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix='.cli-login-')
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, _path())
+        os.chmod(_path(), 0o600)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def _hash(code):

@@ -193,7 +193,7 @@ def test_kimi_sessions_proxies_member_not_404(env):
     assert resp.get_json()['sessions'][0]['id'] == 'session_9'
     call = env.stub.seen[0]
     assert call['method'] == 'GET'
-    assert call['url'] == BASE + '/api/tasks/kimi-sessions?cwd=docs&limit=5'
+    assert call['url'] == BASE + '/api/tasks/kimi-sessions?cwd=docs&limit=5&offset=0'
     assert call['headers']['X-Deskport-Token'] == 'tok-member-1'
 
 

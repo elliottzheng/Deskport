@@ -25,3 +25,6 @@ Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
 - 编码：exec 输出 UTF-8 严格解码失败回退 GB18030；命令传输 UTF-8。
 - 依赖：成员客户端只用正式依赖 simple-websocket，不依赖 dev 包。
 - 文件大小：全通道缺省不限（0=不限），显式配置才限。
+
+
+注：update-all 暂只支持 pull 成员；WS 成员会被明确跳过（code=ws_unsupported），反向通道更新未实现。Hub 下行帧全部签名，成员用钉扎公钥验签。

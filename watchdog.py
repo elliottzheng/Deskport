@@ -6,8 +6,12 @@
 """
 import datetime
 import hashlib
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+    import fcntl
 import subprocess
 import sys
 import time
@@ -127,7 +131,10 @@ def _singleInstance():
                  os.O_RDWR | os.O_CREAT, 0o666)
     try:
         os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        if msvcrt is not None:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
         sys.exit(0)

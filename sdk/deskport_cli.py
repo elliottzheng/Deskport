@@ -81,7 +81,7 @@ def cmd_login(args):
     cfg = load_config()
     profiles = cfg.setdefault('profiles', {})
     # 同实例认领: instanceId 相同只更新 URL/token
-    name = args.profile or result.get('instanceName') or args.name
+    name = args.profile or result.get('instanceId') or args.name
     for key, prof in profiles.items():
         if result.get('instanceId') and prof.get('instanceId') == result['instanceId']:
             name = key
@@ -89,6 +89,7 @@ def cmd_login(args):
     profiles[name] = {'url': base, 'token': result['token'],
                       'lead': result.get('lead') or '',
                       'instanceId': result.get('instanceId') or '',
+                      'instanceName': result.get('instanceName') or '',
                       'node': profiles.get(name, {}).get('node', 'local'),
                       'cwd': profiles.get(name, {}).get('cwd', '')}
     cfg['default'] = cfg.get('default') or name
@@ -132,7 +133,7 @@ def main(argv=None):
         print(json.dumps(call(base, '/api/tasks/nodes', token),
                          ensure_ascii=False, indent=2))
     elif args.cmd == 'status':
-        print(json.dumps(call(base, '/api/agent/handbook', token),
+        print(json.dumps(call(base, '/api/agent/handbook?format=json', token),
                          ensure_ascii=False)[:400])
     elif args.cmd == 'exec':
         command = ' '.join(args.command).lstrip('- ').strip()

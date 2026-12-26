@@ -21,12 +21,14 @@ from modules.tasks_store import TaskRepository
 # 持锁子进程：写 pid → 锁 byte 64（与 state_owner.LOCK_OFFSET 同一处）→
 # 睡到被 kill（机制同 state_owner._tryLock）
 _HOLDER = (
-    "import msvcrt, os, sys, time\n"
+    "import os, sys, time\n"
+    "try:\n import msvcrt\nexcept ImportError:\n msvcrt=None; import fcntl\n"
     "path = sys.argv[1]\n"
     "f = open(path, 'a+b')\n"
     "f.seek(0); f.truncate(); f.write(str(os.getpid()).encode()); f.flush()\n"
     "f.seek(64)\n"
-    "msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+    "(msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1) if msvcrt else "
+    "fcntl.flock(f.fileno(), fcntl.LOCK_EX|fcntl.LOCK_NB))\n"
     "print(os.getpid(), flush=True)\n"
     "time.sleep(300)\n"
 )

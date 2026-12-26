@@ -17,13 +17,16 @@ REG_EXPAND_SZ 在注册表里是未展开存的, 这里按合并后的结果展�
 """
 import os
 import re
-import winreg
+try:
+    import winreg
+except ImportError:  # POSIX: 无注册表, freshEnvironment 回退 os.environ
+    winreg = None
 
 _ENV_HIVES = (
     (winreg.HKEY_LOCAL_MACHINE,
      r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'),
     (winreg.HKEY_CURRENT_USER, r'Environment'),
-)
+) if winreg is not None else ()
 
 # Windows 每次创建进程都会注入、但注册表里没有的易变变量。
 # 少了它们 PowerShell/程序会行为异常 (例如找不到 SYSTEMROOT)。

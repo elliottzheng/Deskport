@@ -189,15 +189,22 @@ def join():
         entry = next((r for r in remotes if r.get('id') == mid), None)
         updated = entry is not None
         if entry is not None:
-            # 防劫持 (审计 P1-5): 已登记公钥的成员换钥须主人手动处理
-            if (entry.get('publicKey') and public_key
-                    and entry['publicKey'] != public_key):
+            # 防劫持 (P1-4): 禁止邀请码切换 transport / 换钥 (按解码字节比)
+            if (entry.get('transport') or 'pull') != transport:
+                return jsonify({'error': '成员 %s 已以 %s 登记, 切换 transport'
+                                         '请主人先删除该成员再重新加入'
+                                         % (mid, entry.get('transport'))}), 409
+            def _key_bytes(v):
+                try:
+                    return fc.b64u_decode(str(v or ''))
+                except (ValueError, TypeError):
+                    return b''
+            if entry.get('publicKey') and _key_bytes(entry['publicKey']) != _key_bytes(public_key):
                 return jsonify({'error': '成员 %s 已登记公钥, 换钥请主人先在'
                                          '设置页删除该成员再重新加入' % mid}), 409
-            # 已在册：只刷新地址/名称/令牌，消费策略保持 hub 主人的手工配置
             entry['base'] = base
             entry['name'] = name
-            entry['token'] = token
+            entry['token'] = '' if transport == 'ws' else token
             entry['transport'] = transport
             if public_key:
                 entry['publicKey'] = public_key
@@ -205,7 +212,8 @@ def join():
             if len(remotes) >= MAX_REMOTES:
                 return jsonify({'error': 'hub 成员已满（%d 台），请先删一台再接入'
                                          % MAX_REMOTES}), 400
-            entry = {'id': mid, 'name': name, 'base': base, 'token': token,
+            entry = {'id': mid, 'name': name, 'base': base,
+                     'token': '' if transport == 'ws' else token,
                      'transport': transport, 'publicKey': public_key,
                      'terminal': True, 'apps': [], 'files': False,
                      'filesWrite': False, 'models': [], 'model': '',
@@ -262,8 +270,8 @@ def joinOut():
         return jsonify({'error': '机器 id 需为 1-20 位小写字母/数字/-/_'}), 400
     if not name or len(name) > 24 or any(c in name for c in BAD_NAME_CHARS):
         return jsonify({'error': '名称需为 1-24 个字符, 不能含 < > " \' 或换行'}), 400
-    token = config.getFederationToken()
     transport = 'pull' if data.get('transport') == 'pull' else 'ws'
+    token = config.getFederationToken() if transport == 'pull' else ''
     if transport == 'pull' and not TOKEN_RE.match(token):
         return jsonify({'error': '先在本页设置本机联邦令牌，再加入联邦'}), 400
     port = config.getPort()
@@ -272,8 +280,9 @@ def joinOut():
     try:
         resp = _directSession().post(hub + '/api/federation/join',
                                      json={'code': code, 'id': mid, 'name': name,
-                                           'token': token, 'port': port,
+                                           'port': port,
                                            'transport': transport,
+                                           **({'token': token} if transport == 'pull' else {}),
                                            'publicKey': federation_ws.load_identity()['public']},
                                      timeout=15)
         body = resp.json() if resp.headers.get('Content-Type', '').startswith(

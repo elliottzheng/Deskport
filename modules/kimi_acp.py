@@ -66,15 +66,15 @@ def listSessions(limit=30, cwd=None, offset=0, include_text=False):
         raise RuntimeError('session list 输出不是 JSON')
     wanted = str(cwd or '').strip()
     if wanted:
-        wanted = wanted.replace('/', '\\').rstrip('\\').lower()
+        wanted = os.path.normcase(os.path.normpath(wanted))
     items = []
     for entry in raw if isinstance(raw, list) else []:
         if not isinstance(entry, dict) or not entry.get('id'):
             continue
         workDir = str(entry.get('workDir') or '')
         if wanted:
-            norm = workDir.replace('/', '\\').rstrip('\\').lower()
-            if norm != wanted and not norm.startswith(wanted + '\\'):
+            norm = os.path.normcase(os.path.normpath(workDir))
+            if norm != wanted and not norm.startswith(wanted + os.sep):
                 continue
         # 隐私 (反馈 aa8688a5): title/lastPrompt 可能含粘贴的密钥, 缺省不返回
         item = {'id': str(entry['id']), 'workDir': workDir,

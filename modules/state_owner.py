@@ -20,8 +20,12 @@ TaskRepository / feedback / leads 等存储时，若发现锁被其它存活进�
 随之释放，新 web 的 acquire() 最多等 ACQUIRE_TIMEOUT_SEC 即接过。
 """
 import logging
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:  # POSIX
+    msvcrt = None
+    import fcntl
 import threading
 import time
 
@@ -83,7 +87,10 @@ def _tryLock(path):
         return None
     try:
         handle.seek(LOCK_OFFSET)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        if msvcrt is not None:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return handle
     except OSError:
         handle.close()

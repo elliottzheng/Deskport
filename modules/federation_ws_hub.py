@@ -9,10 +9,33 @@ import time
 import config
 from modules import events, federation_crypto as fc
 from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
+                                   issue_direct_ticket,
                                    PROTOCOL_VERSION,
                                    QUEUE_TTL_SEC, check_command,
                                    hello_signed_bytes, hub_revocations,
-                                   normalize_scope)
+                                   normalize_scope, sign_frame)
+
+def intersect_scope(old, new):
+    """scope.update 全字段交集 (P2-1): 只能收紧, 不能新增/扩权。"""
+    rank = {'none': 0, 'read': 1, 'write': 2, 'full-scope': 3, 'deny': -1}
+    out = json.loads(json.dumps(old))
+    for key in ('tasks', 'exec', 'files'):
+        if rank[new['capabilities'][key]] < rank[old['capabilities'][key]]:
+            out['capabilities'][key] = new['capabilities'][key]
+    for key in ('terminal', 'update'):
+        out['capabilities'][key] = bool(old['capabilities'][key]
+                                        and new['capabilities'][key])
+    out['capabilities']['apps'] = [a for a in new['capabilities']['apps']
+                                   if a in old['capabilities']['apps']]
+    out['nodes'] = [n for n in new['nodes'] if n in old['nodes']] or old['nodes'][:0]
+    actors = {}
+    for name, tier in new['actors'].items():
+        if name in old['actors']:
+            actors[name] = tier if rank[tier] < rank[old['actors'][name]] \
+                else old['actors'][name]
+    out['actors'] = actors
+    return out
+
 
 class MemberConnection:
     def __init__(self, member_id, name, scope, send):
@@ -84,7 +107,7 @@ class HubRegistry:
             events.log('federation.ws', member_id, 'warn',
                        '新连接顶替旧连接', '')
             try:
-                old.send({'type': 'bye', 'payload': {'reason': 'replaced'}})
+                old.send(sign_frame({'type': 'bye', 'payload': {'reason': 'replaced'}}))
             except Exception:
                 pass
         welcome = {'type': 'welcome', 'replyTo': frame.get('id'),
@@ -92,7 +115,7 @@ class HubRegistry:
                                'heartbeatSec': HEARTBEAT_SEC,
                                'hubTime': int(time.time()),
                                'revocations': hub_revocations().snapshot()}}
-        send(welcome)
+        send(sign_frame(welcome))
         self._flush_queue(conn)
         return conn, ''
 
@@ -102,18 +125,13 @@ class HubRegistry:
         conn.last_seen = time.time()
         ftype = frame.get('type') or ''
         if ftype == 'ping':
-            conn.send({'type': 'pong', 'replyTo': frame.get('id'),
-                       'payload': {'hubTime': int(time.time())}})
+            conn.send(sign_frame({'type': 'pong', 'replyTo': frame.get('id'),
+                       'payload': {'hubTime': int(time.time())}}))
         elif ftype in ('nodes.report', 'apps.report', 'sessions.report',
                        'scope.update'):
             if ftype == 'scope.update':
-                # 成员可收紧不可单方扩权: 新 scope 与 hello 声明取交集下限
-                new = normalize_scope(frame.get('payload'))
-                for key in ('tasks', 'exec', 'files'):
-                    rank = {'none': 0, 'read': 1, 'write': 2}
-                    if rank[new['capabilities'][key]] > rank[conn.scope['capabilities'][key]]:
-                        new['capabilities'][key] = conn.scope['capabilities'][key]
-                conn.scope = new
+                conn.scope = intersect_scope(conn.scope,
+                                             normalize_scope(frame.get('payload')))
             else:
                 conn.report[ftype] = frame.get('payload')
         elif frame.get('replyTo') in conn.pending:
@@ -123,11 +141,11 @@ class HubRegistry:
         elif ftype in self.handlers:
             result = self.handlers[ftype](conn, frame)
             if result is not None:
-                conn.send({'type': ftype + '.result',
-                           'replyTo': frame.get('id'), 'payload': result})
+                conn.send(sign_frame({'type': ftype + '.result',
+                           'replyTo': frame.get('id'), 'payload': result}))
         else:
-            conn.send({'type': 'error', 'replyTo': frame.get('id'),
-                       'payload': {'code': 'unsupported', 'type': ftype}})
+            conn.send(sign_frame({'type': 'error', 'replyTo': frame.get('id'),
+                       'payload': {'code': 'unsupported', 'type': ftype}}))
 
     def call(self, member_id, ftype, payload, actor, capability=None,
              need='read', timeout=30):
@@ -158,7 +176,7 @@ class HubRegistry:
         box = []
         conn.pending[frame['id']] = (event, box)
         try:
-            conn.send(frame)
+            conn.send(sign_frame(frame))
         except Exception:   # send 失败清理 pending (审计 P1-7)
             conn.pending.pop(frame['id'], None)
             return {'error': '成员连接已断开', 'code': 502}
@@ -172,7 +190,7 @@ class HubRegistry:
         queued, conn.queue = conn.queue, []
         for expire, frame in queued:
             if expire >= now:
-                conn.send(frame)
+                conn.send(sign_frame(frame))
 
     def broadcast_revocation(self):
         snap = hub_revocations().snapshot()
@@ -180,7 +198,7 @@ class HubRegistry:
             conns = list(self.connections.values())
         for conn in conns:
             try:
-                conn.send({'type': 'revoke.update', 'payload': snap})
+                conn.send(sign_frame({'type': 'revoke.update', 'payload': snap}))
             except Exception:
                 pass
 
@@ -233,8 +251,12 @@ def register(app, sock):
                 ws.send(json.dumps(frame, ensure_ascii=False))
 
         try:
+            challenge = reg.issue_challenge()
+            if not challenge:      # challenge 池满: 立即断连 (P1-7)
+                send({'type': 'error', 'payload': {'error': 'handshake failed'}})
+                return
             send({'type': 'challenge',
-                  'payload': {'challenge': reg.issue_challenge(),
+                  'payload': {'challenge': challenge,
                               'protocol': PROTOCOL_VERSION}})
             raw = ws.receive(timeout=30)
             if not raw:
@@ -246,7 +268,7 @@ def register(app, sock):
             conn, why = reg.handle_hello(frame, send)
             if conn is None:
                 events.log('federation.ws', '', 'deny', why, '')
-                send({'type': 'error', 'payload': {'error': why}})
+                send({'type': 'error', 'payload': {'error': 'handshake failed'}})
                 return
             events.log('federation.ws', conn.member_id, 'ok', '成员 WS 已连接', '')
             while True:
@@ -266,3 +288,22 @@ def register(app, sock):
                         conn.last_seen = 0
 
     sock.route('/api/federation/ws')(ws_federation)
+
+    def direct_ticket():
+        from flask import jsonify, request
+        from modules.agent_api import requireAgentScope
+        agent, err = requireAgentScope()
+        if agent is None:
+            return err
+        data = request.get_json(silent=True) or {}
+        member = str(data.get('member') or '').strip()
+        if not member:
+            return jsonify({'error': 'member 必填（票据须绑定成员）'}), 400
+        actor = 'agent-token:%s' % (agent.get('name') or agent.get('id') or '')
+        ticket, claims = issue_direct_ticket(
+            actor, tier=str(data.get('tier') or 'full-scope'), member=member)
+        return jsonify({'ticket': ticket, 'claims': claims})
+
+    app.add_url_rule('/api/agent/federation/direct-ticket',
+                     'agent-federation-direct-ticket', direct_ticket,
+                     methods=['POST'])

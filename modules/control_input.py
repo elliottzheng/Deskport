@@ -9,8 +9,8 @@ from flask import jsonify, request
 
 from modules.control_base import blueprint, _audit
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32 if hasattr(ctypes, 'windll') else None
+kernel32 = ctypes.windll.kernel32 if hasattr(ctypes, 'windll') else None
 
 POWER_COMMANDS = {
     'shutdown': ['shutdown', '/s', '/t'],
