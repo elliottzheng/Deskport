@@ -25,6 +25,8 @@ Deskport 是跑在你自己电脑上的**个人智能体中枢**（personal agen
 | 在手机上翻文件、看图片、改两行字 | 完整文件管理：缩略图、预览、编辑、压缩、搜索 |
 | 看电脑真实屏幕、点两下 | MJPEG 单捕获广播 + 鼠标/键盘控制 |
 | 不装客户端 | 手机/平板/另一台电脑只用浏览器 |
+| 多台机器组联邦 | 成员机主动出站连中枢（WS 反向通道），不用入站端口；共享范围成员主人定，缺省保守 |
+| 让外部 AI 指挥 | `deskport login <url>` 登录链接授权，多实例 profile，令牌按实例隔离 |
 | 不把代码搬进云端 IDE | 真正的机器、真正的 shell、真正的文件 |
 | 对哪个页面不满意，想提一句 | 右下角一键反馈：自动截图（可手动补传、画面可直接画框批注），只补一句话；凭据不进截图，进度可查 |
 
@@ -144,7 +146,7 @@ RDP/远程桌面为“看屏幕”优化；写代码、跑命令、和 AI 对话
 
 ## 30 秒开始
 
-环境：Windows 10/11 + [uv](https://docs.astral.sh/uv/)。
+环境：Windows 10/11（中枢完整功能）+ [uv](https://docs.astral.sh/uv/)；联邦成员与 CLI 跨 Windows/Linux/macOS。
 
 ```powershell
 uv sync
@@ -181,12 +183,26 @@ Deskport 只监听本机端口，家里/公司网络通常没有公网 IP。**�
 web（认证、UI、文件、控制台、任务卡/审批）
    ├── WS 代理 ──> locald（本机 ConPTY 终端）
    ├── WS 代理 ──> sshd  （paramiko SSH）
-   └── HTTP+令牌 ─> agent node（kimi acp 会话，本机或远端；可跨 SSH 隧道）
+   ├── HTTP+令牌 ─> agent node（kimi acp 会话，本机或远端；可跨 SSH 隧道）
+   └── WS 反向通道 <─ 联邦成员（成员主动出站连接，Ed25519 签名鉴权）
 ```
 
 - web 重启不会杀掉终端/SSH 会话，也不会杀掉节点托管的 AI 任务会话
 - 会话状态在守护进程 / agent node 里，页面只是附着
 - 单用户、单机部署，配置和状态都在你自己的电脑上
+
+## 联邦与 CLI
+
+多台 Deskport 可组联邦：一台做 Hub，其余成员机主动出站连 Hub 的 WS
+反向通道，不需要成员机有入站可见性。加入用邀请码，成员生成 Ed25519
+密钥对、Hub 登记公钥并钉扎互认；共享范围由成员主人声明，缺省保守
+（可派任务，exec/文件/终端关），Hub 与成员双层复核，离线任务排队
+10 分钟。直连票据有效期 1 天，吊销经 WS 下发。
+
+外部智能体用 CLI 接入：`deskport login <url>` 打印登录链接与短码，
+主人在浏览器核对确认，CLI 换得令牌；多 profile 按实例隔离。
+详见 [docs/federation-ws-cli.md](docs/federation-ws-cli.md) 与
+[docs/federation-join.md](docs/federation-join.md)。
 
 ## 安全模型
 
@@ -205,7 +221,7 @@ Deskport 暴露的是完整的本机控制能力，请把它当作“远程管�
 - 不是云电脑：你的电脑必须开着、联网
 - 不是多租户/团队协作平台
 - 不是高帧率游戏串流
-- 中枢目前只支持 Windows（远端执行点 `agent_node/` 可在 Linux/macOS/Windows 上跑）
+- 中枢完整功能以 Windows 为主（ConPTY 终端/屏幕）；联邦成员、CLI、agent node 跨 Windows/Linux/macOS
 
 ## Roadmap
 
@@ -214,7 +230,7 @@ Deskport 暴露的是完整的本机控制能力，请把它当作“远程管�
 - 文件限时分享链接
 - 更完整的移动端手势与键盘
 - 多显示器与屏幕选择
-- 工作线的远端写回与联邦执行点支持（当前仅本机节点做轮末写回）
+- 工作线的远端写回（当前仅本机节点做轮末写回）
 
 ## 开发与测试
 
