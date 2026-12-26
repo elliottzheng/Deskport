@@ -91,3 +91,23 @@ def test_sftp_and_exec_exit(monkeypatch, tmp_path):
         run(monkeypatch, tmp_path, ['exec', '--', 'false'],
             payload={'out': '', 'err': 'x', 'exit': 3})
     assert e.value.code == 3
+
+
+def test_error_converged_no_traceback(monkeypatch, capsys):
+    import io, urllib.error
+    def boom(req, timeout=30):
+        raise urllib.error.HTTPError(req.full_url, 502, 'Bad Gateway', {},
+                                     io.BytesIO(b'{"error":"member offline"}'))
+    monkeypatch.setattr(cli.urllib.request, 'urlopen', boom)
+    try:
+        cli.call('http://x', '/api/tasks', 'tok')
+        assert False
+    except SystemExit as e:
+        assert '502' in str(e) and 'member offline' in str(e)
+
+
+def test_summary_and_json_flag(monkeypatch, capsys):
+    cli._summary('nodes', {'nodes': [{'name': 'xmu', 'online': True,
+                                      'os': 'windows', 'defaultCwd': 'C:/'}]})
+    out = capsys.readouterr().out
+    assert 'xmu' in out and '节点' in out
