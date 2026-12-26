@@ -322,12 +322,27 @@ def _agentJoinOut():
     return joinOut()
 
 
+def _agentRemoveMember():
+    from modules.agent_api import requireAgentScope
+    agent, err = requireAgentScope()
+    if agent is None:
+        return err
+    ids = set((request.get_json(silent=True) or {}).get('ids') or [])
+    raw = config.load().get('remotes') or []
+    kept = [r for r in raw if not (isinstance(r, dict) and r.get('id') in ids)]
+    config.setRemotes(kept)
+    return jsonify({'ok': True, 'removed': sorted(ids & {r.get('id') for r in raw if isinstance(r, dict)}),
+                    'remaining': [r.get('id') for r in kept if isinstance(r, dict)]})
+
+
 def register(app):
     app.add_url_rule('/api/federation/join', 'federation-join', join, methods=['POST'])
     app.add_url_rule('/api/agent/federation/invite', 'agent-federation-invite',
                      _agentInvite, methods=['GET', 'POST'])
     app.add_url_rule('/api/agent/federation/join-out', 'agent-federation-join-out',
                      _agentJoinOut, methods=['POST'])
+    app.add_url_rule('/api/agent/federation/remove-member', 'agent-federation-remove',
+                     _agentRemoveMember, methods=['POST'])
     app.add_url_rule('/api/settings/federation/invite', 'federation-invite',
                      invite, methods=['GET', 'POST'])
     app.add_url_rule('/api/settings/federation/join', 'federation-join-out',
