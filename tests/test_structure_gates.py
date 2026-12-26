@@ -224,3 +224,44 @@ def test_c5_reports_wrong_direction_only(tmp_path):
         'missing = real - stub', 'missing = stub - real'))
     errors, _ = check_coupling.scan(str(tmp_path))
     assert any('缺 superset 判定' in e for e in errors), errors
+
+
+# ---------- 子包递归（Gemini 四次复审下一迭代：拆分不丢门禁覆盖） ----------
+
+def test_a1_reports_cycle_inside_subpackage(tmp_path):
+    _mini_repo(tmp_path)
+    _write(tmp_path, 'modules/federation/__init__.py', '')
+    _write(tmp_path, 'modules/federation/ws.py',
+           'from modules.federation.hub import x\n')
+    _write(tmp_path, 'modules/federation/hub.py',
+           'from modules.federation.ws import y\n')
+    errors, _ = check_coupling.scan(str(tmp_path))
+    assert any('import 环' in e and 'modules.federation.ws' in e
+               for e in errors), errors
+
+
+def test_c1_reports_lock_violation_inside_subpackage(tmp_path):
+    _mini_repo(tmp_path)
+    _write(tmp_path, 'modules/federation/__init__.py', '')
+    _write(tmp_path, 'modules/federation/queue.py', _DEADLOCK)
+    errors, _ = check_coupling.scan(str(tmp_path))
+    assert any('modules/federation/queue.py' in e for e in errors), errors
+
+
+def test_structure_module_files_recurses_subpackage(tmp_path, monkeypatch):
+    import check_structure
+    _mini_repo(tmp_path)
+    _write(tmp_path, 'modules/federation/__init__.py', '')
+    _write(tmp_path, 'modules/federation/ws.py',
+           'from modules.federation.hub import _secret\n')
+    _write(tmp_path, 'modules/federation/hub.py', '_secret = 1\n')
+    _write(tmp_path, 'modules/outside.py',
+           'from modules.federation.hub import _secret\n')
+    monkeypatch.setattr(check_structure, 'ROOT', str(tmp_path))
+    dotted = {d for d, _r, _p in check_structure.module_files()}
+    assert {'federation', 'federation.ws', 'federation.hub',
+            'outside'} <= dotted, dotted
+    errors = []
+    check_structure.scan_private_seams(errors)
+    # 同子包内部接缝放行；包外引私有名仍拦
+    assert len(errors) == 1 and 'outside.py' in errors[0], errors

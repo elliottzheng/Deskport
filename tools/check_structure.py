@@ -19,6 +19,37 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_coupling
 
 
+def module_files():
+    """modules/ 全部 .py（递归子包）: [(点分名(不含 modules 前缀), 相对路径, 绝对路径)]。
+
+    子包拆分（modules/federation/ 等）后各扫描不得丢覆盖；__init__.py
+    点分名归到包名。"""
+    mod_dir = os.path.join(ROOT, 'modules')
+    out = []
+    for dirpath, dirs, files in os.walk(mod_dir):
+        dirs[:] = [d for d in dirs if d != '__pycache__']
+        for name in sorted(files):
+            if not name.endswith('.py'):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, ROOT).replace('\\', '/')
+            dotted = rel[len('modules/'):-3].replace('/', '.')
+            if dotted.endswith('.__init__'):
+                dotted = dotted[:-len('.__init__')]
+            out.append((dotted, rel, path))
+    return out
+
+
+def _import_dsts(text):
+    pairs = []
+    for m in re.finditer(r'^\s*(?:from|import)\s+modules\.(\w+(?:\.\w+)*)', text, re.M):
+        pairs.append(m.group(1))
+    for m in re.finditer(r'^\s*from\s+modules\s+import\s+([^\n#]+)', text, re.M):
+        for part in m.group(1).split(','):
+            pairs.append(part.strip().split(' as ')[0].strip())
+    return pairs
+
+
 def read_lines(path):
     with open(path, encoding='utf-8', errors='replace') as f:
         text = f.read()
@@ -83,21 +114,11 @@ def scan_duplicate_helpers(warnings):
 
 
 def scan_feature_imports(errors):
-    mod_dir = os.path.join(ROOT, 'modules')
-    for name in os.listdir(mod_dir):
-        if not name.endswith('.py') or name == '__init__.py':
-            continue
-        src = name[:-3]
+    for src, _rel, path in module_files():
         if src not in FEATURES:
             continue
-        text, _ = read_lines(os.path.join(mod_dir, name))
-        pairs = []
-        for m in re.finditer(r'^\s*(?:from|import)\s+modules\.(\w+)', text, re.M):
-            pairs.append(m.group(1))
-        for m in re.finditer(r'^\s*from\s+modules\s+import\s+([^\n#]+)', text, re.M):
-            for part in m.group(1).split(','):
-                pairs.append(part.strip().split(' as ')[0].strip())
-        for dst in pairs:
+        text, _ = read_lines(path)
+        for dst in _import_dsts(text):
             if dst in FEATURES and dst != src and (src, dst) not in ALLOWED_FEATURE_IMPORTS:
                 errors.append('%s → %s 横向 import（应下沉共享层或登记 '
                               'ALLOWED_FEATURE_IMPORTS 并附方向理由）' % (src, dst))
@@ -105,21 +126,11 @@ def scan_feature_imports(errors):
 
 def scan_infra_dependencies(warnings):
     """基础设施层不得 import 特性层（防止共享内核被业务倒灌）。"""
-    mod_dir = os.path.join(ROOT, 'modules')
-    for name in sorted(os.listdir(mod_dir)):
-        if not name.endswith('.py') or name == '__init__.py':
-            continue
-        src = name[:-3]
+    for src, _rel, path in module_files():
         if src not in INFRA:
             continue
-        text, _ = read_lines(os.path.join(mod_dir, name))
-        pairs = []
-        for m in re.finditer(r'^\s*(?:from|import)\s+modules\.(\w+)', text, re.M):
-            pairs.append(m.group(1))
-        for m in re.finditer(r'^\s*from\s+modules\s+import\s+([^\n#]+)', text, re.M):
-            for part in m.group(1).split(','):
-                pairs.append(part.strip().split(' as ')[0].strip())
-        for dst in pairs:
+        text, _ = read_lines(path)
+        for dst in _import_dsts(text):
             if dst in FEATURES:
                 warnings.append('基础设施 %s → 特性 %s（依赖倒灌，应下沉或反转）' % (src, dst))
 
@@ -134,13 +145,8 @@ def scan_private_seams(errors):
     已知缺口: 「import modules.X as m」后的 m._name 属性式私有访问暂不拦
     （存量面大，公开化另开批次），新增请走公开名。
     """
-    mod_dir = os.path.join(ROOT, 'modules')
-    for fname in sorted(os.listdir(mod_dir)):
-        if not fname.endswith('.py'):
-            continue
-        src = fname[:-3]
-        rel = 'modules/' + fname
-        text, _ = read_lines(os.path.join(mod_dir, fname))
+    for src, rel, path in module_files():
+        text, _ = read_lines(path)
         try:
             tree = ast.parse(text)
         except SyntaxError:
@@ -148,9 +154,11 @@ def scan_private_seams(errors):
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or node.level:
                 continue
-            if node.module and node.module.startswith('modules.') \
-                    and node.module.count('.') == 1:
-                dst = node.module.split('.')[1]
+            if node.module and node.module.startswith('modules.'):
+                dst = node.module[len('modules.'):]
+                if '.' in src and '.' in dst \
+                        and src.split('.')[0] == dst.split('.')[0]:
+                    continue   # 同一子包内部接缝（federation/* 互引）不算跨模块
             elif node.module == 'modules':
                 dst = None
             else:
@@ -176,16 +184,18 @@ def scan_private_seams(errors):
 def scan_undefined_names(errors, warnings):
     """pyflakes：未定义名是错误；未使用 import/重复定义是 warning（noqa 行跳过）。"""
     targets = ['app.py', 'auth.py', 'config.py', 'sessiond.py', 'watchdog.py']
-    mod_dir = os.path.join(ROOT, 'modules')
-    targets += [os.path.join('modules', n) for n in sorted(os.listdir(mod_dir))
-                if n.endswith('.py')]
+    targets += [rel for _d, rel, _p in module_files()]
     # tools/ 与 tests/ 同样过 pyflakes: 它们是发布门禁与回归集的一部分,
-    # 未定义名往往要等跑测试/发布时才炸, 不如在静态阶段拦住
+    # 未定义名往往要等跑测试/发布时才炸, 不如在静态阶段拦住（递归子目录）
     for extra in ('tools', 'tests'):
         d = os.path.join(ROOT, extra)
         if os.path.isdir(d):
-            targets += [os.path.join(extra, n) for n in sorted(os.listdir(d))
-                        if n.endswith('.py')]
+            for dirpath, dirs, files in os.walk(d):
+                dirs[:] = [x for x in dirs if x != '__pycache__']
+                for n in sorted(files):
+                    if n.endswith('.py'):
+                        targets.append(os.path.relpath(
+                            os.path.join(dirpath, n), ROOT).replace('\\', '/'))
     try:
         proc = subprocess.run([sys.executable, '-m', 'pyflakes', *targets],
                               cwd=ROOT, capture_output=True, text=True, timeout=60)

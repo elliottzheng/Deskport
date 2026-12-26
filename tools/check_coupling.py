@@ -39,21 +39,39 @@ def read_tree(path):
         return None
 
 
+def _pkg_py_files(root, pkg):
+    """包内全部 .py（递归子包）: [(点分模块名, 相对路径, 绝对路径)]。
+
+    子包拆分（modules/federation/ 等）后门禁不得丢覆盖：__init__.py
+    归到包名本身，其余按相对路径拼点分名。"""
+    base = os.path.join(root, pkg)
+    out = []
+    if not os.path.isdir(base):
+        return out
+    for dirpath, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d != '__pycache__']
+        for name in sorted(files):
+            if not name.endswith('.py'):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace('\\', '/')
+            dotted = rel[:-3].replace('/', '.')
+            if dotted.endswith('.__init__'):
+                dotted = dotted[:-len('.__init__')]
+            out.append((dotted, rel, path))
+    return out
+
+
 def _py_files(root):
-    """内部节点表: {模块名: 路径}。根目录 .py 用裸名，包内用 pkg.mod。"""
+    """内部节点表: {模块名: 路径}。根目录 .py 用裸名，包内用 pkg.mod
+    （含子包 pkg.sub.mod）。"""
     nodes = {}
     for name in sorted(os.listdir(root)):
         if name.endswith('.py'):
             nodes[name[:-3]] = os.path.join(root, name)
     for pkg in PKG_DIRS:
-        base = os.path.join(root, pkg)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            if name.endswith('.py'):
-                mod = name[:-3]
-                nodes[pkg if mod == '__init__' else '%s.%s' % (pkg, mod)] \
-                    = os.path.join(base, name)
+        for dotted, _rel, path in _pkg_py_files(root, pkg):
+            nodes[dotted] = path
     return nodes
 
 
@@ -206,14 +224,8 @@ def _scan_class_locks(cls, rel, errors):
 
 def scan_locks(root, errors):
     for pkg in PKG_DIRS:
-        base = os.path.join(root, pkg)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            if not name.endswith('.py'):
-                continue
-            rel = '%s/%s' % (pkg, name)
-            tree = read_tree(os.path.join(base, name))
+        for _dotted, rel, path in _pkg_py_files(root, pkg):
+            tree = read_tree(path)
             if tree is None:
                 continue
             for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
