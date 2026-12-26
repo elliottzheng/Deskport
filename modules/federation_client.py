@@ -35,6 +35,9 @@ _SLOW_TYPES = frozenset({'exec.run', 'task.create', 'task.call',
 # pong 超时 (Gemini P1-2): ping 发出后这么久没等到 pong 判定半开死
 # 连接 (NAT 静默断), 主动关 ws 触发 run_forever 重连; 缺省 1.5 个心跳
 PONG_TIMEOUT_SEC = HEARTBEAT_SEC * 1.5
+# 已见 nonce 上限 (P2-2): 帧 ts 窗口 600s 内合法帧远不及此数;
+# 超限 LRU 淘汰最旧 (其 ts 早已出窗, 重放仍被时间窗拦)。
+SEEN_NONCE_CAP = 4096
 
 
 def _health_report():
@@ -71,7 +74,7 @@ class FederationClient:
         self._ws = None
         self._send_lock = threading.Lock()
         self._pinned = pinned_public
-        self._seen_nonces = {}      # nonce -> expire (防重放)
+        self._seen_nonces = {}      # nonce -> expire (防重放, 插入序=LRU)
         self._pool = None           # 耗时 handler 线程池 (懒建)
         self._pool_lock = threading.Lock()
         self.heartbeat_sec = HEARTBEAT_SEC
@@ -135,6 +138,8 @@ class FederationClient:
         if frame['nonce'] in self._seen_nonces:
             raise ConnectionError('Hub 帧 nonce 重放')
         self._seen_nonces[frame['nonce']] = now + 600
+        while len(self._seen_nonces) > SEEN_NONCE_CAP:
+            self._seen_nonces.pop(next(iter(self._seen_nonces)))
         ftype = frame.get('type') or ''
         if ftype == 'welcome':
             rev = (frame.get('payload') or {}).get('revocations')

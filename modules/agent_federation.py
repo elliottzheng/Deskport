@@ -110,37 +110,46 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     from modules.agent_api import auditAgentAction
     if member.get('transport') == 'ws':
         return _relayWs(agent, action, member, path, payload, node)
-    url = member['base'] + path
     timeout = (CONNECT_TIMEOUT, BASE_READ_TIMEOUT if readTimeout is None
                else BASE_READ_TIMEOUT + readTimeout)
     tokens = (member.get('token'), *secrets)
+    from modules.federation_transport import PullTransport
     try:
-        if method == 'GET':
-            resp = _session().get(url, headers=_headers(member), timeout=timeout)
-        else:
-            resp = _session().post(url, json=payload, headers=_headers(member),
-                                   timeout=timeout)
+        status, body = PullTransport(_pullHttp).call(
+            member, method, path, payload, timeout)
     except requests.RequestException as exc:
         detail = _redact(exc, *tokens)[:160]
         auditAgentAction(agent, action, member.get('name') or '', 'fail', detail)
         body = {'error': '联邦成员 %s 请求失败: %s'
                          % (member.get('name') or '', detail)}
         return jsonify(_memberContext(body, node, member)), 502
+    if not isinstance(body, dict):
+        body = {}
+    if status != 200:
+        detail = _redact(str(body.get('error') or 'HTTP %d' % status),
+                         *tokens)
+        body['error'] = detail
+        auditAgentAction(agent, action, member.get('name') or '', 'fail',
+                         ('HTTP %d %s' % (status, detail))[:160])
+    else:
+        auditAgentAction(agent, action, member.get('name') or '', 'ok', '')
+    return jsonify(_memberContext(body, node, member, status)), status
+
+
+def _pullHttp(member, method, path, payload=None, timeout=20):
+    """PullTransport 的 requests 实现: 会话/头/超时元组同旧 _relay,
+    传输异常原样抛 RequestException 给 _relay 脱敏转 502。"""
+    url = member['base'] + path
+    if method == 'GET':
+        resp = _session().get(url, headers=_headers(member), timeout=timeout)
+    else:
+        resp = _session().post(url, json=payload, headers=_headers(member),
+                               timeout=timeout)
     try:
         body = resp.json()
     except ValueError:
         body = {}
-    if not isinstance(body, dict):
-        body = {}
-    if resp.status_code != 200:
-        detail = _redact(str(body.get('error') or 'HTTP %d' % resp.status_code),
-                         *tokens)
-        body['error'] = detail
-        auditAgentAction(agent, action, member.get('name') or '', 'fail',
-                         ('HTTP %d %s' % (resp.status_code, detail))[:160])
-    else:
-        auditAgentAction(agent, action, member.get('name') or '', 'ok', '')
-    return jsonify(_memberContext(body, node, member, resp.status_code)), resp.status_code
+    return resp.status_code, body if isinstance(body, dict) else {}
 
 
 _WS_PATHS = {'/api/agent/ssh/exec': ('exec.run', 'exec', 'write'),
@@ -150,16 +159,15 @@ _WS_PATHS = {'/api/agent/ssh/exec': ('exec.run', 'exec', 'write'),
 def _relayWs(agent, action, member, path, payload, node=''):
     """WS 成员: 经反向通道下发指令, 不回连成员 base。"""
     from modules.agent_api import auditAgentAction
-    from modules import federation_ws
     route = _WS_PATHS.get(path)
     if route is None:
         body = {'error': 'WS 联邦成员暂不支持 %s' % path, 'code': 'ws_unsupported'}
         return jsonify(_memberContext(body, node, member, 502)), 502
     ftype, capability, need = route
-    result = federation_ws.registry().call(
-        member['id'], ftype, payload or {}, 'agent-token:%s' % ((agent or {}).get('name') or (agent or {}).get('id') or 'unknown'),
-        capability=capability, need=need,
-        timeout=min(max(int((payload or {}).get('timeoutSec') or 120), 10), 3600)
+    from modules.federation_transport import WsTransport
+    result = WsTransport().frame_call(
+        member, ftype, payload or {}, 'agent-token:%s' % ((agent or {}).get('name') or (agent or {}).get('id') or 'unknown'),
+        capability=capability, need=need, timeout=min(max(int((payload or {}).get('timeoutSec') or 120), 10), 3600)
         if str((payload or {}).get('timeoutSec') or '').isdigit() else 120)
     if not isinstance(result, dict):
         result = {'error': '成员响应格式异常', 'code': 502}

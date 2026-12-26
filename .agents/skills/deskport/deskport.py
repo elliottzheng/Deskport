@@ -1,5 +1,10 @@
 """Deskport Agent API 的极简 Python 封装（仅依赖标准库）。
 
+CLI 正本是仓库 sdk/deskport_cli.py（`deskport` 命令: login/profile/
+federation/task-*/sftp-*/exec --timeout/task-watch）。本文件是技能包
+单文件客户端: driver.py/wi.py 以库方式 import 它, 技能包也只发这一个
+文件——故保留为冻结的离线退路, 不再新增子命令; 新 CLI 功能只加 sdk。
+
     import deskport
     h = deskport.connect()          # 读 .deskport.json 的 url/node/insecure/cafile
     print(h.sh("uptime"))           # 返回 stdout，失败抛 CommandError
@@ -43,13 +48,11 @@ if str(_HERE) not in sys.path:
 # 自然带着旧版本，hub 比对后标记 stale 并提醒重拉）。见 app.skillVersionHeaders。
 SKILL_VERSION = '__SKILL_VERSION__'
 
-
 class DeskportError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.message = message
-
 
 class CommandError(Exception):
     def __init__(self, result: "ExecResult"):
@@ -59,10 +62,8 @@ class CommandError(Exception):
         )
         self.result = result
 
-
 class TlsError(OSError):
     """对端证书/TLS 问题：文案带下一步怎么修；绝不自动放宽校验。"""
-
 
 def _tlsHint(reason) -> str:
     """证书校验失败 / 握手失败的一句人话 + 三种处理；文案要区分「不受信任」与「连不上」。"""
@@ -74,7 +75,6 @@ def _tlsHint(reason) -> str:
             '   2) 确认对端就是你要连的那台 Deskport 时，在 .deskport.json 加 "insecure": true\n'
             '   3) 同一网段可改用内网明文地址（http://<host>:6789，不需要证书）\n'
             '  注意：只有在你确认连的是自己的 Deskport 时才可用 2) 或 3)。')
-
 
 @dataclass
 class ExecResult:
@@ -98,7 +98,6 @@ class ExecResult:
     def __str__(self) -> str:
         return self.out
 
-
 @dataclass
 class Entry:
     name: str
@@ -109,7 +108,6 @@ class Entry:
 
     def __repr__(self) -> str:
         return f"{self.name}{'/' if self.dir else ''}"
-
 
 class Deskport:
     def __init__(self, base_url: str | None = None, token: str | None = None,
@@ -424,7 +422,6 @@ class Deskport:
                               "contentB64": base64.b64encode(data).decode(),
                               "sha256": hashlib.sha256(data).hexdigest()})
 
-
 class Session:
     """持久 SSH 会话：cd / export / source 在多条命令间延续。用 with 自动关闭。"""
 
@@ -630,7 +627,6 @@ class Host:
         return self.dp.write(self.name, self.path(path), data)
 
 
-
 def _stdinUtf8():
     """stdin 按字节读后显式 UTF-8 解码（与 wi.py 同款，反馈 4cf95a35）：
     Windows 的 sys.stdin.read() 走 cp936+surrogateescape，UTF-8 字节会变成
@@ -730,7 +726,7 @@ if __name__ == "__main__":
         import wi
         sys.exit(wi.main(sys.argv[2:]))
 
-    ap = argparse.ArgumentParser(description="Deskport Agent API CLI（默认读 .deskport.json）")
+    ap = argparse.ArgumentParser(description="Deskport 技能客户端 CLI（冻结退路; 正本 sdk/deskport_cli.py 的 deskport 命令; 默认读 .deskport.json）")
     ap.add_argument("--url")
     ap.add_argument("--node", help="目标机器（local 或 GET /api/agent/hosts 里的名字；旧名 --host 的配置键仍读）")
     ap.add_argument("-k", "--insecure", action="store_true", default=None)

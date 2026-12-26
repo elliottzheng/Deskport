@@ -1,0 +1,46 @@
+# 合入门禁 (Gemini 第三批-1): Windows 实跑核心集 + 静态门禁。
+# Deskport 主战场是 Windows (GBK 编码/fchmod/路径语义只在 Windows 暴露),
+# 故 windows-latest 与 ubuntu-latest 同跑核心 pytest 集; 全量套件耗时长,
+# 核心集覆盖 CLI/联邦 WS(含真实环回)/机群/协议三项, 其余本地全量跑。
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: uv sync
+      - name: 静态门禁 (结构/前端/coupling)
+        run: |
+          uv run python tools/check_structure.py
+          uv run python tools/check_frontend.py
+          uv run python tools/check_coupling.py
+      - name: 核心 pytest 集
+        run: >
+          uv run pytest -q
+          tests/test_cli_coverage.py
+          tests/test_cli_login.py
+          tests/test_federation_ws.py
+          tests/test_federation_ws_loopback.py
+          tests/test_gemini_ws_reliability.py
+          tests/test_gemini_second_priority.py
+          tests/test_gemini_third_priority.py
+          tests/test_fleet_ws.py
+          tests/test_protocol_three.py
+          tests/test_agent_federation_token.py
+          tests/test_federation_join.py
+          tests/test_settings_federation.py

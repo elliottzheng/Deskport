@@ -8,6 +8,7 @@ import time
 
 import config
 from modules import events, federation_crypto as fc, federation_report
+from modules.federation_challenge import ChallengePool
 from modules.federation_queue import OfflineQueue
 from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
                                    issue_direct_ticket,
@@ -43,18 +44,12 @@ class HubRegistry:
         self.connections = {}
         self.handlers = {}          # type -> callable(member, frame) -> payload
         self.on_connect = []        # callable(conn, report) hello 后触发 (补推等)
-        self._challenges = {}       # challenge -> expire (一次性, 防重放)
+        self._challenges = ChallengePool()  # 一次性+按IP限速+LRU (P2-2)
 
-    def issue_challenge(self):
-        challenge = secrets.token_hex(16)
+    def issue_challenge(self, ip=''):
+        """签发一次性 challenge; ip 超限 (未用数/速率) 返回 ''。"""
         with self._lock:
-            now = time.time()
-            self._challenges = {c: e for c, e in self._challenges.items()
-                                if e > now}
-            if len(self._challenges) >= 50:   # 资源上限 (审计 P1-6)
-                return ''
-            self._challenges[challenge] = now + 60
-        return challenge
+            return self._challenges.issue(ip)
 
     def handle_hello(self, frame, send):
         payload = frame.get('payload') or {}
@@ -64,8 +59,8 @@ class HubRegistry:
             return None, '成员未登记或已吊销'
         challenge = str(payload.get('challenge') or '')
         with self._lock:
-            expire = self._challenges.pop(challenge, None)
-        if not expire or expire < time.time():
+            valid = self._challenges.take(challenge)
+        if not valid:
             return None, 'challenge 无效或已过期 (防重放)'
         signed = hello_signed_bytes(payload)
         try:
@@ -337,7 +332,9 @@ def register(app, sock):
                 ws.send(json.dumps(frame, ensure_ascii=False))
 
         try:
-            challenge = reg.issue_challenge()
+            from flask import request as _req
+            from modules.client_ip import clientIp
+            challenge = reg.issue_challenge(clientIp(_req))
             if not challenge:      # challenge 池满: 立即断连 (P1-7)
                 send({'type': 'error', 'payload': {'error': 'handshake failed'}})
                 return

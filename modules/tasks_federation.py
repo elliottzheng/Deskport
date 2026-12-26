@@ -5,13 +5,10 @@ AcpClient 契约的第三个实现（KimiAcp=stdio / RemoteAcpClient=node /
 FederationTaskClient=联邦成员中枢）。会话编排发生在对端，本实现把对端
 任务事件翻译成 ACP update 喂回本机任务卡，把本机审批转发给对端。
 """
-import json
 import logging
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from flask import Blueprint, jsonify, request
 
@@ -153,8 +150,6 @@ def _agentNodeHealth(name):
     data['ok'] = True
     return jsonify(data)
 
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
 def findFederationMember(name):
     """按 id 或 name 查联邦成员；返回 config.getRemotes() 条目或 None。"""
     wanted = str(name or '').strip()
@@ -206,26 +201,19 @@ def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIME
     return member, info, None, 200
 
 def _memberCall(member, method, path, payload=None, timeout=20):
-    """成员调用分发: WS 走上报缓存/task.call 通道, pull 走 HTTP。"""
-    return federation_node_health.memberCall(
-        member, method, path, payload, timeout, http_call=_httpMemberCall)
+    """成员调用分发: 走 federation_transport 统一 call (P2-1);
+    http_call 晚绑定模块级 _httpMemberCall, 保留既有打桩接缝。"""
+    from modules import federation_transport
+    return federation_transport.member_call(
+        member, method, path, payload, timeout,
+        http_call=lambda *a: _httpMemberCall(*a))
 
 
 def _httpMemberCall(member, method, path, payload=None, timeout=20):
-    data = json.dumps(payload, ensure_ascii=False).encode('utf-8') \
-        if payload is not None else None
-    req = urllib.request.Request(member['base'] + path, data=data,
-                                 method=method)
-    req.add_header('X-Deskport-Token', member.get('token') or '')
-    req.add_header('Content-Type', 'application/json')
-    try:
-        with _opener.open(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read().decode('utf-8', 'replace'))
-        except ValueError:
-            return e.code, {}
+    from modules import federation_transport
+    return federation_transport.http_member_call(
+        member, method, path, payload, timeout)
+
 
 class FederationTaskClient:
     """对端任务 REST → AcpClient 契约的代理适配器。"""

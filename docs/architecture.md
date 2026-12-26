@@ -111,6 +111,37 @@ for module in BLUEPRINT_MODULES:
 - `sensitive_values` / `task_state` / `model_availability` 实际只依赖 `config` 和标准库，属事实上的基础设施，但**还没**进 `INFRA`；
 - 智能体面（`agent_*` / `feedback*` / `files_*` / `worklines_*` / `task_cwd` / `task_node`）已于批次 C（2026-11-13）纳入 `FEATURES`，现有方向逐条登记在 `ALLOWED_FEATURE_IMPORTS`（每条附理由）；跨模块 import 还不得出现单下划线私有名（`scan_private_seams` 拦「引私有名 / 公有名起私有别名」两种形态，存量同包内部接缝登记在 `PRIVATE_SEAM_ALLOWED`，只减不增）。
 
+## 联邦传输与 CLI 正本（2026-12-26 Gemini 第三批）
+
+联邦成员两种传输统一在 `modules/federation_transport.py`：
+`FederationTransport.call(member, method, path, payload, timeout) ->
+(status, body)`（REST 语义）与 `frame_call(...)`（WS 原生指令
+exec.run/task.create 等）。`PullTransport` 直打成员 base（HTTP），
+`WsTransport` 封 task.call 帧（GET /api/tasks/nodes 先吃上报缓存）。
+调用方不再各自判 transport：`tasks_federation._memberCall`、
+`federation_node_health.memberCall`、`agent_federation._relay/_relayWs`
+全部改走它（http_call/registry 可注入，保留既有打桩接缝）。
+hello challenge 池在 `modules/federation_challenge.py`（按 IP 限速
++ 全局 LRU 淘汰），成员侧 nonce 池封顶 4096。会话 HMAC 评估不做，
+理由见 [federation-ws-cli.md](federation-ws-cli.md)。
+
+`modules/` 子包拆分（federation/*）本轮只做最小可行：新增
+federation_transport / federation_challenge 两个平铺模块承接新抽象，
+不搬既有文件。剩余：把 federation_*.py / fed_update*.py 迁入子包需
+改约 50 处 import 与结构门禁的 FEATURES 扫描（当前只扫 modules/ 顶层，
+子包会逃逸行数预算与横向 import 检查）——须先扩门禁到子包再搬，
+否则是拿门禁覆盖换目录好看，暂缓并在此登记。
+
+CLI 正本是 `sdk/deskport_cli.py`（`deskport` 命令，分发拆在
+`sdk/deskport_cli_commands.py`）；`.agents/skills/deskport/deskport.py`
+是技能包单文件客户端（driver.py/wi.py 以库方式 import、技能包只发
+单文件），冻结为离线退路、不再新增子命令，新 CLI 功能只加正本。
+
+合入门禁 `.github/workflows/ci.yml`：windows-latest + ubuntu-latest
+同跑静态门禁（check_structure/frontend/coupling）与核心 pytest 集
+（CLI/联邦 WS 含真实 socket 环回 test_federation_ws_loopback/机群/
+协议三项）。Windows 是主战场，GBK 编码/fchmod/路径语义只在那里暴露。
+
 ## 页面路由表与静态资源
 
 页面是 `frontend/` 下的静态 HTML，由守卫保护。`/app` 是唯一壳入口（`app.html`），其余旧深链 302 到 `/app?view=...`，仅 `?embed=1` 时为壳内 iframe 直出：

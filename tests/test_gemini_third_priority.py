@@ -1,0 +1,199 @@
+# -*- coding: utf-8 -*-
+"""Gemini 二次复审第三优先级回归: P2-2 challenge 按 IP 限速+LRU /
+_seen_nonces 上限、P2-1 FederationTransport 统一 call、CLI 补齐
+(exec --timeout/task-*/sftp-*/--deny 通用化/JSON 友好报错)、双 CLI
+收敛指向。真实 WS 环回在 test_federation_ws_loopback.py。"""
+import importlib.util
+import io
+import json
+import os
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+
+
+def _load_cli():
+    spec = importlib.util.spec_from_file_location(
+        'deskport_cli', os.path.join(ROOT, 'sdk', 'deskport_cli.py'))
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    return cli
+
+
+cli = _load_cli()
+
+
+def run_cli(monkeypatch, tmp_path, argv, payload=None):
+    cfg = {'default': 'hub', 'profiles': {
+        'hub': {'url': 'http://hub:6789', 'token': 'tok', 'node': 'local'}}}
+    path = tmp_path / 'config.json'
+    path.write_text(json.dumps(cfg), encoding='utf-8')
+    monkeypatch.setattr(cli, 'CONFIG', str(path))
+    calls = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, timeout=30):
+        calls.append({'method': req.get_method(), 'url': req.full_url,
+                      'timeout': timeout,
+                      'body': json.loads(req.data) if req.data else None})
+        return Resp(json.dumps(payload or {'ok': True}).encode())
+
+    monkeypatch.setattr(cli.urllib.request, 'urlopen', fake)
+    try:
+        cli.main(argv)
+    except SystemExit as e:
+        if e.code not in (0, None):
+            raise
+    return calls
+
+
+# ---------------------------------------------------------------- P2-2
+def test_challenge_per_ip_outstanding_and_rate():
+    from modules.federation_challenge import ChallengePool
+    pool = ChallengePool(per_ip_outstanding=2, per_ip_rate=3)
+    a1, a2 = pool.issue('1.1.1.1'), pool.issue('1.1.1.1')
+    assert a1 and a2
+    assert pool.issue('1.1.1.1') == ''          # 未用数超限只拒该 IP
+    assert pool.issue('2.2.2.2')                # 他人不受影响
+    assert pool.take(a1) and not pool.take(a1)  # 一次性
+    assert pool.issue('1.1.1.1')                # 消费后可再签
+    assert pool.issue('1.1.1.1') == ''          # 窗口速率超限
+
+
+def test_challenge_global_lru_evicts_oldest_not_reject_all():
+    from modules.federation_challenge import ChallengePool
+    pool = ChallengePool(global_cap=3, per_ip_outstanding=99,
+                         per_ip_rate=99)
+    issued = [pool.issue('10.0.0.%d' % i) for i in range(5)]
+    assert all(issued) and len(pool) == 3
+    assert not pool.take(issued[0])             # 最旧被 LRU 淘汰
+    assert pool.take(issued[-1])                # 最新仍有效
+
+
+def test_hub_issue_challenge_passes_ip():
+    from modules.federation_ws_hub import HubRegistry
+    from modules.federation_queue import OfflineQueue
+    import tempfile
+    reg = HubRegistry(lambda mid: None, queue=OfflineQueue(
+        os.path.join(tempfile.mkdtemp(), 'q.json')))
+    for _ in range(5):
+        assert reg.issue_challenge('9.9.9.9')
+    assert reg.issue_challenge('9.9.9.9') == ''
+    assert reg.issue_challenge('8.8.8.8')
+
+
+def test_seen_nonces_capped(monkeypatch):
+    from modules import federation_client, federation_ws
+    from modules.federation_client import FederationClient
+    monkeypatch.setattr(federation_client, 'SEEN_NONCE_CAP', 5)
+    from modules import federation_crypto as fc
+    client = FederationClient(
+        'http://hub', 'm1', 'M1', report_provider=lambda scope: {},
+        pinned_public=fc.b64u(federation_ws.hub_public()))
+    for i in range(12):
+        frame = federation_ws.sign_frame(
+            {'type': 'pong', 'payload': {}, 'actor': 'hub-owner'})
+        client.handle_frame(frame)
+    assert len(client._seen_nonces) == 5
+
+
+# ---------------------------------------------------------------- P2-1
+def test_transport_pull_and_ws_unified_call():
+    from modules import federation_transport as ft
+
+    def http(member, method, path, payload, timeout):
+        return 200, {'via': 'http', 'path': path}
+
+    pull = {'id': 'p1', 'transport': 'pull', 'base': 'http://x'}
+    assert ft.member_call(pull, 'GET', '/api/tasks', http_call=http) \
+        == (200, {'via': 'http', 'path': '/api/tasks'})
+    assert ft.transport_for(pull).frame_call(pull, 'exec.run', {}, 'a') \
+        ['code'] == 502
+
+    class FakeRegistry:
+        def call(self, mid, ftype, payload, actor, capability=None,
+                 need='read', timeout=30):
+            assert ftype == 'task.call' and capability == 'tasks'
+            return {'status': 201, 'body': {'ok': payload['path']}}
+
+    ws = {'id': 'w1', 'transport': 'ws'}
+    assert ft.member_call(ws, 'POST', '/api/tasks', {},
+                          registry=FakeRegistry()) \
+        == (201, {'ok': '/api/tasks'})
+
+
+def test_member_call_entrypoints_route_through_transport(monkeypatch):
+    from modules import federation_node_health, federation_transport
+    seen = []
+    monkeypatch.setattr(federation_transport, 'member_call',
+                        lambda *a, **k: seen.append(a) or (200, {}))
+    member = {'id': 'p1', 'transport': 'pull', 'base': 'http://x'}
+    assert federation_node_health.memberCall(member, 'GET', '/x') \
+        == (200, {})
+    assert seen and seen[0][1] == 'GET'
+
+
+# ---------------------------------------------------------------- CLI
+def test_exec_timeout_flag(monkeypatch, tmp_path):
+    calls = run_cli(monkeypatch, tmp_path,
+                    ['exec', '--timeout', '42', '--', 'echo', 'hi'],
+                    payload={'out': '', 'err': '', 'exit': 0})
+    assert calls[0]['body']['timeoutSec'] == 42
+    assert calls[0]['timeout'] == 102
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, tmp_path,
+                ['exec', '--timeout', '0', '--', 'echo'])
+
+
+def test_task_and_sftp_subcommands(monkeypatch, tmp_path):
+    cases = [
+        (['task-cancel', 't1'], '/api/tasks/t1/cancel', {}),
+        (['task-answer', 't1', 'r1', 'yes'], '/api/tasks/t1/answer',
+         {'requestId': 'r1', 'text': 'yes'}),
+        (['task-result', 't1', '{"ok":true}'], '/api/tasks/t1/result',
+         {'ok': True}),
+        (['sftp-delete', '/tmp/a'], '/api/agent/sftp/delete',
+         {'node': 'local', 'path': '/tmp/a'}),
+        (['sftp-delete', '--recursive', '/tmp/a'],
+         '/api/agent/sftp/delete',
+         {'node': 'local', 'path': '/tmp/a', 'recursive': True}),
+        (['sftp-mkdir', '/tmp/d'], '/api/agent/sftp/mkdir',
+         {'node': 'local', 'path': '/tmp/d'}),
+        (['sftp-rename', '/tmp/a', '/tmp/b'], '/api/agent/sftp/rename',
+         {'node': 'local', 'from': '/tmp/a', 'to': '/tmp/b'}),
+    ]
+    for argv, path, body in cases:
+        calls = run_cli(monkeypatch, tmp_path, argv)
+        assert calls[0]['url'].endswith(path), argv
+        assert calls[0]['body'] == body, argv
+
+
+def test_deny_default_generic_no_private_literals():
+    assert '13214' not in cli.DEFAULT_DENY
+    assert 'promote' not in cli.DEFAULT_DENY
+    src = open(os.path.join(ROOT, 'sdk', 'deskport_cli.py'),
+               encoding='utf-8').read()
+    assert '13214' not in src and 'promote.sh' not in src
+
+
+def test_json_parse_friendly_no_traceback(monkeypatch, tmp_path, capsys):
+    for argv in (['call', 'POST', '/api/x', '{bad'],
+                 ['wi-new', '{bad'],
+                 ['task-result', 't1', '{bad']):
+        with pytest.raises(SystemExit) as e:
+            run_cli(monkeypatch, tmp_path, argv)
+        assert '不是合法 JSON' in str(e.value.code)
+
+
+def test_dual_cli_convergence_pointer():
+    skill = open(os.path.join(ROOT, '.agents', 'skills', 'deskport',
+                              'deskport.py'), encoding='utf-8').read()
+    assert 'CLI 正本是仓库 sdk/deskport_cli.py' in skill
+    assert '不再新增子命令' in skill

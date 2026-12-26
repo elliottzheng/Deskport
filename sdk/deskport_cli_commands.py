@@ -1,0 +1,242 @@
+# -*- coding: utf-8 -*-
+"""Deskport CLI 子命令分发 (从 deskport_cli 拆出守 400 行预算):
+task-*/sftp-*/wi-*/federation/call/inbox/feedback 与 task-watch。
+call_fn 由 deskport_cli.call 注入 (profile/token 已绑定在调用方)。"""
+import base64
+import hashlib
+import json
+import re
+import sys
+import time
+import urllib.parse
+import uuid
+
+
+def json_body(text, what='JSON 参数'):
+    """解析用户给的 JSON, 报错说清位置与示例, 不抛 traceback。"""
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError) as e:
+        sys.exit('错误: %s 不是合法 JSON (%s); 示例: \'{"key": "value"}\''
+                 % (what, e))
+
+
+def _out(result):
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+def _summary(cmd, result):
+    """nodes/task-list/wi-list 摘要表格; 结构不符回退 JSON。"""
+    tables = {
+        'nodes': ('nodes', '%-18s %-8s %-8s %s', ('节点', '在线', '系统', '默认目录'),
+                  lambda n: (n.get('name'), n.get('online'), n.get('os') or '', n.get('defaultCwd') or '')),
+        'task-list': ('tasks', '%-14s %-10s %-14s %s', ('任务', '状态', '节点', '标题'),
+                      lambda t: (t.get('id'), t.get('status'), t.get('node') or '', t.get('title') or '')),
+        'wi-list': ('workItems', '%-14s %-12s %s', ('工作项', '状态', '标题'),
+                    lambda w: (w.get('id'), w.get('state') or w.get('status'), w.get('title') or ''))}
+    try:
+        key, fmt, head, row = tables[cmd]
+        print(fmt % head)
+        for item in result.get(key) or []:
+            print(fmt % row(item))
+    except Exception:
+        _out(result)
+def task_watch(args, base, token, call_fn):
+    try:
+        deny = re.compile(args.deny, re.I)
+    except re.error as e:
+        sys.exit('错误: --deny 不是合法正则 (%s): %r' % (e, args.deny))
+    seen, last = set(), {}
+    start = time.time()
+    while time.time() - start < args.max_hours * 3600:
+        alive = False
+        for tid in args.task_ids:
+            try:
+                task = (call_fn(base, '/api/tasks/%s' % tid, token) or {}).get('task') or {}
+            except SystemExit:
+                print('[%s] %s 查询失败' % (time.strftime('%H:%M:%S'), tid), flush=True)
+                alive = True; continue
+            st = task.get('status')
+            if last.get(tid) != st:
+                print('[%s] %s -> %s' % (time.strftime('%H:%M:%S'), tid, st), flush=True)
+                last[tid] = st
+            if st not in ('done', 'closed', 'failed', 'cancelled'):
+                alive = True
+            perm = task.get('pendingPermission')
+            if perm and args.auto_approve and (tid, perm) not in seen:
+                seen.add((tid, perm))
+                ev = call_fn(base, '/api/tasks/%s/events?types=permission_request' % tid, token)
+                opt, txt = None, ''
+                for event in ev.get('events') or []:
+                    if str(event.get('requestId') or '') == str(perm):
+                        txt = json.dumps(event, ensure_ascii=False)
+                        for o in event.get('options') or []:
+                            if o.get('kind') == 'allow_once':
+                                opt = o.get('optionId')
+                if deny.search(txt):
+                    print('[%s] 护栏拒绝 %s req%s' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
+                    continue
+                if not opt:
+                    print('[%s] 无 allow_once %s req%s, 需人工' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
+                    continue
+                call_fn(base, '/api/tasks/%s/permission' % tid, token, {'requestId': perm, 'optionId': opt, 'deny': False})
+                print('[%s] 已批准 %s req%s' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
+        if not alive:
+            break
+        time.sleep(args.interval)
+    print('task-watch ended', flush=True)
+def dispatch(args, base, token, prof, call_fn):
+    """全覆盖子命令分发; 返回 None 表示已处理。"""
+    cmd = args.cmd
+    simple = {'hosts': '/api/agent/hosts', 'lead': '/api/agent/lead',
+              'registry': '/api/agent/registry', 'task-list': '/api/tasks',
+              'wi-list': '/api/workitems'}
+    if cmd in simple:
+        result = call_fn(base, simple[cmd], token)
+        if cmd in ('task-list', 'wi-list') and not args.json:
+            return _summary(cmd, result)
+        return _out(result)
+    if cmd == 'call':
+        method = args.method.upper()
+        if method not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'):
+            sys.exit('不支持的方法 %s (GET/POST/PUT/PATCH/DELETE)' % method)
+        body = json_body(args.json_body, 'call 的 JSON body') if args.json_body else (None if method in ('GET', 'HEAD', 'DELETE') else {})
+        return _out(call_fn(base, args.path, token, body, timeout=args.timeout, method=method))
+    if cmd == 'task-status':
+        return _out(call_fn(base, '/api/tasks/%s' % args.task_id, token))
+    if cmd == 'task-close':
+        return _out(call_fn(base, '/api/tasks/%s/close' % args.task_id, token, {}))
+    if cmd == 'task-cancel':
+        return _out(call_fn(base, '/api/tasks/%s/cancel' % args.task_id, token, {}))
+    if cmd == 'task-answer':
+        return _out(call_fn(base, '/api/tasks/%s/answer' % args.task_id, token,
+                            {'requestId': args.request_id, 'text': args.text}))
+    if cmd == 'task-result':
+        if args.json_file:
+            raw = sys.stdin.read() if args.json_file == '-' else \
+                open(args.json_file, encoding='utf-8').read()
+            body = json_body(raw, 'task-result 的 JSON 文件')
+        elif args.json_body:
+            body = json_body(args.json_body, 'task-result 的 JSON')
+        else:
+            sys.exit('用法: task-result <task_id> <JSON> 或 --json-file <文件|->')
+        return _out(call_fn(base, '/api/tasks/%s/result' % args.task_id,
+                            token, body))
+    if cmd == 'task-wait':
+        q = urllib.parse.urlencode({'after': args.after, 'timeout': args.timeout})
+        return _out(call_fn(base, '/api/tasks/%s/wait?%s' % (args.task_id, q),
+                         token, timeout=args.timeout + 60))
+    if cmd == 'task-message':
+        body = {'text': args.text, 'mode': args.mode}
+        if args.wait:
+            body['wait'] = args.wait
+        return _out(call_fn(base, '/api/tasks/%s/message' % args.task_id, token,
+                         body, timeout=(args.wait or 0) + 120))
+    if cmd == 'task-permission':
+        option = args.option
+        if args.allow_once:
+            ev = call_fn(base, '/api/tasks/%s/events?types=permission_request'
+                      % args.task_id, token)
+            for event in ev.get('events') or []:
+                if str(event.get('requestId') or '') == str(args.request_id):
+                    for opt in event.get('options') or []:
+                        if opt.get('kind') == 'allow_once':
+                            option = opt.get('optionId')
+            if not option:
+                sys.exit('no allow_once option, escalate')
+        body = {'requestId': args.request_id, 'deny': bool(args.deny)}
+        if option:
+            body['optionId'] = option
+        return _out(call_fn(base, '/api/tasks/%s/permission' % args.task_id,
+                         token, body))
+    if cmd == 'inbox':
+        q = {'after': args.after}
+        if args.wait:
+            q['wait'] = args.wait
+        return _out(call_fn(base, '/api/agent/leads/inbox?'
+                         + urllib.parse.urlencode(q), token, timeout=(args.wait or 0) + 60))
+    if cmd == 'inbox-ack':
+        return _out(call_fn(base, '/api/agent/leads/inbox/ack', token, {'seq': args.seq}))
+    if cmd == 'wi-show':
+        return _out(call_fn(base, '/api/workitems/%s' % args.wid, token))
+    if cmd == 'wi-cancel':
+        return _out(call_fn(base, '/api/workitems/%s/cancel' % args.wid, token, {}))
+    if cmd == 'wi-new':
+        if args.json_body:
+            body = json_body(args.json_body, 'wi-new 的 JSON')
+        else:
+            if bool(args.spec) == bool(args.spec_file):
+                sys.exit('wi-new 需要 --spec 或 --spec-file 其一')
+            if args.impl_model == args.verify_model:
+                sys.exit('实施与验收模型必须不同')
+            body = {'projectId': args.project, 'implModel': args.impl_model,
+                    'verifyModel': args.verify_model, 'implEffort': args.impl_effort or '',
+                    'verifyEffort': args.verify_effort or '', 'footprint': args.footprint,
+                    'forceParallel': args.force_parallel}
+            if args.spec_file:
+                body['specText'] = open(args.spec_file, encoding='utf-8').read()
+            else:
+                body['specPath'] = args.spec
+            if args.title:
+                body['title'] = args.title
+        return _out(call_fn(base, '/api/workitems', token, body, timeout=300))
+    if cmd == 'wi-decide':
+        body = {'action': args.action, 'text': args.text}
+        if args.target:
+            body['target'] = args.target
+        return _out(call_fn(base, '/api/workitems/%s/decision' % args.wid,
+                         token, body))
+    if cmd == 'feedback':
+        if args.get:
+            return _out(call_fn(base, '/api/agent/feedback/%s' % args.get, token))
+        if not args.text:
+            sys.exit('feedback needs text or --get ID')
+        body = {'idempotency_key': str(uuid.uuid4()), 'client': {'platform': 'web', 'app_version': 'agent'},
+                'context': {'route': '/agent', 'page_id': 'AgentFeedback'},
+                'message': args.text[:500]}
+        return _out(call_fn(base, '/api/feedback', token, body))
+    if cmd == 'sftp-list':
+        return _out(call_fn(base, '/api/agent/sftp/list', token, {'node': args.node, 'path': args.path}))
+    if cmd == 'sftp-get':
+        r = call_fn(base, '/api/agent/sftp/get', token, {'node': args.node, 'path': args.path,
+                  'offset': args.offset, 'length': args.length}, timeout=300)
+        data = base64.b64decode(r.get('contentB64') or '')
+        if args.out:
+            with open(args.out, 'wb') as f:
+                f.write(data)
+            return _out({'written': args.out, 'bytes': len(data), 'total': r.get('total')})
+        return _out({'text': data.decode('utf-8', 'replace'), 'total': r.get('total')})
+    if cmd == 'sftp-put':
+        with open(args.local_file, 'rb') as f:
+            data = f.read()
+        return _out(call_fn(base, '/api/agent/sftp/put', token, {'node': args.node, 'path': args.remote_path,
+                          'contentB64': base64.b64encode(data).decode(),
+                          'sha256': hashlib.sha256(data).hexdigest(), 'mkdirs': not args.no_mkdirs}, timeout=300))
+    if cmd in ('sftp-delete', 'sftp-mkdir'):
+        op = cmd.split('-', 1)[1]
+        body = {'node': args.node, 'path': args.path}
+        if op == 'delete' and args.recursive:
+            body['recursive'] = True
+        return _out(call_fn(base, '/api/agent/sftp/' + op, token, body))
+    if cmd == 'sftp-rename':
+        return _out(call_fn(base, '/api/agent/sftp/rename', token,
+                            {'node': args.node, 'from': args.src,
+                             'to': args.dst}))
+    if cmd == 'federation':
+        body = json_body(args.json_body, 'federation 的 JSON') if (args.json_body or '').startswith('{') else None
+        if args.action in ('invite', 'update-all', 'update-status'):
+            return _out(call_fn(base, '/api/agent/federation/' + args.action, token,
+                             None if args.action == 'update-status' else (body or {}),
+                             timeout=300 if args.action == 'update-all' else 30))
+        if args.action == 'join-out':
+            return _out(call_fn(base, '/api/agent/federation/join-out', token, body or
+                             {'hub': args.hub, 'code': args.code, 'id': args.id, 'name': args.name}, timeout=120))
+        if args.action == 'remove-member':
+            vals = ([args.json_body] if body is None and args.json_body else []) + list(args.ids) + ([args.id] if args.id else [])
+            ids = (body or {}).get('ids') or [x for v in vals for x in str(v).split(',') if x]
+            if not ids: sys.exit('用法: federation remove-member <id> [<id>...]')
+            return _out(call_fn(base, '/api/agent/federation/remove-member', token, {'ids': ids}))
+        if args.action == 'direct-ticket':
+            body = body or {'member': args.member or args.id or args.json_body or ''}
+            if args.tier: body['tier'] = args.tier
+            if not body.get('member'): sys.exit('用法: federation direct-ticket <member> [--tier read|write|full-scope]')
+            return _out(call_fn(base, '/api/agent/federation/direct-ticket', token, body))
+    return False

@@ -4,6 +4,15 @@
 成员主动出站连 Hub `/api/federation/ws`，不需要入站可见性。
 鉴权：Hub 下发一次性 challenge（60 秒、用后即焚），成员 hello 全字段
 Ed25519 签名，Hub 用登记公钥验签；单位元/小阶公钥一律拒绝。
+challenge 池按 IP 限速（modules/federation_challenge.py：单 IP 未用
+≤5、60 秒签发 ≤20，IP 取 client_ip 真实地址含受信任反代解析），
+全局上限 200 满时 LRU 淘汰最旧未用，不再单来源刷满拒所有人。
+成员侧已见 nonce 池上限 4096、超限 LRU 淘汰最旧（其帧 ts 早已出
+600 秒时间窗，重放仍被时间窗拦）。
+会话 HMAC 评估后不做：下行帧已逐帧 Ed25519 签名（ts+nonce+actor+
+payload 全覆盖）+ hello 签名，HMAC 会话密钥只重复同一鉴权语义、
+不提供保密性（保密靠 TLS），却要加 hello 协商与双栈兼容面；若将来
+帧签名改批量/流式再重估。
 信封多路复用：task.create / exec.run 下发，心跳 20 秒（pong 30 秒未回
 判定半开死连接、主动断连），断线指数退避重连。
 离线时 task.create 排队（TTL 10 分钟，上限 100 条，返回 202 offline_queued），
@@ -40,11 +49,20 @@ Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
 Hub 下行帧全部签名，成员用钉扎公钥验签。
 
 CLI 全覆盖子命令：login/profile/nodes/status/hosts/lead/registry、
-exec/task/task-list/task-status/task-wait/task-message/task-close/
+exec（--timeout 秒，缺省 600）/task/task-list/task-status/task-wait/
+task-message/task-close/task-cancel/task-answer/task-result/
 task-permission（--allow-once/--deny）、inbox/inbox-ack、
 wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
-feedback <text>|--get <id>、sftp-list/get/put、
-call METHOD PATH [JSON]、federation invite|join-out|update-all|update-status。
+feedback <text>|--get <id>、sftp-list/get/put/delete/mkdir/rename、
+call METHOD PATH [JSON]、
+federation invite|join-out|update-all|update-status|remove-member|direct-ticket、
+task-watch（--auto-approve 护栏 --deny 正则，缺省只含通用危险动作；
+站点私有规则经 --deny 或环境变量 DESKPORT_TASK_WATCH_DENY 配置）。
+JSON 参数解析失败直接报位置与示例，不抛 traceback。CLI 正本是
+sdk/deskport_cli.py（分发在 sdk/deskport_cli_commands.py）；
+.agents/skills/deskport/deskport.py 是技能包单文件客户端，冻结为
+离线退路、不再新增子命令（driver.py/wi.py 以库方式 import 它，
+技能包只发单文件，删除它需先改技能包分发形态）。
 
 ## 协议级三项（2026-12-26）
 - WS 反向更新：update-all 对 WS 成员下发签名帧 update.offer（build/codeRev/sha256/下载令牌：绑定成员、首次兑换后 180 秒宽限、最多兑换 3 次、原过期为硬上限，断流可同令牌短时重拉），成员出站拉包校验后复用缓应用落盘并回报；纯 WS 成员可被推更新。

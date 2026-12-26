@@ -32,7 +32,7 @@ description: 通过 Deskport 智能体 API 操作已保存的远程主机和 Des
 
 | 文件 | 用途 |
 |---|---|
-| `deskport.py` | Python 客户端（单文件、零依赖），也能当 CLI：`python deskport.py run "uptime"` |
+| `deskport.py` | Python 客户端（单文件、零依赖），也能当 CLI：`python deskport.py run "uptime"`。**冻结退路**：不再新增子命令；CLI 正本是仓库 `sdk/deskport_cli.py` 的 `deskport` 命令（login/profile 多实例、federation invite/join-out/update-all/update-status/remove-member/direct-ticket、exec --timeout、task-cancel/answer/result、sftp-delete/mkdir/rename、task-watch 自动审批护栏），新 CLI 功能只加正本。本文件保留是因为技能包单文件分发 + driver.py/wi.py 以库方式 import 它 |
 | `driver.py` | 驱动模板：别名目录、边界判定、审批自动放行、409 排队；边界写在 `driver.json`（字段见同目录 `driver.example.json`） |
 | `driver.example.json` | `driver.json` 的最小样例（带 `_说明`）：驱动首次运行前照它抄一份 |
 | `COLLABORATION.md` | 协作原则：主控与执行方怎么分工、派活、验收（真去指挥别的智能体前读一遍） |
