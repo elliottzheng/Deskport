@@ -223,9 +223,10 @@ def test_directory_input_keeps_structure(fake, tmp_path):
 
 def test_size_limit_rejected_before_transfer(fake, tmp_path, monkeypatch):
     import modules.task_inputs_sftp as sftpMod
+    # 0 = 不限制; 显式设 1MB 上限时超限仍须在传输前拒绝
     monkeypatch.setattr(sftpMod, 'federation_write',
-                        SimpleNamespace(uploadLimitMB=lambda: 0))
-    a = _local(tmp_path, 'big.bin', b'x' * 32)
+                        SimpleNamespace(uploadLimitMB=lambda: 1))
+    a = _local(tmp_path, 'big.bin', b'x' * (1024 * 1024 + 1))
     with pytest.raises(DeliverError) as err:
         task_inputs.deliver('ai-xmyz', HOME, 'task8', [a])
     assert err.value.status == 413 and '上限' in str(err.value)
