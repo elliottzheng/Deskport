@@ -36,6 +36,22 @@ createApp({
             if (sec < 86400) { return Math.floor(sec / 3600) + ' 小时'; }
             return Math.floor(sec / 86400) + ' 天';
         },
+        transportText(m) {
+            if (m.transport === 'ws') { return 'WS'; }
+            if (m.transport === 'local') { return '本机'; }
+            return 'pull';
+        },
+        transportTitle(m) {
+            if (m.transport === 'ws') { return '成员主动连 hub 的 WebSocket 反向通道'; }
+            if (m.transport === 'local') { return 'hub 本机'; }
+            return 'hub 主动拉取的旧通道（需成员入站可达）';
+        },
+        scopeText(m) {
+            const scope = m.scope || {};
+            const parts = Object.keys(scope).filter(k => scope[k] && scope[k] !== 'off')
+                .map(k => k + '=' + scope[k]);
+            return parts.length ? ('共享 ' + parts.join(' ')) : '';
+        },
         freeText(m) {
             const disk = (m.summary || {}).disk || {};
             if (!disk.totalBytes) { return '未知'; }

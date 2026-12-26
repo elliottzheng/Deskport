@@ -16,7 +16,7 @@
     <main class="container" id="app" v-cloak>
         <h1 class="page-title">机群</h1>
         <p class="page-sub">
-            成员只是执行面：这里的配置只在 hub 一处，成员不需要知道 hub 的地址。
+            成员只是执行面：WS 成员主动连 hub（无需入站可达），pull 成员由 hub 拉取摘要。
             本机构建 <code>{{ hubBuild || '未知' }}</code>，每 {{ pollSeconds }} 秒按需探测一次。
         </p>
 
@@ -39,10 +39,19 @@
                     <span class="fleet-dot" :class="m.ok ? 'is-up' : 'is-down'"></span>
                     <strong>{{ m.name }}</strong>
                     <span class="fleet-id">{{ m.id }}</span>
-                    <span class="fleet-alert" v-if="m.alert">连续 {{ m.fails }} 次拉不到</span>
+                    <span class="fleet-transport" :class="'is-' + (m.transport || 'pull')"
+                          :title="transportTitle(m)">{{ transportText(m) }}</span>
+                    <span class="fleet-alert" v-if="m.alert">连续 {{ m.fails }} 次离线</span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok">
+                <div class="fleet-row" v-if="m.ok && m.transport === 'ws'">
+                    <span class="fleet-label">通道</span>
+                    <span>WS 反向连接</span>
+                    <span class="fleet-sep" v-if="scopeText(m)">·</span>
+                    <span v-if="scopeText(m)">{{ scopeText(m) }}</span>
+                </div>
+
+                <div class="fleet-row" v-if="m.ok && m.transport !== 'ws'">
                     <span class="fleet-label">构建</span>
                     <code>{{ m.summary.build || '未知' }}</code>
                     <em :class="{ 'fleet-stale': m.summary.build !== hubBuild }"
@@ -58,7 +67,7 @@
                     </span>
                 </div>
 
-                <div class="fleet-row" v-if="m.ok">
+                <div class="fleet-row" v-if="m.ok && m.transport !== 'ws'">
                     <span class="fleet-label">磁盘</span>
                     <span>{{ freeText(m) }}</span>
                     <span class="fleet-sep">·</span>
@@ -67,13 +76,14 @@
 
                 <div class="fleet-row" v-if="!m.ok">
                     <span class="fleet-label">状态</span>
-                    <span class="fleet-err">{{ m.error || '拉不到' }}</span>
+                    <span class="fleet-err">{{ m.error || '离线' }}</span>
                 </div>
 
                 <div class="fleet-row fleet-meta">
                     <span>{{ m.ageSeconds === null ? '从未连上' : ('最后在线 ' + ageText(m.ageSeconds) + '前') }}</span>
                     <span v-if="m.latencyMs">· {{ m.latencyMs }}ms</span>
-                    <span>· {{ m.base }}</span>
+                    <span v-if="m.base">· {{ m.base }}</span>
+                    <span v-if="m.legacy && m.legacy.length">· 旧 pull 条目 {{ m.legacy.map(x => x.id).join(', ') }} 已合并</span>
                 </div>
 
                 <div class="fleet-actions">

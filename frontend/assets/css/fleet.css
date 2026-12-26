@@ -39,3 +39,10 @@
 .fleet-svc.bad { color: var(--danger, #d1242f); font-weight: 600; }
 
 .fleet-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+.fleet-transport {
+    font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: var(--bg-2); color: var(--text-2); font-family: var(--mono);
+}
+.fleet-transport.is-ws { color: var(--ok, #2ea043); font-weight: 600; }
+.fleet-transport.is-pull { color: var(--warn, #b26a00); }

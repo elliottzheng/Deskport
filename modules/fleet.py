@@ -125,9 +125,19 @@ def _probe(remote):
     return True, data, '', cost
 
 
+def _wsStatus():
+    from modules.federation_ws import ws_status
+    return {str(x.get('id') or ''): x for x in (ws_status() or [])}
+
+
+def _transport(remote):
+    return 'ws' if remote.get('transport') == 'ws' else 'pull'
+
+
 def _machineRow(remote, entry, now):
     row = {'id': remote['id'], 'name': remote.get('name') or remote['id'],
-           'base': remote.get('base') or '', 'token': bool(remote.get('token'))}
+           'base': remote.get('base') or '', 'token': bool(remote.get('token')),
+           'transport': _transport(remote)}
     entry = entry or {}
     lastSeen = entry.get('lastSeen') or 0
     row.update({
@@ -139,6 +149,7 @@ def _machineRow(remote, entry, now):
         'summary': entry.get('summary') or {},
         'error': entry.get('error') or '',
         'latencyMs': entry.get('latencyMs') or 0,
+        'scope': entry.get('scope') or {},
     })
     return row
 
@@ -151,12 +162,36 @@ def poll(force=False):
     if not force and (now - float(state.get('polledAt') or 0)) < POLL_SECONDS:
         return state
     seenIds = set()
+    wsMap = None
     for remote in (federation.remotes() or [])[:MAX_MACHINES]:
         mid = str(remote.get('id') or '')
         if not mid:
             continue
         seenIds.add(mid)
         entry = dict(machines.get(mid) or {})
+        if _transport(remote) == 'ws':   # WS 成员无 HTTP base, 看连接状态
+            if wsMap is None:
+                try:
+                    wsMap = _wsStatus()
+                except Exception:
+                    wsMap = {}
+            st = wsMap.get(mid) or {}
+            if st.get('online'):
+                entry.update(ok=True, fails=0, error='', latencyMs=0, summary={},
+                             lastSeen=st.get('lastSeen') or now,
+                             scope=st.get('scope') or {})
+            else:
+                fails = int(entry.get('fails') or 0) + 1
+                entry.update(ok=False, fails=fails, latencyMs=0,
+                             scope=st.get('scope') or entry.get('scope') or {},
+                             error='WS 未连接' if not st else 'WS 离线')
+                if st.get('lastSeen'):
+                    entry['lastSeen'] = st['lastSeen']
+                if fails == ALERT_AFTER:
+                    events.log('fleet.alert', remote.get('name') or mid,
+                               'fail', 'WS 连续 %d 次离线' % fails)
+            machines[mid] = entry
+            continue
         ok, data, error, cost = _probe(remote)
         entry['latencyMs'] = cost
         if ok:
@@ -185,14 +220,36 @@ def machines():
     now = time.time()
     rows = [{
         'id': '', 'name': config.getBrandName() or 'hub', 'base': 'local',
+        'transport': 'local',
         'ok': True, 'self': True, 'build': meta.BUILD,
         'summary': summary(), 'error': '', 'latencyMs': 0,
         'ageSeconds': 0, 'fails': 0, 'alert': False,
     }]
-    for remote in (federation.remotes() or [])[:MAX_MACHINES]:
-        mid = str(remote.get('id') or '')
-        if mid:
-            rows.append(_machineRow(remote, entries.get(mid), now))
+    remotes = [r for r in (federation.remotes() or [])[:MAX_MACHINES]
+               if str(r.get('id') or '')]
+    wsNames = {str(r.get('name') or r['id']).strip().lower()
+               for r in remotes if _transport(r) == 'ws'}
+    merged = {}
+    seenWs = set()
+    for remote in remotes:
+        name = str(remote.get('name') or remote['id']).strip().lower()
+        if name in wsNames and (_transport(remote) != 'ws' or name in seenWs):
+            legacy = {'id': remote['id'], 'transport': _transport(remote),
+                      'base': remote.get('base') or '',
+                      'ok': bool((entries.get(remote['id']) or {}).get('ok'))}
+            merged.setdefault(name, []).append(legacy)
+            continue
+        if name in wsNames:
+            seenWs.add(name)
+        row = _machineRow(remote, entries.get(remote['id']), now)
+        rows.append(row)
+        if name in wsNames:
+            merged.setdefault(name, [])
+            row['_mergeName'] = name
+    for row in rows:
+        name = row.pop('_mergeName', None)
+        if name is not None:
+            row['legacy'] = merged.get(name) or []
     return {'hubBuild': meta.BUILD, 'polledAt': state.get('polledAt') or 0,
             'pollSeconds': POLL_SECONDS, 'alertAfter': ALERT_AFTER,
             'machines': rows}
