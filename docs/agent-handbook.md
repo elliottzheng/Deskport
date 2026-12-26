@@ -146,6 +146,13 @@ POST /api/agent/leads/report   {"text": "..."}      向用户汇报（你唯一�
 exec 不排队直接报错。外部主管可凭 Hub 令牌换 1 天直连票据直连成员，
 有效档位被成员共享范围封顶。
 
+**CLI 登录链接**：智能体主管用 `deskport login <url>`（必须传 URL）发起，
+打印登录链接+4 位短码；主人在已登录浏览器打开链接核对短码点确认，
+CLI 轮询 `POST /api/agent/cli/login/poll` 换 token+主管身份+实例 ID
+（一次性码 5 分钟过期、用后即焚）。多实例 profile 按实例 ID 认领，
+`--profile` > `DESKPORT_PROFILE` > 默认；token 按实例隔离。
+全权主管可 `POST /api/agent/federation/update-all` 推送成员更新。
+
 ```bash
 curl -s -H "X-Agent-Token: $T" "$D/api/tasks/nodes"
 ```
