@@ -101,9 +101,11 @@ class FederationClient:
     def run_forever(self):
         backoff = 1.0
         while not self._stop.is_set():
+            started = time.time()
             try:
                 self._session()
-                backoff = 1.0
+                if time.time() - started > 30:   # 稳定连接过才重置退避
+                    backoff = 1.0
             except Exception as exc:  # noqa: BLE001 断线自愈
                 events.log('federation.ws', self.hub_base, 'warn',
                            '连接中断: %s' % exc, '')

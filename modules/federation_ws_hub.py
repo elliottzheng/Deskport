@@ -67,7 +67,11 @@ class HubRegistry:
             return None, '签名格式错误'
         if not fc.verify(public, signed, sig):
             return None, '成员签名验签失败'
-        if abs(time.time() - float(payload.get('ts') or 0)) > fc.CLOCK_SKEW_SEC:
+        try:
+            ts = float(payload.get('ts') or 0)
+        except (TypeError, ValueError):
+            return None, 'ts 格式错误'
+        if abs(time.time() - ts) > fc.CLOCK_SKEW_SEC:
             return None, '时钟偏移过大'
         conn = MemberConnection(member_id, str(payload.get('name') or member_id),
                                 normalize_scope(payload.get('scope')), send)
@@ -93,6 +97,8 @@ class HubRegistry:
         return conn, ''
 
     def handle_frame(self, conn, frame):
+        if not isinstance(frame, dict):
+            return
         conn.last_seen = time.time()
         ftype = frame.get('type') or ''
         if ftype == 'ping':

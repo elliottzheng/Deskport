@@ -152,16 +152,27 @@ class RevocationStore:
                 self.jtis.add(jti)
             self.version += 1
             self._save()
-            return self.snapshot()
+            return {'version': self.version, 'actors': sorted(self.actors),
+                    'jtis': sorted(self.jtis)}
 
     def apply(self, snapshot):
-        """成员侧应用 Hub 下发: 只接受更新版本。"""
+        """成员侧应用 Hub 下发: 只接受更新版本; 畸形输入忽略不断连。"""
+        if not isinstance(snapshot, dict):
+            return False
+        try:
+            version = int(snapshot.get('version') or 0)
+        except (TypeError, ValueError):
+            return False
+        def _clean(rows):
+            return {str(r)[:200] for r in rows if isinstance(r, str)} \
+                if isinstance(rows, list) else set()
         with self._lock:
-            if int(snapshot.get('version') or 0) <= self.version:
+            if version <= self.version:
                 return False
-            self.version = int(snapshot['version'])
-            self.actors = set(snapshot.get('actors') or [])
-            self.jtis = set(snapshot.get('jtis') or [])
+            self.version = version
+            self.actors = _clean(snapshot.get('actors')) & set(
+                list(_clean(snapshot.get('actors')))[:10000])
+            self.jtis = set(list(_clean(snapshot.get('jtis')))[:10000])
             self._save()
             return True
 
@@ -170,15 +181,16 @@ class RevocationStore:
                 or claims.get('jti') in self.jtis)
 
     def snapshot(self):
-        return {'version': self.version, 'actors': sorted(self.actors),
-                'jtis': sorted(self.jtis)}
+        with self._lock:
+            return {'version': self.version, 'actors': sorted(self.actors),
+                    'jtis': sorted(self.jtis)}
 
     def _save(self):
         if not self._path:
             return
         tmp = self._path + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(self.snapshot(), f)
+            json.dump({'version': self.version, 'actors': sorted(self.actors), 'jtis': sorted(self.jtis)}, f)
         os.replace(tmp, self._path)
 
 

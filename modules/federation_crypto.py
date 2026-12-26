@@ -213,8 +213,10 @@ def issue_ticket(seed, claims, ttl=TICKET_TTL_SEC, now=None):
 
 def verify_ticket(public, ticket, now=None, skew=CLOCK_SKEW_SEC):
     """验签+有效期; 通过返回 claims dict, 否则 None。"""
+    if not isinstance(ticket, str) or len(ticket) > 4096:
+        return None
     try:
-        raw_b64, sig_b64 = str(ticket).split('.', 1)
+        raw_b64, sig_b64 = ticket.split('.', 1)
         raw = b64u_decode(raw_b64)
         sig = b64u_decode(sig_b64)
     except (ValueError, TypeError):
