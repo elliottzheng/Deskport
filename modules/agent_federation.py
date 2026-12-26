@@ -64,10 +64,15 @@ def findMember(node):
     wanted = str(node or '').strip()
     if not wanted:
         return None
-    for item in config.getRemotes():
-        if item['id'] == wanted or item['name'] == wanted:
+    remotes = config.getRemotes()
+    for item in remotes:            # id 精确优先
+        if item['id'] == wanted:
             return item
-    return None
+    matches = [r for r in remotes if r['name'] == wanted]
+    for item in matches:            # 同名多条时 WS 成员优先 (新通道)
+        if item.get('transport') == 'ws':
+            return item
+    return matches[0] if matches else None
 
 
 def _session():
