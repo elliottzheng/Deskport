@@ -4,9 +4,14 @@
 成员主动出站连 Hub `/api/federation/ws`，不需要入站可见性。
 鉴权：Hub 下发一次性 challenge（60 秒、用后即焚），成员 hello 全字段
 Ed25519 签名，Hub 用登记公钥验签；单位元/小阶公钥一律拒绝。
-信封多路复用：task.create / exec.run 下发，心跳 20 秒，断线指数退避重连。
+信封多路复用：task.create / exec.run 下发，心跳 20 秒（pong 30 秒未回
+判定半开死连接、主动断连），断线指数退避重连。
 离线时 task.create 排队（TTL 10 分钟，上限 100 条，返回 202 offline_queued），
-exec 不排队。直连票据：外部主管凭 Hub 令牌换 1 天票据直连成员，
+exec 不排队。队列落盘 Hub stateDir（federation-offline-queue.json）：
+只允许已登记 member_id 入队、入队前按成员最近 scope 做 check_command
+鉴权；下发后等成员 result 帧 ACK 才出队，未 ACK 断连重连重发
+（at-least-once）；删成员/吊销令牌清队列。update-all 后台有界并发
+推送（线程池上限 4，DESKPORT_UPDATE_PUSH_WORKERS 可调 1–8）。直连票据：外部主管凭 Hub 令牌换 1 天票据直连成员，
 有效档 = min(票据档, 成员 actor 档)，吊销经 WS 下发名单。
 
 共享范围（成员声明、双层复核）：缺省 tasks=write、exec/files=none、

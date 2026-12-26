@@ -324,42 +324,59 @@ def waitJobs(timeout=30):
             thread.join(timeout=max(0.0, deadline - time.time()))
 
 
-def pushAll(remotes, build, codeRev, pushWs, pushPull, memberInfo):
-    """update-all 编排: WS/pull 分流、重试、落盘、分类汇总。
-    pushWs(remote)/pushPull(remote) -> (payload, code)。"""
-    results, skipped = [], []
-    for remote in remotes:
-        if remote.get('transport') == 'ws':
-            payload, code, row = pushWithRetry(
-                remote, lambda r=remote: pushWs(r), build, codeRev)
-            if row.get('state') == 'offline':
-                skipped.append({'id': remote['id'], 'name': remote['name'],
-                                'reason': 'WS 成员离线（上线自动补推）',
-                                'code': 'offline', 'state': 'offline'})
-            else:
-                results.append(_resultRow(remote, row, payload, via='ws'))
-            continue
-        info, why = memberInfo(remote)
-        if why:
-            record(remote, 'offline', build, codeRev, lastError=why,
-                   attempts=0)
-            skipped.append({'id': remote['id'], 'name': remote['name'],
-                            'reason': why, 'code': 'unreachable',
-                            'state': 'offline'})
-            continue
-        if info.get('enabled') is not True:
-            record(remote, 'failed', build, codeRev, attempts=0,
-                   lastError='成员未开启联邦更新',
-                   currentBuild=info.get('build') or '')
-            skipped.append({'id': remote['id'], 'name': remote['name'],
-                            'reason': '成员未开启联邦更新', 'code': 'disabled',
-                            'state': 'failed'})
-            continue
+PUSH_WORKERS = max(1, min(8, int(os.environ.get(
+    'DESKPORT_UPDATE_PUSH_WORKERS', '4'))))
+
+
+def _pushOne(remote, build, codeRev, pushWs, pushPull, memberInfo):
+    """单台推送 -> (kind, row): kind=result/skipped。pushAll 并发调用,
+    状态落盘经 record 的锁串行化, 同成员并发由 _beginPush 守卫。"""
+    if remote.get('transport') == 'ws':
         payload, code, row = pushWithRetry(
-            remote, lambda r=remote: pushPull(r), build, codeRev)
-        row = record(remote, row.get('state') or 'failed',
-                     currentBuild=info.get('build') or '')
-        results.append(_resultRow(remote, row, payload.get('member')))
+            remote, lambda r=remote: pushWs(r), build, codeRev)
+        if row.get('state') == 'offline':
+            return 'skipped', {'id': remote['id'], 'name': remote['name'],
+                               'reason': 'WS 成员离线（上线自动补推）',
+                               'code': 'offline', 'state': 'offline'}
+        return 'result', _resultRow(remote, row, payload, via='ws')
+    info, why = memberInfo(remote)
+    if why:
+        record(remote, 'offline', build, codeRev, lastError=why, attempts=0)
+        return 'skipped', {'id': remote['id'], 'name': remote['name'],
+                           'reason': why, 'code': 'unreachable',
+                           'state': 'offline'}
+    if info.get('enabled') is not True:
+        record(remote, 'failed', build, codeRev, attempts=0,
+               lastError='成员未开启联邦更新',
+               currentBuild=info.get('build') or '')
+        return 'skipped', {'id': remote['id'], 'name': remote['name'],
+                           'reason': '成员未开启联邦更新', 'code': 'disabled',
+                           'state': 'failed'}
+    payload, code, row = pushWithRetry(
+        remote, lambda r=remote: pushPull(r), build, codeRev)
+    row = record(remote, row.get('state') or 'failed',
+                 currentBuild=info.get('build') or '')
+    return 'result', _resultRow(remote, row, payload.get('member'))
+
+
+def pushAll(remotes, build, codeRev, pushWs, pushPull, memberInfo,
+            workers=None):
+    """update-all 编排: 有界并发 (线程池上限 PUSH_WORKERS, Gemini
+    P1-2 串行改并发) WS/pull 分流、重试、落盘、分类汇总; 结果按
+    remotes 原序返回。pushWs/pushPull(remote) -> (payload, code)。"""
+    from concurrent.futures import ThreadPoolExecutor
+    workers = PUSH_WORKERS if workers is None else max(1, workers)
+    if len(remotes) <= 1 or workers == 1:
+        outcomes = [_pushOne(r, build, codeRev, pushWs, pushPull, memberInfo)
+                    for r in remotes]
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, len(remotes)),
+                                thread_name_prefix='fed-push-all') as pool:
+            outcomes = list(pool.map(
+                lambda r: _pushOne(r, build, codeRev, pushWs, pushPull,
+                                   memberInfo), remotes))
+    results = [row for kind, row in outcomes if kind == 'result']
+    skipped = [row for kind, row in outcomes if kind == 'skipped']
     return results, skipped, summarize(results, skipped)
 
 

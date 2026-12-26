@@ -80,6 +80,29 @@ def check_command(scope, actor, capability, need='read'):
     return True, ''
 
 
+def intersect_scope(old, new):
+    """scope.update 全字段交集 (P2-1): 只能收紧, 不能新增/扩权。"""
+    rank = {'none': 0, 'read': 1, 'write': 2, 'full-scope': 3, 'deny': -1}
+    out = json.loads(json.dumps(old))
+    for key in ('tasks', 'exec', 'files'):
+        if rank[new['capabilities'][key]] < rank[old['capabilities'][key]]:
+            out['capabilities'][key] = new['capabilities'][key]
+    for key in ('terminal', 'update'):
+        out['capabilities'][key] = bool(old['capabilities'][key]
+                                        and new['capabilities'][key])
+    out['capabilities']['apps'] = [a for a in new['capabilities']['apps']
+                                   if a in old['capabilities']['apps']]
+    out['nodes'] = [n for n in new['nodes'] if n in old['nodes']] or old['nodes'][:0]
+    actors = {}
+    for name, tier in new['actors'].items():
+        if name in old['actors']:
+            actors[name] = tier if rank[tier] < rank[old['actors'][name]] \
+                else old['actors'][name]
+    out['actors'] = actors
+    return out
+
+
+
 # ---------------------------------------------------------------- 身份与密钥
 
 def _identity_path():

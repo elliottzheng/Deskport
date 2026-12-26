@@ -49,8 +49,12 @@ def test_actor_deny_and_downgrade():
 
 
 def _registry(member_seed):
+    import os, tempfile
+    from modules.federation_queue import OfflineQueue
     public = fc.public_from_seed(member_seed)
-    return HubRegistry(lambda mid: public if mid == 'm1' else None)
+    queue = OfflineQueue(os.path.join(tempfile.mkdtemp(), 'q.json'))
+    return HubRegistry(lambda mid: public if mid == 'm1' else None,
+                       queue=queue)
 
 
 def _hello(member_seed, member_id='m1', scope=None, challenge=''):
@@ -92,9 +96,14 @@ def test_hub_call_dispatch_and_offline_queue():
     conn.send = replying
     out = reg.call('m1', 'task.create', {}, 'lead:1', 'tasks', 'write')
     assert out == {'taskId': 't1'}
-    # 离线成员: 任务创建排队, 只读查询直接报离线
-    assert reg.call('ghost', 'task.create', {}, 'lead:1')['queued']
+    # 未登记成员不入队 (Gemini P1-2 幽灵队列), 只读查询直接报离线
+    out = reg.call('ghost', 'task.create', {}, 'lead:1')
+    assert out['code'] == 403 and '未登记' in out['error']
+    assert 'ghost' not in reg.connections
     assert '离线' in reg.call('ghost', 'exec.run', {}, 'lead:1')['error']
+    # 已登记成员离线: 任务创建排队落盘
+    reg.connection_lost(conn)
+    assert reg.call('m1', 'task.create', {}, 'lead:1')['queued']
 
 
 def test_member_client_rechecks_scope():

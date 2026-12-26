@@ -195,7 +195,11 @@ def test_hub_status_ws_member_online_and_offline(monkeypatch, tmp_path):
     c = app.test_client()
 
     seed, _ = fc.generate_keypair()
-    reg = HubRegistry(lambda mid: fc.public_from_seed(seed))
+    import os, tempfile
+    from modules.federation_queue import OfflineQueue
+    reg = HubRegistry(lambda mid: fc.public_from_seed(seed),
+                      queue=OfflineQueue(os.path.join(
+                          tempfile.mkdtemp(), 'q.json')))
     monkeypatch.setattr('modules.federation_ws.registry', lambda: reg)
     payload = {'memberId': 'nat1', 'name': 'NAT',
                'challenge': reg.issue_challenge(), 'ts': int(time.time()),
@@ -288,8 +292,12 @@ def test_ws_upstream_https_slice_and_ws_transport(monkeypatch):
 # ---------------------------------------------------------------- P0-4 hub pending
 def _registry_with_member():
     seed, _ = fc.generate_keypair()
+    import os, tempfile
+    from modules.federation_queue import OfflineQueue
     reg = HubRegistry(lambda mid: fc.public_from_seed(seed)
-                      if mid == 'm1' else None)
+                      if mid == 'm1' else None,
+                      queue=OfflineQueue(os.path.join(
+                          tempfile.mkdtemp(), 'q.json')))
 
     def hello(send):
         payload = {'memberId': 'm1', 'name': 'M1',

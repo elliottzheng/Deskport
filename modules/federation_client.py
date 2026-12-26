@@ -32,6 +32,9 @@ _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
 # 不能堵 recv 循环 (否则 pong/revoke/其它指令全排队到它结束, P0-3)
 _SLOW_TYPES = frozenset({'exec.run', 'task.create', 'task.call',
                          'update.offer'})
+# pong 超时 (Gemini P1-2): ping 发出后这么久没等到 pong 判定半开死
+# 连接 (NAT 静默断), 主动关 ws 触发 run_forever 重连; 缺省 1.5 个心跳
+PONG_TIMEOUT_SEC = HEARTBEAT_SEC * 1.5
 
 
 def _health_report():
@@ -71,6 +74,9 @@ class FederationClient:
         self._seen_nonces = {}      # nonce -> expire (防重放)
         self._pool = None           # 耗时 handler 线程池 (懒建)
         self._pool_lock = threading.Lock()
+        self.heartbeat_sec = HEARTBEAT_SEC
+        self.pong_timeout_sec = PONG_TIMEOUT_SEC
+        self._ping_sent_at = 0.0    # 最近 ping 发出时刻 (0=无待回 pong)
 
     # ------------------------------------------------------------ 握手
     def hello_frame(self, challenge=''):
@@ -123,7 +129,10 @@ class FederationClient:
         if ftype == 'revoke.update':
             self.revocations.apply(frame.get('payload') or {})
             return None
-        if ftype in ('pong', 'bye'):
+        if ftype == 'pong':
+            self._ping_sent_at = 0.0    # 心跳确认: 连接活着
+            return None
+        if ftype == 'bye':
             return None
         actor = frame.get('actor') or ''
         if not actor or self.revocations.is_revoked({'actor': actor}):
@@ -237,13 +246,28 @@ class FederationClient:
                 self._ws = None
 
     def _heartbeat(self, ws):
+        self._ping_sent_at = 0.0
         while not self._stop.is_set() and self._ws is ws:
-            self._stop.wait(HEARTBEAT_SEC)
+            self._stop.wait(self.heartbeat_sec)
             if self._ws is not ws:      # 本连接已结束/被新连接取代
+                return
+            if self._ping_sent_at and \
+                    time.time() - self._ping_sent_at > self.pong_timeout_sec:
+                # 半开死连接: recv 还堵着但 Hub 早没了, 关 ws 让
+                # _session 退出走 run_forever 退避重连
+                events.log('federation.ws', self.hub_base, 'warn',
+                           'pong 超时 %.0fs, 断连重连' % self.pong_timeout_sec,
+                           '')
+                try:
+                    ws.close()
+                except Exception:
+                    pass
                 return
             try:
                 self._send({'id': 'ping-' + secrets.token_hex(4),
                             'type': 'ping', 'payload': {}}, ws)
+                if not self._ping_sent_at:
+                    self._ping_sent_at = time.time()
             except Exception:
                 return
 

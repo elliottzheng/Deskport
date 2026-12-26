@@ -144,9 +144,7 @@ def revokeAgentTokens(tid):
         actor = 'agent-token:%s' % (hit.get('name') or hit.get('id') or '')
         hub_revocations().revoke(actor=actor)
         reg = registry()
-        for conn in list(reg.connections.values()):
-            conn.queue = [(e, f) for e, f in conn.queue
-                          if f.get('actor') != actor]
+        reg.purge_queued_actor(actor)   # 落盘队列 + 内存镜像一并清
         reg.broadcast_revocation()
     except Exception:  # noqa: BLE001 吊销主流程不因联邦广播失败
         pass

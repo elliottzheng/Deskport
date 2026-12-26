@@ -8,34 +8,13 @@ import time
 
 import config
 from modules import events, federation_crypto as fc
+from modules.federation_queue import OfflineQueue
 from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
                                    issue_direct_ticket,
                                    PROTOCOL_VERSION,
                                    QUEUE_TTL_SEC, check_command,
-                                   hello_signed_bytes, hub_revocations,
+                                   hello_signed_bytes, hub_revocations, intersect_scope,
                                    normalize_scope, sign_frame)
-
-def intersect_scope(old, new):
-    """scope.update 全字段交集 (P2-1): 只能收紧, 不能新增/扩权。"""
-    rank = {'none': 0, 'read': 1, 'write': 2, 'full-scope': 3, 'deny': -1}
-    out = json.loads(json.dumps(old))
-    for key in ('tasks', 'exec', 'files'):
-        if rank[new['capabilities'][key]] < rank[old['capabilities'][key]]:
-            out['capabilities'][key] = new['capabilities'][key]
-    for key in ('terminal', 'update'):
-        out['capabilities'][key] = bool(old['capabilities'][key]
-                                        and new['capabilities'][key])
-    out['capabilities']['apps'] = [a for a in new['capabilities']['apps']
-                                   if a in old['capabilities']['apps']]
-    out['nodes'] = [n for n in new['nodes'] if n in old['nodes']] or old['nodes'][:0]
-    actors = {}
-    for name, tier in new['actors'].items():
-        if name in old['actors']:
-            actors[name] = tier if rank[tier] < rank[old['actors'][name]] \
-                else old['actors'][name]
-    out['actors'] = actors
-    return out
-
 
 class MemberConnection:
     def __init__(self, member_id, name, scope, send):
@@ -54,9 +33,11 @@ class MemberConnection:
 class HubRegistry:
     """成员连接注册表 + 信封分发。send 由 WS 层注入, 核心可单测。"""
 
-    def __init__(self, members_public):
+    def __init__(self, members_public, queue=None):
         """members_public: callable(member_id) -> public bytes | None
-        (Hub 登记的成员公钥; None = 未登记/已吊销)。"""
+        (Hub 登记的成员公钥; None = 未登记/已吊销)。
+        queue: OfflineQueue (缺省 stateDir 落盘, 测试可注入 tmp)。"""
+        self._queue = queue or OfflineQueue()
         self._members_public = members_public
         self._lock = threading.RLock()   # call 复核内转 _offline_call 需重入
         self.connections = {}
@@ -101,10 +82,10 @@ class HubRegistry:
             return None, '时钟偏移过大'
         conn = MemberConnection(member_id, str(payload.get('name') or member_id),
                                 normalize_scope(payload.get('scope')), send)
+        self._queue.remember_scope(member_id, conn.scope)
+        conn.queue = self._queue.items(member_id)
         with self._lock:
             old = self.connections.get(member_id)
-            if old is not None:
-                conn.queue = old.queue
             self.connections[member_id] = conn
         if old is not None:
             events.log('federation.ws', member_id, 'warn',
@@ -147,12 +128,14 @@ class HubRegistry:
         作离线队列持有者 (task.create 排队等重连 hello 转移队列)。"""
         self._fail_pending(conn, 502)
 
-    def _kick(self, conn, reason, code=403):
+    def _kick(self, conn, reason, code=403, clear_queue=False):
         """断开一条成员连接：标记关闭、清离线队列、唤醒等待中的 call
         （否则调用方要等满超时）、发 bye 并关 socket（成员重连时 hello
         会因登记已删被拒）。顶替时 code=502 (可重试), 删成员 403。"""
         self._fail_pending(conn, code)
-        conn.queue = []
+        if clear_queue:     # 删成员清队列; 顶替保留等新连接 ACK
+            conn.queue = []
+            self._queue.clear(conn.member_id)
         try:
             conn.send(sign_frame({'type': 'bye',
                                   'payload': {'reason': reason}}))
@@ -169,8 +152,9 @@ class HubRegistry:
         with self._lock:
             conn = self.connections.pop(member_id, None)
         if conn is None:
+            self._queue.clear(member_id)   # 无活连接也清落盘队列
             return False
-        self._kick(conn, reason)
+        self._kick(conn, reason, clear_queue=True)
         events.log('federation.ws', member_id, 'warn',
                    '成员连接已被踢 (%s)' % reason, '')
         return True
@@ -188,12 +172,19 @@ class HubRegistry:
             if ftype == 'scope.update':
                 conn.scope = intersect_scope(conn.scope,
                                              normalize_scope(frame.get('payload')))
+                self._queue.remember_scope(conn.member_id, conn.scope)
             else:
                 conn.report[ftype] = frame.get('payload')
-        elif frame.get('replyTo') in conn.pending:
-            event, box = conn.pending.pop(frame['replyTo'])
-            box.append(frame)
-            event.set()
+        elif self._queue.ack(conn.member_id, frame.get('replyTo')) or \
+                frame.get('replyTo') in conn.pending:
+            # 离线指令 ACK: result 帧 replyTo 命中落盘队列即出队;
+            # 在线 pending 命中照常唤醒 (两者可同时命中)
+            conn.queue = [(e, f) for e, f in conn.queue
+                          if f.get('id') != frame.get('replyTo')]
+            hit = conn.pending.pop(frame.get('replyTo'), None)
+            if hit is not None:
+                hit[1].append(frame)
+                hit[0].set()
         elif ftype in self.handlers:
             result = self.handlers[ftype](conn, frame)
             if result is not None:
@@ -210,9 +201,12 @@ class HubRegistry:
             conn = self.connections.get(member_id)
         frame = {'id': 'req-' + secrets.token_hex(6), 'type': ftype,
                  'ts': int(time.time()), 'actor': actor, 'payload': payload}
+        if capability is None and ftype == 'task.create':
+            capability, need = 'tasks', 'write'   # 离线入队鉴权同口径
         if conn is None or conn.closed \
                 or time.time() - conn.last_seen > OFFLINE_AFTER_SEC:
-            return self._offline_call(member_id, conn, ftype, frame)
+            return self._offline_call(member_id, conn, ftype, frame,
+                                      actor, capability, need)
         if capability:
             ok, why = check_command(conn.scope, actor, capability, need)
             if not ok:
@@ -223,7 +217,8 @@ class HubRegistry:
             # 注册 pending 与断连标记互斥复核 (P0-4): 复核不过说明
             # 连接刚断/被顶替, pending 挂上去没人唤醒, 转离线路径
             if conn.closed or self.connections.get(member_id) is not conn:
-                return self._offline_call(member_id, conn, ftype, frame)
+                return self._offline_call(member_id, conn, ftype, frame,
+                                          actor, capability, need)
             if len(conn.pending) >= 100:
                 return {'error': '成员待响应指令过多', 'code': 429}
             conn.pending[frame['id']] = (event, box)
@@ -237,35 +232,48 @@ class HubRegistry:
             return {'error': '成员响应超时'}
         return box[0].get('payload') or {}
 
-    def _offline_call(self, member_id, conn, ftype, frame):
-        """离线路径: task.create 排队 (TTL, 重连 hello 转移/下发),
-        其余直接报离线。连接刚被新连接顶替时不排队 (排到在线连接的
-        队列里要等下次重连才下发), 报 502 让调用方重试。"""
+    def _offline_call(self, member_id, conn, ftype, frame, actor='',
+                      capability=None, need='write'):
+        """离线路径: 仅 task.create 排队 (TTL, 落盘等 ACK), 其余报离线。
+        入队前鉴权 (Gemini P1-2): 只允许已登记 member_id, 且按成员
+        最近 hello scope (无记录用缺省声明) check_command 封顶;
+        未登记不建幽灵连接/队列。连接刚被顶替时报 502 让调用方重试。"""
         if ftype != 'task.create':
             return {'error': '成员离线'}
+        if self._members_public(member_id) is None:
+            return {'error': '成员未登记或已吊销', 'code': 403}
         with self._lock:
             cur = self.connections.get(member_id)
             if cur is not None and cur is not conn and not cur.closed \
                     and time.time() - cur.last_seen <= OFFLINE_AFTER_SEC:
                 return {'error': '成员连接已切换，请重试', 'code': 502}
-            if cur is None and conn is not None and conn.closed:
-                return {'error': '成员离线'}   # 已删成员不复活注册条目
-            queue_conn = cur or conn or MemberConnection(
-                member_id, member_id, DEFAULT_SCOPE, lambda f: None)
-            queue_conn.last_seen = 0
-            if len(queue_conn.queue) >= 100:
-                return {'error': '离线队列已满', 'code': 429}
-            queue_conn.queue.append((time.time() + QUEUE_TTL_SEC, frame))
-            self.connections.setdefault(member_id, queue_conn)
-            return {'queued': True, 'id': frame['id']}
+        scope = conn.scope if conn is not None else \
+            self._queue.scope_for(member_id) or DEFAULT_SCOPE
+        ok, why = check_command(scope, actor, capability or 'tasks', need)
+        if not ok:
+            return {'error': why, 'code': 403}
+        expire = time.time() + QUEUE_TTL_SEC
+        if not self._queue.enqueue(member_id, expire, frame, scope=scope):
+            return {'error': '离线队列已满', 'code': 429}
+        if cur is not None:
+            cur.queue = self._queue.items(member_id)
+        return {'queued': True, 'id': frame['id']}
 
     def _flush_queue(self, conn):
-        now = time.time()
+        """下发落盘离线指令但不清除: 等成员 result 帧 ACK 才出队,
+        断连未 ACK 的下次 hello 重发 (at-least-once)。"""
+        conn.queue = self._queue.items(conn.member_id)
+        for _expire, frame in list(conn.queue):
+            conn.send(sign_frame(frame))
+
+    def purge_queued_actor(self, actor):
+        """令牌吊销: 清落盘队列中该 actor 指令 + 各连接内存镜像。"""
+        self._queue.purge_actor(actor)
         with self._lock:
-            queued, conn.queue = conn.queue, []
-        for expire, frame in queued:
-            if expire >= now:
-                conn.send(sign_frame(frame))
+            conns = list(self.connections.values())
+        for conn in conns:
+            conn.queue = [(e, f) for e, f in conn.queue
+                          if f.get('actor') != actor]
 
     def broadcast_revocation(self):
         snap = hub_revocations().snapshot()
