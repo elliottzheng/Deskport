@@ -358,6 +358,16 @@ def hubPushAll():
     return jsonify(out)
 
 
+@blueprint.route('/api/agent/federation/update-all', methods=['POST'])
+def agentPushAll():
+    """全权主管令牌推送成员更新 (主人指示: 推送不需主人手动点)。"""
+    from modules.agent_api import requireAgentScope
+    agent, err = requireAgentScope()
+    if agent is None:
+        return err
+    return hubPushAll()
+
+
 def register(app):
     app.register_blueprint(blueprint)
     update_notes.register(app)
