@@ -1,0 +1,246 @@
+# -*- coding: utf-8 -*-
+"""联邦 WS Hub 面: 成员连接注册表 + WS 端点接线 (从 federation_ws 拆出,
+结构预算 400 行)。授权/票据/身份在 federation_ws。"""
+import json
+import secrets
+import threading
+import time
+
+import config
+from modules import events, federation_crypto as fc
+from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
+                                   PROTOCOL_VERSION,
+                                   QUEUE_TTL_SEC, check_command,
+                                   hello_signed_bytes, hub_revocations,
+                                   normalize_scope)
+
+class MemberConnection:
+    def __init__(self, member_id, name, scope, send):
+        self.member_id = member_id
+        self.name = name
+        self.scope = scope
+        self.send = send            # callable(frame_dict)
+        self.last_seen = time.time()
+        self.report = {}            # nodes/apps/sessions 上报缓存
+        self.pending = {}           # req id -> (event, result)
+        self.queue = []             # 离线排队指令 [(expire, frame)]
+
+
+class HubRegistry:
+    """成员连接注册表 + 信封分发。send 由 WS 层注入, 核心可单测。"""
+
+    def __init__(self, members_public):
+        """members_public: callable(member_id) -> public bytes | None
+        (Hub 登记的成员公钥; None = 未登记/已吊销)。"""
+        self._members_public = members_public
+        self._lock = threading.Lock()
+        self.connections = {}
+        self.handlers = {}          # type -> callable(member, frame) -> payload
+        self._challenges = {}       # challenge -> expire (一次性, 防重放)
+
+    def issue_challenge(self):
+        challenge = secrets.token_hex(16)
+        with self._lock:
+            now = time.time()
+            self._challenges = {c: e for c, e in self._challenges.items()
+                                if e > now}
+            self._challenges[challenge] = now + 60
+        return challenge
+
+    def handle_hello(self, frame, send):
+        payload = frame.get('payload') or {}
+        member_id = str(payload.get('memberId') or '')
+        public = self._members_public(member_id)
+        if public is None:
+            return None, '成员未登记或已吊销'
+        challenge = str(payload.get('challenge') or '')
+        with self._lock:
+            expire = self._challenges.pop(challenge, None)
+        if not expire or expire < time.time():
+            return None, 'challenge 无效或已过期 (防重放)'
+        signed = hello_signed_bytes(payload)
+        try:
+            sig = fc.b64u_decode(str(payload.get('signature') or ''))
+        except (ValueError, TypeError):
+            return None, '签名格式错误'
+        if not fc.verify(public, signed, sig):
+            return None, '成员签名验签失败'
+        if abs(time.time() - float(payload.get('ts') or 0)) > fc.CLOCK_SKEW_SEC:
+            return None, '时钟偏移过大'
+        conn = MemberConnection(member_id, str(payload.get('name') or member_id),
+                                normalize_scope(payload.get('scope')), send)
+        with self._lock:
+            old = self.connections.get(member_id)
+            if old is not None:
+                conn.queue = old.queue
+            self.connections[member_id] = conn
+        if old is not None:
+            events.log('federation.ws', member_id, 'warn',
+                       '新连接顶替旧连接', '')
+            try:
+                old.send({'type': 'bye', 'payload': {'reason': 'replaced'}})
+            except Exception:
+                pass
+        welcome = {'type': 'welcome', 'replyTo': frame.get('id'),
+                   'payload': {'protocol': PROTOCOL_VERSION,
+                               'heartbeatSec': HEARTBEAT_SEC,
+                               'hubTime': int(time.time()),
+                               'revocations': hub_revocations().snapshot()}}
+        send(welcome)
+        self._flush_queue(conn)
+        return conn, ''
+
+    def handle_frame(self, conn, frame):
+        conn.last_seen = time.time()
+        ftype = frame.get('type') or ''
+        if ftype == 'ping':
+            conn.send({'type': 'pong', 'replyTo': frame.get('id'),
+                       'payload': {'hubTime': int(time.time())}})
+        elif ftype in ('nodes.report', 'apps.report', 'sessions.report',
+                       'scope.update'):
+            if ftype == 'scope.update':
+                conn.scope = normalize_scope(frame.get('payload'))
+            else:
+                conn.report[ftype] = frame.get('payload')
+        elif frame.get('replyTo') in conn.pending:
+            event, box = conn.pending.pop(frame['replyTo'])
+            box.append(frame)
+            event.set()
+        elif ftype in self.handlers:
+            result = self.handlers[ftype](conn, frame)
+            if result is not None:
+                conn.send({'type': ftype + '.result',
+                           'replyTo': frame.get('id'), 'payload': result})
+        else:
+            conn.send({'type': 'error', 'replyTo': frame.get('id'),
+                       'payload': {'code': 'unsupported', 'type': ftype}})
+
+    def call(self, member_id, ftype, payload, actor, capability=None,
+             need='read', timeout=30):
+        """Hub 向成员下发指令并等响应; 离线时任务创建类排队 (TTL)。"""
+        with self._lock:
+            conn = self.connections.get(member_id)
+        frame = {'id': 'req-' + secrets.token_hex(6), 'type': ftype,
+                 'ts': int(time.time()), 'actor': actor, 'payload': payload}
+        if conn is None or time.time() - conn.last_seen > OFFLINE_AFTER_SEC:
+            if ftype == 'task.create':
+                queue_conn = conn or MemberConnection(member_id, member_id,
+                                                      DEFAULT_SCOPE, lambda f: None)
+                queue_conn.last_seen = 0
+                queue_conn.queue.append((time.time() + QUEUE_TTL_SEC, frame))
+                with self._lock:
+                    self.connections.setdefault(member_id, queue_conn)
+                return {'queued': True, 'id': frame['id']}
+            return {'error': '成员离线'}
+        if capability:
+            ok, why = check_command(conn.scope, actor, capability, need)
+            if not ok:
+                return {'error': why, 'code': 403}
+        event = threading.Event()
+        box = []
+        conn.pending[frame['id']] = (event, box)
+        conn.send(frame)
+        if not event.wait(timeout):
+            conn.pending.pop(frame['id'], None)
+            return {'error': '成员响应超时'}
+        return box[0].get('payload') or {}
+
+    def _flush_queue(self, conn):
+        now = time.time()
+        queued, conn.queue = conn.queue, []
+        for expire, frame in queued:
+            if expire >= now:
+                conn.send(frame)
+
+    def broadcast_revocation(self):
+        snap = hub_revocations().snapshot()
+        with self._lock:
+            conns = list(self.connections.values())
+        for conn in conns:
+            try:
+                conn.send({'type': 'revoke.update', 'payload': snap})
+            except Exception:
+                pass
+
+
+# ---------------------------------------------------------------- WS 端点接线
+_registry = None
+_registry_lock = threading.Lock()
+
+
+def _members_public(member_id):
+    """Hub 登记的成员公钥: remotes[] 条目 publicKey (b64u)。"""
+    for remote in config.getRemotes():
+        if remote.get('id') == member_id and remote.get('publicKey'):
+            try:
+                return fc.b64u_decode(str(remote['publicKey']))
+            except (ValueError, TypeError):
+                return None
+    return None
+
+
+def registry():
+    global _registry
+    with _registry_lock:
+        if _registry is None:
+            _registry = HubRegistry(_members_public)
+        return _registry
+
+
+def ws_status():
+    reg = registry()
+    now = time.time()
+    return [{'id': c.member_id, 'name': c.name,
+             'online': now - c.last_seen <= OFFLINE_AFTER_SEC,
+             'lastSeen': int(c.last_seen), 'scope': c.scope}
+            for c in list(reg.connections.values())]
+
+
+def register(app, sock):
+    """挂载 /api/federation/ws: 先下发一次性 challenge, 成员回 hello 验签,
+    之后信封帧双向多路复用。鉴权全在 hello 签名, 无 Cookie/token。"""
+    if sock is None:
+        return
+
+    def ws_federation(ws):
+        reg = registry()
+        send_lock = threading.Lock()
+
+        def send(frame):
+            with send_lock:
+                ws.send(json.dumps(frame, ensure_ascii=False))
+
+        try:
+            send({'type': 'challenge',
+                  'payload': {'challenge': reg.issue_challenge(),
+                              'protocol': PROTOCOL_VERSION}})
+            raw = ws.receive(timeout=30)
+            if not raw:
+                return
+            frame = json.loads(raw)
+            if frame.get('type') != 'hello':
+                send({'type': 'error', 'payload': {'error': '首帧须为 hello'}})
+                return
+            conn, why = reg.handle_hello(frame, send)
+            if conn is None:
+                events.log('federation.ws', '', 'deny', why, '')
+                send({'type': 'error', 'payload': {'error': why}})
+                return
+            events.log('federation.ws', conn.member_id, 'ok', '成员 WS 已连接', '')
+            while True:
+                raw = ws.receive()
+                if raw is None:
+                    break
+                try:
+                    reg.handle_frame(conn, json.loads(raw))
+                except (ValueError, TypeError):
+                    send({'type': 'error', 'payload': {'error': '帧不是合法 JSON'}})
+        except Exception as exc:  # noqa: BLE001 连接层异常只记日志
+            events.log('federation.ws', '', 'warn', 'WS 连接结束: %s' % exc, '')
+        finally:
+            with reg._lock:
+                for mid, conn in list(reg.connections.items()):
+                    if conn.send is send:
+                        conn.last_seen = 0
+
+    sock.route('/api/federation/ws')(ws_federation)
