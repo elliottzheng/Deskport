@@ -248,7 +248,8 @@ def validate(data, isNew=True):
              'gateTimeoutSec': gateTimeout, 'devRestartCmd': devRestartCmd,
              'devRestartTimeoutSec': devRestartTimeout,
              'setupNotes': setupNotes, 'fallbackModels': fallbackModels,
-             'sharedFiles': sharedFiles, 'policy': policy}
+             'sharedFiles': sharedFiles, 'policy': policy,
+             'handoverPath': str(data.get('handoverPath') or '').strip()[:500]}
     if isNew:
         clean['id'] = pid
     return clean, errors

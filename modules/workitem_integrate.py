@@ -104,6 +104,23 @@ def _abortAndRestoreDev(repo, wid, project, tmp):
         log.warning('dev restore after abort %s failed: %s', wid, e)
 
 
+def _appendHandover(wid, project, commit):
+    """合并后平台把交接追加到项目 handoverPath (WI 交接内嵌, 不靠智能体自觉)。"""
+    path = str(project.get('handoverPath') or '').strip()
+    if not path or (project.get('node') or 'local') != 'local':
+        return
+    try:
+        wi = workitem_store.repo.get(wid) or {}
+        result = wi.get('implResult') or wi.get('result') or {}
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write('\n## %s %s\n- 合并提交: %s\n- 摘要: %s\n- 风险: %s\n' % (
+                wid, wi.get('title') or '', commit,
+                result.get('summary') or '', result.get('risks') or '无'))
+        workitem_store.appendLog(wid, '交接已追加到 %s' % path)
+    except Exception as e:  # noqa: BLE001 交接失败不回滚合并
+        workitem_store.appendLog(wid, '交接追加失败: %s' % e)
+
+
 def start(wid, project, branch, done):
     """起集成作业（后台线程；同项目串行）。done(wid, outcome, detail) 回流水线。"""
     thread = threading.Thread(target=_job,
@@ -182,6 +199,7 @@ def _jobBody(wid, project, branch, done):
         commit = workitem_git.commitMerge(
             repo, 'Merge workitem %s（批次 G2 集成作业）' % wid)
         workitem_store.appendLog(wid, '----- 合并已提交：%s' % commit)
+        _appendHandover(wid, project, commit)
         done(wid, 'ok', commit)
     except Exception as e:      # 作业自己炸了：abort 保主仓干净，交回流水线
         log.warning('integrate job %s failed: %s', wid, e)

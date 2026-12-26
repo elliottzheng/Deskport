@@ -85,6 +85,8 @@ def implPrompt(wi, project, specBlock):
         '【交付】完成后调用 submit_result（expects=impl）：summary / commit / '
         'tests 必填，gates / risks / questions 按实际填；有问题要主管拍板就写进 '
         'questions（平台会转给主管）。',
+        '【交接】交接信息只写进 submit_result 的 summary/risks 固定字段；不要在'
+        '足迹外新建或修改交接文档，平台合并后统一追加到项目交接文件。',
     ]
     suffix = '\n\n' + '\n'.join(lines)
     fixedLength = len(prefix) + len(suffix)
