@@ -168,6 +168,8 @@ def _plan(paths, attachments):
 
 
 def _checkLimit(entries, limitMB):
+    if not limitMB:      # 0 = 不限制 (Zheng 2026-12-26: 不要限制文件大小)
+        return
     limit = int(limitMB) * 1024 * 1024
     for entry in entries:
         sizes = ([item[2] for item in entry['files']]

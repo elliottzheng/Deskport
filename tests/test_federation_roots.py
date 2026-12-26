@@ -173,9 +173,9 @@ def test_bad_roots_are_skipped(cfg):
 
 def test_upload_limit_default_and_invalid(monkeypatch):
     monkeypatch.setattr(config, 'load', lambda: {})
-    assert fw.uploadLimitMB() == 2048
+    assert fw.uploadLimitMB() == 0
     monkeypatch.setattr(config, 'load', lambda: {'federationUploadMaxMB': 'x'})
-    assert fw.uploadLimitMB() == 2048
+    assert fw.uploadLimitMB() == 0
     monkeypatch.setattr(config, 'load', lambda: {'federationUploadMaxMB': 10})
     assert fw.uploadLimitMB() == 10
 

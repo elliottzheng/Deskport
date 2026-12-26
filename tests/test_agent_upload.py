@@ -336,13 +336,13 @@ def test_phone_upload_dir_explicit(cfgfile):
 
 
 def test_phone_upload_max_mb_default_and_recovery(cfgfile):
-    assert configMod.getPhoneUploadMaxMB() == 2048
+    assert configMod.getPhoneUploadMaxMB() == 0
     # 0 现在是「不限制」，不是回退缺省（2026-11-18 主人要求去掉上传上限）
     _setCfg(cfgfile, {'phoneUploadMaxMB': 0})
     assert configMod.getPhoneUploadMaxMB() == 0
     for raw in (-3, 'abc', [], {}):
         _setCfg(cfgfile, {'phoneUploadMaxMB': raw})
-        assert configMod.getPhoneUploadMaxMB() == 2048, raw
+        assert configMod.getPhoneUploadMaxMB() == 0, raw
     _setCfg(cfgfile, {'phoneUploadMaxMB': 512})
     assert configMod.getPhoneUploadMaxMB() == 512
 

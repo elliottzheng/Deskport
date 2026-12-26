@@ -2,7 +2,7 @@
 """上传上限：0 = 不限制（hub/成员/手机三条通道一致）。
 
 2026-11-18 主人：「文件上传不要限制大小了」。改为显式 0 表示不限；
-缺省仍是 2048（旧配置行为不变），另一端为 0 时以非零端为准，两端都 0 才不限。
+缺省亦为 0 不限制（2026-12-26 Zheng: 不要限制文件大小），另一端为 0 时以非零端为准，两端都 0 才不限。
 """
 import config
 from modules import federation_write as fw
@@ -15,9 +15,9 @@ def test_upload_limit_0_means_unlimited(monkeypatch):
 
 def test_upload_limit_defaults_and_negative(monkeypatch):
     monkeypatch.setattr(config, 'load', lambda: {})
-    assert fw.uploadLimitMB() == 2048
+    assert fw.uploadLimitMB() == 0
     monkeypatch.setattr(config, 'load', lambda: {'federationUploadMaxMB': -5})
-    assert fw.uploadLimitMB() == 2048
+    assert fw.uploadLimitMB() == 0
 
 
 def test_member_limit_takes_min_ignoring_zero(monkeypatch):
@@ -48,4 +48,4 @@ def test_phone_upload_limit_zero(monkeypatch):
     monkeypatch.setattr(config, 'load', lambda: {'phoneUploadMaxMB': 0})
     assert config.getPhoneUploadMaxMB() == 0
     monkeypatch.setattr(config, 'load', lambda: {})
-    assert config.getPhoneUploadMaxMB() == 2048
+    assert config.getPhoneUploadMaxMB() == 0

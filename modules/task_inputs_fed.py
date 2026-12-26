@@ -205,6 +205,8 @@ class FedTarget:
             memberMB = int(self.info().get('maxUploadMB') or 0)
         except (TypeError, ValueError):
             memberMB = 0
+        if not local:
+            return memberMB          # 本机不限 -> 跟随成员 (0 亦不限)
         return min(local, memberMB) if memberMB > 0 else local
 
     def close(self):
