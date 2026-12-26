@@ -157,9 +157,26 @@ class FederationClient:
                 pass
 
 
+class _SimpleWsAdapter:
+    """simple-websocket (正式依赖) 适配 send/recv/close 接口。"""
+
+    def __init__(self, url):
+        from simple_websocket import Client
+        self._ws = Client.connect(url)
+
+    def send(self, text):
+        self._ws.send(text)
+
+    def recv(self):
+        data = self._ws.receive()
+        return data.decode('utf-8') if isinstance(data, bytes) else data
+
+    def close(self):
+        self._ws.close()
+
+
 def _default_connect(url):
-    import websocket  # websocket-client (dev 依赖; 成员运行时按需)
-    return websocket.create_connection(url, timeout=30)
+    return _SimpleWsAdapter(url)
 
 
 def pin_hub_public(public_b64, member_id):
