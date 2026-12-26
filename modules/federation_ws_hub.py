@@ -44,6 +44,8 @@ class HubRegistry:
             now = time.time()
             self._challenges = {c: e for c, e in self._challenges.items()
                                 if e > now}
+            if len(self._challenges) >= 50:   # 资源上限 (审计 P1-6)
+                return ''
             self._challenges[challenge] = now + 60
         return challenge
 
@@ -144,10 +146,16 @@ class HubRegistry:
             ok, why = check_command(conn.scope, actor, capability, need)
             if not ok:
                 return {'error': why, 'code': 403}
+        if len(conn.pending) >= 100:
+            return {'error': '成员待响应指令过多', 'code': 429}
         event = threading.Event()
         box = []
         conn.pending[frame['id']] = (event, box)
-        conn.send(frame)
+        try:
+            conn.send(frame)
+        except Exception:   # send 失败清理 pending (审计 P1-7)
+            conn.pending.pop(frame['id'], None)
+            return {'error': '成员连接已断开', 'code': 502}
         if not event.wait(timeout):
             conn.pending.pop(frame['id'], None)
             return {'error': '成员响应超时'}

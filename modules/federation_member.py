@@ -8,8 +8,10 @@ from modules import events
 
 def _task_create(payload, actor):
     from modules.tasks_api import createTaskResponse
-    data = dict(payload or {})
-    data.setdefault('source', 'federation-ws:%s' % actor)
+    allowed = ('title', 'prompt', 'cwd', 'model', 'mode', 'effort',
+               'kimiSessionId')
+    data = {k: v for k, v in (payload or {}).items() if k in allowed}
+    data['source'] = 'federation-ws:%s' % actor
     body, code = createTaskResponse(data)
     events.log('federation.ws.task', actor, 'ok' if code < 300 else 'fail',
                'task.create -> %s' % code, '')
@@ -21,7 +23,10 @@ def _exec_run(payload, actor):
     command = str(payload.get('command') or '')
     if not command:
         return {'error': '缺少 command', 'code': 400}
-    timeout = min(max(int(payload.get('timeoutSec') or 60), 1), 3600)
+    try:
+        timeout = min(max(int(payload.get('timeoutSec') or 60), 1), 3600)
+    except (TypeError, ValueError):
+        return {'error': 'timeoutSec 必须是数字', 'code': 400}
     try:
         proc = subprocess.run(command, shell=True, capture_output=True,
                               text=True, timeout=timeout,

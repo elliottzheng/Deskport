@@ -153,9 +153,17 @@ def _relayWs(agent, action, member, path, payload, node=''):
     ftype, capability, need = route
     result = federation_ws.registry().call(
         member['id'], ftype, payload or {}, 'agent-token:%s' % agent,
-        capability=capability, need=need, timeout=120)
-    code = int(result.pop('status', 200)) if isinstance(result, dict) else 200
-    if result.get('code') == 'offline_queued':
+        capability=capability, need=need,
+        timeout=min(max(int((payload or {}).get('timeoutSec') or 120), 10), 3600)
+        if str((payload or {}).get('timeoutSec') or '').isdigit() else 120)
+    if not isinstance(result, dict):
+        result = {'error': '成员响应格式异常', 'code': 502}
+    try:
+        code = int(result.pop('status', 200))
+    except (TypeError, ValueError):
+        code = 200
+    if result.get('queued') or result.get('code') == 'offline_queued':
+        result['code'] = 'offline_queued'
         code = 202
     elif result.get('error') and code == 200:
         code = int(result.get('code') or 502) if str(result.get('code')).isdigit() else 502

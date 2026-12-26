@@ -189,6 +189,11 @@ def join():
         entry = next((r for r in remotes if r.get('id') == mid), None)
         updated = entry is not None
         if entry is not None:
+            # 防劫持 (审计 P1-5): 已登记公钥的成员换钥须主人手动处理
+            if (entry.get('publicKey') and public_key
+                    and entry['publicKey'] != public_key):
+                return jsonify({'error': '成员 %s 已登记公钥, 换钥请主人先在'
+                                         '设置页删除该成员再重新加入' % mid}), 409
             # 已在册：只刷新地址/名称/令牌，消费策略保持 hub 主人的手工配置
             entry['base'] = base
             entry['name'] = name
