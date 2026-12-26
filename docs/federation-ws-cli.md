@@ -28,3 +28,10 @@ Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
 
 
 注：update-all 暂只支持 pull 成员；WS 成员会被明确跳过（code=ws_unsupported），反向通道更新未实现。Hub 下行帧全部签名，成员用钉扎公钥验签。
+
+CLI 全覆盖子命令：login/profile/nodes/status/hosts/lead/registry、
+exec/task/task-list/task-status/task-wait/task-message/task-close/
+task-permission（--allow-once/--deny）、inbox/inbox-ack、
+wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
+feedback <text>|--get <id>、sftp-list/get/put、
+call METHOD PATH [JSON]、federation invite|join-out|update-all。
