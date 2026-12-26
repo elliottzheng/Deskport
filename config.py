@@ -218,7 +218,7 @@ def getAgentNodes():
                     'remote': str(item.get('remote') or '').strip(),
                     'models': _strList(item.get('models')),
                     'model': str(item.get('model') or '').strip(),
-                    'maxRunning': _nodeMaxRunning(item.get('maxRunning')),
+                    'maxRunning': _nodeMaxRunning(item.get('maxRunning'))})
     return out
 
 
