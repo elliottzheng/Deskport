@@ -99,7 +99,13 @@ class HubRegistry:
         elif ftype in ('nodes.report', 'apps.report', 'sessions.report',
                        'scope.update'):
             if ftype == 'scope.update':
-                conn.scope = normalize_scope(frame.get('payload'))
+                # 成员可收紧不可单方扩权: 新 scope 与 hello 声明取交集下限
+                new = normalize_scope(frame.get('payload'))
+                for key in ('tasks', 'exec', 'files'):
+                    rank = {'none': 0, 'read': 1, 'write': 2}
+                    if rank[new['capabilities'][key]] > rank[conn.scope['capabilities'][key]]:
+                        new['capabilities'][key] = conn.scope['capabilities'][key]
+                conn.scope = new
             else:
                 conn.report[ftype] = frame.get('payload')
         elif frame.get('replyTo') in conn.pending:
@@ -127,6 +133,8 @@ class HubRegistry:
                 queue_conn = conn or MemberConnection(member_id, member_id,
                                                       DEFAULT_SCOPE, lambda f: None)
                 queue_conn.last_seen = 0
+                if len(queue_conn.queue) >= 100:
+                    return {'error': '离线队列已满', 'code': 429}
                 queue_conn.queue.append((time.time() + QUEUE_TTL_SEC, frame))
                 with self._lock:
                     self.connections.setdefault(member_id, queue_conn)

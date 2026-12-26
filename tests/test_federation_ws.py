@@ -103,9 +103,9 @@ def test_member_client_rechecks_scope():
     frame = {'id': 'r1', 'type': 'exec.run', 'actor': 'lead:1', 'payload': {}}
     reply = client.handle_frame(frame)
     assert reply['payload']['code'] == 403      # 缺省 exec none, 本地复核拒绝
-    client.scope = normalize_scope({'capabilities': {'exec': 'read'}})
+    client.scope = normalize_scope({'capabilities': {'exec': 'write'}})  # exec=任意 shell, 须 write
     assert client.handle_frame(frame)['payload'] == {'out': 'ok'}
-    unknown = client.handle_frame({'id': 'r2', 'type': 'nope.x'})
+    unknown = client.handle_frame({'id': 'r2', 'type': 'nope.x', 'actor': 'lead:1'})
     assert unknown['payload']['code'] == 'unsupported'
 
 
@@ -178,3 +178,16 @@ def test_p1_identity_point_public_key_rejected():
     # 单位元公钥 (0,1) 编码: y=1 -> 01 00...; 伪造签名须被拒
     identity_public = bytes([1]) + bytes(31)
     assert fc.verify(identity_public, b'msg', bytes(64)) is False
+
+
+def test_p0_identity_public_forgery_rejected():
+    """审计 P0 实证: R=r*B, S=r 对单位元公钥的伪造签名必须被拒。"""
+    from modules import federation_crypto as fc
+    identity_public = bytes([1]) + bytes(31)
+    r = 12345
+    R = fc._encodepoint(fc._scalarmult(fc._B, r))
+    forged = R + fc._encodeint(r)
+    assert fc.verify(identity_public, b'hello', forged) is False
+    assert fc.is_valid_public(identity_public) is False
+    _seed, public = fc.generate_keypair()
+    assert fc.is_valid_public(public) is True

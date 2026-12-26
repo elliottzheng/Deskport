@@ -60,7 +60,7 @@ def actor_tier(scope, actor):
     if actor in actors:
         return actors[actor]
     prefix = str(actor).split(':', 1)[0] + ':*'
-    return actors.get(prefix, 'full-scope')
+    return actors.get(prefix, 'deny')   # 未知 actor 前缀 fail-closed (审计 P1)
 
 
 def check_command(scope, actor, capability, need='read'):

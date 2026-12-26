@@ -21,7 +21,7 @@ from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
 _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
                   'task.prompt': ('tasks', 'write'),
                   'task.cancel': ('tasks', 'write'),
-                  'exec.run': ('exec', 'read'),
+                  'exec.run': ('exec', 'write'),
                   'file.list': ('files', 'read'),
                   'file.read': ('files', 'read'),
                   'file.write': ('files', 'write'),
@@ -71,7 +71,10 @@ class FederationClient:
             return None
         if ftype in ('pong', 'bye'):
             return None
-        actor = frame.get('actor') or 'hub-owner'
+        actor = frame.get('actor') or ''
+        if not actor or self.revocations.is_revoked({'actor': actor}):
+            return {'type': 'error', 'replyTo': frame.get('id'),
+                    'payload': {'code': 403, 'error': 'actor 缺失或已被吊销'}}
         cap = _CAPABILITY_OF.get(ftype)
         if cap:
             ok, why = check_command(self.scope, actor, cap[0], cap[1])
@@ -84,7 +87,13 @@ class FederationClient:
         if handler is None:
             return {'type': 'error', 'replyTo': frame.get('id'),
                     'payload': {'code': 'unsupported', 'type': ftype}}
-        result = handler(frame.get('payload') or {}, actor)
+        try:
+            result = handler(frame.get('payload') or {}, actor)
+        except Exception as exc:  # noqa: BLE001 handler 崩不许断连
+            events.log('federation.ws', actor, 'fail',
+                       '%s handler 异常: %s' % (ftype, exc), '')
+            return {'type': 'error', 'replyTo': frame.get('id'),
+                    'payload': {'code': 500, 'error': '成员执行失败: %s' % exc}}
         return {'type': ftype + '.result', 'replyTo': frame.get('id'),
                 'payload': result}
 

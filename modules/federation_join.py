@@ -167,7 +167,7 @@ def join():
         # WS 成员主动出站连 Hub, 不需要入站可见性/回连探测; 信任锚是
         # 邀请码 + 敲门时登记的 Ed25519 公钥, 之后 hello 验签。
         try:
-            if len(fc.b64u_decode(public_key)) != 32:
+            if not fc.is_valid_public(fc.b64u_decode(public_key)):
                 raise ValueError
         except (ValueError, TypeError):
             return jsonify({'error': 'WS 成员须提交 32 字节 Ed25519 公钥 (publicKey, b64u)'}), 400

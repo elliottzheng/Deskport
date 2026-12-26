@@ -125,7 +125,7 @@ def _decodepoint(s):
     # 曲线方程复核 + 小阶点拒绝 (防伪造签名走小子群)
     if (-x * x + y * y - 1 - _d * x * x * y * y) % _q != 0:
         raise ValueError('point not on curve')
-    if _scalarmult(P, 8) == [0, 1] and P != [0, 1]:
+    if _scalarmult(P, 8) == [0, 1]:   # 含单位元: 小阶点一律拒绝 (审计 P0)
         raise ValueError('small order point')
     return P
 
@@ -165,7 +165,7 @@ def verify(public, msg, sig):
         R = _decodepoint(sig[:32])
         A = _decodepoint(public)
         # 小阶/单位元公钥或 R 可伪造签名 (审计 P1): 8*P 为单位元即小阶, 拒绝
-        if _scalarmult(A, 8) == (0, 1) or _scalarmult(R, 8) == (0, 1):
+        if _scalarmult(A, 8) == [0, 1] or _scalarmult(R, 8) == [0, 1]:
             return False
         S = _decodeint(sig[32:])
         if S >= _l:
@@ -173,6 +173,14 @@ def verify(public, msg, sig):
         h = _decodeint(_H(sig[:32] + public + msg)) % _l
         return _scalarmult(_B, S) == _edwards(R, _scalarmult(A, h))
     except (ValueError, ZeroDivisionError):
+        return False
+
+
+def is_valid_public(public):
+    """公钥须为曲线上大阶点 (join 登记时校验, 防单位元冒充)。"""
+    try:
+        return len(public) == 32 and _decodepoint(public) is not None
+    except (ValueError, ZeroDivisionError, TypeError):
         return False
 
 
