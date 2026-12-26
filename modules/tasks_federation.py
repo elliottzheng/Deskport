@@ -307,25 +307,27 @@ class FederationTaskClient:
         return self.bid
 
     def _mirrorLoop(self):
-        fails = 0
+        fails, idle = 0, 0.2
         while not self._closed:
             try:
                 status, data = self._call(
                     'GET', '/api/tasks/%s/events?after=%d' % (self.bid, self._after),
                     timeout=15)
                 if status == 404:
-                    time.sleep(10)
-                    continue
+                    time.sleep(10); continue
                 if status != 200:
                     raise RuntimeError('events %s' % status)
-                fails = 0
-                peerStatus = data.get('status') or ''
-                for event in data.get('events') or []:
+                fails, peerStatus = 0, data.get('status') or ''
+                events = data.get('events') or []
+                for event in events:
                     self._after = max(self._after, event.get('seq', 0))
                     self._mirror(event)
                 if peerStatus in ('waiting', 'paused', 'failed', 'closed',
                                   'cancelled', 'interrupted'):
                     self._onPeerSettled(peerStatus)
+                # 无事件退避 (P0-3): events 即时返回, 不睡即忙轮询成员
+                # (WS 每轮占一条 task.call); 有事件重置, 空闲 0.2→2s
+                idle = 0.2 if events else (time.sleep(idle) or min(idle * 2, 2.0))
             except Exception as e:
                 fails += 1
                 log.warning('镜像断连(%d): %s', fails, e)

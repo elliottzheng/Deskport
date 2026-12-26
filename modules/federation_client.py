@@ -9,6 +9,7 @@ import random
 import secrets
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import config
 from modules import events, federation_crypto as fc
@@ -27,6 +28,10 @@ _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
                   'file.read': ('files', 'read'),
                   'file.write': ('files', 'write'),
                   'update.offer': ('update', 'read')}
+# 耗时 handler (exec 可跑数分钟/建任务/拉包应用): 线程池异步执行回包,
+# 不能堵 recv 循环 (否则 pong/revoke/其它指令全排队到它结束, P0-3)
+_SLOW_TYPES = frozenset({'exec.run', 'task.create', 'task.call',
+                         'update.offer'})
 
 
 def _health_report():
@@ -64,6 +69,8 @@ class FederationClient:
         self._send_lock = threading.Lock()
         self._pinned = pinned_public
         self._seen_nonces = {}      # nonce -> expire (防重放)
+        self._pool = None           # 耗时 handler 线程池 (懒建)
+        self._pool_lock = threading.Lock()
 
     # ------------------------------------------------------------ 握手
     def hello_frame(self, challenge=''):
@@ -77,12 +84,24 @@ class FederationClient:
         return {'id': 'hello-' + secrets.token_hex(4), 'type': 'hello',
                 'payload': payload}
 
-    def _send(self, frame):
+    def _send(self, frame, ws=None):
+        # ws 显式传入时回包绑定收到指令的那条连接: 断线重连后旧指令的
+        # 结果不能串到新连接上 (replyTo 只在旧连接的 pending 里)
         with self._send_lock:
-            self._ws.send(json.dumps(frame, ensure_ascii=False))
+            (ws or self._ws).send(json.dumps(frame, ensure_ascii=False))
 
     def handle_frame(self, frame):
-        """处理 Hub 下发帧; 先验 Hub 签名 (P0-1), 失败抛错断连。"""
+        """同步处理 Hub 下发帧 (验签+授权+执行); 会话循环对耗时类型走
+        线程池异步版, 见 _dispatch。"""
+        prepared = self._prepare(frame)
+        return self._execute(prepared) if isinstance(prepared, tuple) \
+            else prepared
+
+    def _prepare(self, frame):
+        """验签/防重放/吊销与 scope 复核 (同步, 在 recv 线程做, 保证
+        revoke 等控制帧与指令的先后语义); 可执行时返回
+        (type, id, handler, payload, actor), 否则直接返回回包/None。
+        验 Hub 签名失败抛错断连 (P0-1)。"""
         pinned = self._pinned or load_identity().get('pinnedHubPublic')
         ok, why = verify_frame(frame, pinned)
         if not ok:
@@ -130,15 +149,43 @@ class FederationClient:
         if handler is None:
             return {'type': 'error', 'replyTo': frame.get('id'),
                     'payload': {'code': 'unsupported', 'type': ftype}}
+        return (ftype, frame.get('id'), handler,
+                frame.get('payload') or {}, actor)
+
+    def _execute(self, prepared):
+        ftype, frame_id, handler, payload, actor = prepared
         try:
-            result = handler(frame.get('payload') or {}, actor)
+            result = handler(payload, actor)
         except Exception as exc:  # noqa: BLE001 handler 崩不许断连
             events.log('federation.ws', actor, 'fail',
                        '%s handler 异常: %s' % (ftype, exc), '')
-            return {'type': 'error', 'replyTo': frame.get('id'),
+            return {'type': 'error', 'replyTo': frame_id,
                     'payload': {'code': 500, 'error': '成员执行失败: %s' % exc}}
-        return {'type': ftype + '.result', 'replyTo': frame.get('id'),
+        return {'type': ftype + '.result', 'replyTo': frame_id,
                 'payload': result}
+
+    def _dispatch(self, prepared, ws):
+        """耗时 handler 丢线程池, 完成后再回包; recv 循环立即继续收
+        pong/revoke/其它指令。回包失败 (连接已断) 只记日志: Hub 侧
+        pending 已由断连唤醒, 结果无处可送。"""
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=8, thread_name_prefix='fed-handler')
+            pool = self._pool
+        try:
+            pool.submit(self._run_slow, prepared, ws)
+        except RuntimeError:    # stop() 已关池: 不再执行新指令
+            events.log('federation.ws', prepared[4], 'warn',
+                       '%s 客户端已停止, 指令丢弃' % prepared[0], '')
+
+    def _run_slow(self, prepared, ws):
+        reply = self._execute(prepared)
+        try:
+            self._send(reply, ws)
+        except Exception as exc:  # noqa: BLE001 断线后回包无处可送
+            events.log('federation.ws', prepared[4], 'warn',
+                       '%s 回包失败 (连接已断): %s' % (prepared[0], exc), '')
 
     # ------------------------------------------------------------ 主循环
     def run_forever(self):
@@ -160,34 +207,43 @@ class FederationClient:
         connect = self._connect or _default_connect
         scheme = 'wss://' if self.hub_base.startswith('https://') else 'ws://'
         url = scheme + self.hub_base.split('://', 1)[1] + '/api/federation/ws'
-        self._ws = connect(url)
+        ws = connect(url)
+        self._ws = ws
         try:
-            first = json.loads(self._ws.recv() or '{}')
+            first = json.loads(ws.recv() or '{}')
             challenge = (first.get('payload') or {}).get('challenge') or ''
-            self._send(self.hello_frame(challenge))
-            threading.Thread(target=self._heartbeat, daemon=True).start()
+            self._send(self.hello_frame(challenge), ws)
+            threading.Thread(target=self._heartbeat, args=(ws,),
+                             daemon=True).start()
             while not self._stop.is_set():
-                raw = self._ws.recv()
+                raw = ws.recv()
                 if raw is None:
                     break
-                reply = self.handle_frame(json.loads(raw))
+                prepared = self._prepare(json.loads(raw))
+                if isinstance(prepared, tuple) \
+                        and prepared[0] in _SLOW_TYPES:
+                    self._dispatch(prepared, ws)   # 异步回包, 不堵 recv
+                    continue
+                reply = self._execute(prepared) \
+                    if isinstance(prepared, tuple) else prepared
                 if reply is not None:
-                    self._send(reply)
+                    self._send(reply, ws)
         finally:
             try:
-                self._ws.close()
+                ws.close()
             except Exception:
                 pass
-            self._ws = None
+            if self._ws is ws:
+                self._ws = None
 
-    def _heartbeat(self):
-        while not self._stop.is_set() and self._ws is not None:
+    def _heartbeat(self, ws):
+        while not self._stop.is_set() and self._ws is ws:
             self._stop.wait(HEARTBEAT_SEC)
-            if self._ws is None:
+            if self._ws is not ws:      # 本连接已结束/被新连接取代
                 return
             try:
                 self._send({'id': 'ping-' + secrets.token_hex(4),
-                            'type': 'ping', 'payload': {}})
+                            'type': 'ping', 'payload': {}}, ws)
             except Exception:
                 return
 
@@ -198,6 +254,10 @@ class FederationClient:
                 self._ws.close()
             except Exception:
                 pass
+        with self._pool_lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 class _SimpleWsAdapter:

@@ -233,11 +233,13 @@ def wsUpstreamFor(sessionId, query=''):
     """
     mid = ownerOf(sessionId)
     remote = findRemote(mid) if mid else None
-    if not remote or not remote.get('terminal'):
-        return None
+    if not remote or not remote.get('terminal') \
+            or remote.get('transport') == 'ws':
+        return None     # WS 成员无 HTTP 上游 (base 可空), 终端不经此路由
     base = remote['base']
     scheme = 'wss://' if base.startswith('https://') else 'ws://'
-    return scheme + base[len('http://'):] + '/api/terminal/ws' + \
+    # 按 '://' 切而非 len('http://'): https 切少一位会拼出 wss:///host
+    return scheme + base.split('://', 1)[1] + '/api/terminal/ws' + \
         (('?' + query) if query else ''), _headers(remote)
 
 
@@ -245,7 +247,8 @@ def killUpstreamFor(sessionId):
     """DELETE 转发目标: 返回 (url, headers) 或 None。"""
     mid = ownerOf(sessionId)
     remote = findRemote(mid) if mid else None
-    if not remote or not remote.get('terminal'):
+    if not remote or not remote.get('terminal') \
+            or remote.get('transport') == 'ws':
         return None
     return (remote['base'] + '/api/terminal/sessions/' + sessionId,
             _headers(remote))

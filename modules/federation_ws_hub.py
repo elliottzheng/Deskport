@@ -58,7 +58,7 @@ class HubRegistry:
         """members_public: callable(member_id) -> public bytes | None
         (Hub 登记的成员公钥; None = 未登记/已吊销)。"""
         self._members_public = members_public
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()   # call 复核内转 _offline_call 需重入
         self.connections = {}
         self.handlers = {}          # type -> callable(member, frame) -> payload
         self.on_connect = []        # callable(conn, report) hello 后触发 (补推等)
@@ -210,27 +210,23 @@ class HubRegistry:
             conn = self.connections.get(member_id)
         frame = {'id': 'req-' + secrets.token_hex(6), 'type': ftype,
                  'ts': int(time.time()), 'actor': actor, 'payload': payload}
-        if conn is None or time.time() - conn.last_seen > OFFLINE_AFTER_SEC:
-            if ftype == 'task.create':
-                queue_conn = conn or MemberConnection(member_id, member_id,
-                                                      DEFAULT_SCOPE, lambda f: None)
-                queue_conn.last_seen = 0
-                if len(queue_conn.queue) >= 100:
-                    return {'error': '离线队列已满', 'code': 429}
-                queue_conn.queue.append((time.time() + QUEUE_TTL_SEC, frame))
-                with self._lock:
-                    self.connections.setdefault(member_id, queue_conn)
-                return {'queued': True, 'id': frame['id']}
-            return {'error': '成员离线'}
+        if conn is None or conn.closed \
+                or time.time() - conn.last_seen > OFFLINE_AFTER_SEC:
+            return self._offline_call(member_id, conn, ftype, frame)
         if capability:
             ok, why = check_command(conn.scope, actor, capability, need)
             if not ok:
                 return {'error': why, 'code': 403}
-        if len(conn.pending) >= 100:
-            return {'error': '成员待响应指令过多', 'code': 429}
         event = threading.Event()
         box = []
-        conn.pending[frame['id']] = (event, box)
+        with self._lock:
+            # 注册 pending 与断连标记互斥复核 (P0-4): 复核不过说明
+            # 连接刚断/被顶替, pending 挂上去没人唤醒, 转离线路径
+            if conn.closed or self.connections.get(member_id) is not conn:
+                return self._offline_call(member_id, conn, ftype, frame)
+            if len(conn.pending) >= 100:
+                return {'error': '成员待响应指令过多', 'code': 429}
+            conn.pending[frame['id']] = (event, box)
         try:
             conn.send(sign_frame(frame))
         except Exception:   # send 失败清理 pending (审计 P1-7)
@@ -241,9 +237,32 @@ class HubRegistry:
             return {'error': '成员响应超时'}
         return box[0].get('payload') or {}
 
+    def _offline_call(self, member_id, conn, ftype, frame):
+        """离线路径: task.create 排队 (TTL, 重连 hello 转移/下发),
+        其余直接报离线。连接刚被新连接顶替时不排队 (排到在线连接的
+        队列里要等下次重连才下发), 报 502 让调用方重试。"""
+        if ftype != 'task.create':
+            return {'error': '成员离线'}
+        with self._lock:
+            cur = self.connections.get(member_id)
+            if cur is not None and cur is not conn and not cur.closed \
+                    and time.time() - cur.last_seen <= OFFLINE_AFTER_SEC:
+                return {'error': '成员连接已切换，请重试', 'code': 502}
+            if cur is None and conn is not None and conn.closed:
+                return {'error': '成员离线'}   # 已删成员不复活注册条目
+            queue_conn = cur or conn or MemberConnection(
+                member_id, member_id, DEFAULT_SCOPE, lambda f: None)
+            queue_conn.last_seen = 0
+            if len(queue_conn.queue) >= 100:
+                return {'error': '离线队列已满', 'code': 429}
+            queue_conn.queue.append((time.time() + QUEUE_TTL_SEC, frame))
+            self.connections.setdefault(member_id, queue_conn)
+            return {'queued': True, 'id': frame['id']}
+
     def _flush_queue(self, conn):
         now = time.time()
-        queued, conn.queue = conn.queue, []
+        with self._lock:
+            queued, conn.queue = conn.queue, []
         for expire, frame in queued:
             if expire >= now:
                 conn.send(sign_frame(frame))
@@ -300,6 +319,7 @@ def register(app, sock):
 
     def ws_federation(ws):
         reg = registry()
+        conn = None
         send_lock = threading.Lock()
 
         def send(frame):
@@ -339,10 +359,10 @@ def register(app, sock):
         except Exception as exc:  # noqa: BLE001 连接层异常只记日志
             events.log('federation.ws', '', 'warn', 'WS 连接结束: %s' % exc, '')
         finally:
-            with reg._lock:
-                for mid, conn in list(reg.connections.items()):
-                    if conn.send is send:
-                        conn.last_seen = 0
+            if conn is not None:
+                # 断连/顶替/被踢都唤醒 pending (P0-4), 不等调用方超时;
+                # 顶替时 conn 是旧连接, 不影响注册表里的新连接
+                reg.connection_lost(conn)
 
     sock.route('/api/federation/ws')(ws_federation)
 

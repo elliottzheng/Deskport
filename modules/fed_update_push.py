@@ -19,6 +19,7 @@ import os
 import threading
 import time
 
+import requests
 from flask import Blueprint, jsonify
 
 import config
@@ -255,6 +256,84 @@ def statusView(remotes, memberInfo=None):
                  for m in members if m['state'] != 'unknown'],
                 [{'code': 'offline'} for m in members
                  if m['state'] == 'unknown'])}
+
+
+def memberStatus(remote):
+    try:
+        r = requests.get(remote['base'] + '/api/federation/update/status',
+                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
+        return r.json() if r.status_code == 200 else {}, 'HTTP %d' % r.status_code
+    except (requests.RequestException, ValueError) as exc:
+        return {}, '成员不可达: %s' % exc
+
+def nodeView(item):
+    status = item.get('modelStatus') or {}
+    status = status if isinstance(status, dict) else {}
+    good = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is True)
+    bad = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is False)
+    unknown = max(0, len(status) - good - bad)
+    health = ('%d 可用 / %d 不可用 / %d 未确认' % (good, bad, unknown)
+              if status else '未探测')
+    return {'name': str(item.get('name') or ''), 'kind': str(item.get('kind') or ''),
+            'via': str(item.get('via') or ''), 'os': str(item.get('os') or ''),
+            'health': health, 'usable': good, 'unavailable': bad}
+
+def memberNodes(remote):
+    try:
+        r = requests.get(remote['base'] + '/api/tasks/nodes?modelStatus=1',
+                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
+        if r.status_code != 200:
+            return [], '成员执行点 HTTP %d' % r.status_code
+        data = r.json()
+        if not isinstance(data, dict) or not isinstance(data.get('nodes'), list):
+            return [], '成员执行点响应格式错误'
+        return [nodeView(n) for n in data['nodes'] if isinstance(n, dict)], ''
+    except (requests.RequestException, ValueError) as exc:
+        return [], '成员执行点不可达: %s' % exc
+
+def wsMemberInfo(remote):
+    """WS 成员的更新看板 info (hubStatus 用): 无 HTTP 上游可问, 从
+    registry 连接的 hello 健康报告 + 推送落盘状态合成, 形状与 pull
+    成员 _memberInfo 对齐。返回 (info, why); 离线 why 非空但 info 带
+    上次已知 build, 看板不至于一片空白。"""
+    from modules.federation_ws import OFFLINE_AFTER_SEC, registry
+    conn = registry().connections.get(remote['id'])
+    row = get(remote['id']) or {}
+    online = bool(conn) and not getattr(conn, 'closed', False) \
+        and time.time() - conn.last_seen <= OFFLINE_AFTER_SEC
+    report = (conn.report.get('hello') or {}) if conn else {}
+    caps = ((conn.scope or {}).get('capabilities') or {}) if conn else {}
+    info = {'build': report.get('build') or row.get('currentBuild') or '',
+            'commit': report.get('commit') or '',
+            'codeRev': report.get('codeRev')
+            or row.get('currentCodeRev') or '',
+            'dirty': report.get('dirty') is True,
+            'enabled': bool(caps.get('update')) if online else False,
+            'transport': 'ws', 'online': online,
+            'lastSeen': int(conn.last_seen) if conn else 0,
+            'pushState': row.get('state') or '',
+            # hello 报告不带更新摘要: 标记未知, 别让 delta 误报摘要不同
+            'summaryUnknown': True,
+            'applied': {'state': report.get('updateState') or '',
+                        'message': report.get('message') or ''}}
+    state = str(report.get('updateState') or '')
+    if not online:
+        status = {'state': 'running', 'step': '成员离线, 等待重连',
+                  'build': info['build']}
+    elif state in ('done', 'applied', 'rolled-back', 'failed', 'dry-run'):
+        status = {'state': state, 'message': report.get('message') or '',
+                  'build': info['build']}
+    elif row.get('state') == 'done':
+        status = {'state': 'done', 'build': info['build']}
+    else:
+        status = {'state': 'running', 'build': info['build'],
+                  'step': row.get('state') or '已连接'}
+    info['status'] = status
+    nodes = (conn.report.get('nodes.report') if conn else None)
+    if isinstance(nodes, dict):
+        nodes = nodes.get('nodes')
+    info['nodes'] = nodes if isinstance(nodes, list) else []
+    return info, ('' if online else 'WS 成员离线（上线自动补推）')
 
 
 @blueprint.route('/api/agent/federation/update-status', methods=['GET'])

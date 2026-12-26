@@ -43,6 +43,10 @@ _downloadTokens = {}   # token -> (member_id, path, expire) WS 拉包一次性�
 _pushing = set()
 codeRevOf = meta.codeRevOf
 compareVersions = meta.compareVersions
+# 成员状态/执行点查询在 fed_update_push (本文件撞 400 行预算), 别名保接缝
+_memberStatus = fed_update_push.memberStatus
+_nodeView = fed_update_push.nodeView
+_memberNodes = fed_update_push.memberNodes
 
 def _summaryBlob(summary):
     return json.dumps(summary, ensure_ascii=False, indent=1).encode('utf-8')
@@ -130,38 +134,6 @@ def _memberInfo(remote):
     except (requests.RequestException, ValueError) as exc:
         return None, '成员不可达: %s' % exc
 
-def _memberStatus(remote):
-    try:
-        r = requests.get(remote['base'] + '/api/federation/update/status',
-                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
-        return r.json() if r.status_code == 200 else {}, 'HTTP %d' % r.status_code
-    except (requests.RequestException, ValueError) as exc:
-        return {}, '成员不可达: %s' % exc
-
-def _nodeView(item):
-    status = item.get('modelStatus') or {}
-    status = status if isinstance(status, dict) else {}
-    good = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is True)
-    bad = sum(1 for v in status.values() if isinstance(v, dict) and v.get('usable') is False)
-    unknown = max(0, len(status) - good - bad)
-    health = ('%d 可用 / %d 不可用 / %d 未确认' % (good, bad, unknown)
-              if status else '未探测')
-    return {'name': str(item.get('name') or ''), 'kind': str(item.get('kind') or ''),
-            'via': str(item.get('via') or ''), 'os': str(item.get('os') or ''),
-            'health': health, 'usable': good, 'unavailable': bad}
-
-def _memberNodes(remote):
-    try:
-        r = requests.get(remote['base'] + '/api/tasks/nodes?modelStatus=1',
-                         headers={'X-Deskport-Token': remote['token']}, timeout=4)
-        if r.status_code != 200:
-            return [], '成员执行点 HTTP %d' % r.status_code
-        data = r.json()
-        if not isinstance(data, dict) or not isinstance(data.get('nodes'), list):
-            return [], '成员执行点响应格式错误'
-        return [_nodeView(n) for n in data['nodes'] if isinstance(n, dict)], ''
-    except (requests.RequestException, ValueError) as exc:
-        return [], '成员执行点不可达: %s' % exc
 
 def _memberDelta(info, hubUpdate, hubVersion):
     applied = info.get('applied') if isinstance(info.get('applied'), dict) else {}
@@ -178,8 +150,9 @@ def _memberDelta(info, hubUpdate, hubVersion):
         compareBy = 'build' if hubBuild and memberBuild else ''
         codeRevMatch = None
         versionMatch = buildMatch if compareBy else False
-    summaryMatch = (applied.get('title') == hubUpdate.get('title')
-                    and applied.get('urgency') == hubUpdate.get('urgency'))
+    summaryMatch = info.get('summaryUnknown') is True or (
+        applied.get('title') == hubUpdate.get('title')
+        and applied.get('urgency') == hubUpdate.get('urgency'))
     return {'hubBuild': hubBuild, 'memberBuild': memberBuild,
             'buildMatch': buildMatch, 'hubCodeRev': hubCode, 'memberCodeRev': memberCode,
             'codeRevMatch': codeRevMatch, 'compareBy': compareBy,
@@ -218,20 +191,30 @@ def hubStatus():
            'hubUpdateStale': hubUpdate.get('summaryStale') is True,
            'hubUpdateReason': hubUpdate.get('summaryReason') or '', 'members': []}
     for remote in [r for r in remotes if r]:
-        info, why = _memberInfo(remote)
+        ws = remote.get('transport') == 'ws'   # WS 成员无 HTTP 上游可问
+        info, why = fed_update_push.wsMemberInfo(remote) if ws \
+            else _memberInfo(remote)
         member = info or {}
         comparison = ({'relation': 'unreachable', 'label': why} if why
                       else compareVersions(hub, member))
         row = {'id': remote['id'], 'name': remote['name'],
+               'transport': remote.get('transport') or 'pull',
+               'online': member.get('online') if ws else not why,
+               'pushState': member.get('pushState') or '',
                'build': member.get('build') or '', 'commit': member.get('commit') or '',
                'codeRev': codeRevOf(member), 'dirty': member.get('dirty') is True,
                'enabled': bool(member.get('enabled')), 'applied': member.get('applied') or {},
                'error': why, 'relation': comparison['relation'],
                'relationLabel': comparison['label'],
                'delta': _memberDelta(member, hubUpdate, hub)}
-        row['nodes'], row['nodesError'] = _memberNodes(remote) if not why else ([], why)
+        row['nodes'], row['nodesError'] = (
+            ([_nodeView(n) for n in member.get('nodes') or []
+              if isinstance(n, dict)], '') if ws
+            else _memberNodes(remote) if not why else ([], why))
         if mid:
-            row['status'], row['statusError'] = _memberStatus(remote)
+            row['status'], row['statusError'] = (
+                (member.get('status') or {}, '') if ws
+                else _memberStatus(remote))
         out['members'].append(row)
     return jsonify(out)
 
@@ -261,7 +244,7 @@ def _pushRemote(remote, path, build, sha, upd, fromAddr):
         try:
             payload = r.json()
         except ValueError:
-            payload = {'raw': r.get_data(as_text=True)[:500]}
+            payload = {'raw': (r.text or '')[:500]}   # requests 响应无 get_data
         if not isinstance(payload, dict):
             payload = {'raw': str(payload)[:500]}
         stale = ' SUMMARY_STALE: %s' % upd.get('summaryReason') if upd.get('summaryStale') else ''
@@ -347,26 +330,40 @@ def agentPushAll():
         return err
     return hubPushAll()
 def _pushRemoteWs(remote, path, build, sha, upd):
-    """WS 反向更新: 签名帧 update.offer 带一次性下载令牌, 成员出站拉包。"""
+    """WS 反向更新: 签名帧 update.offer 带一次性下载令牌, 成员出站拉包。
+    与 pull 路径同口径: 同成员并发推送 409 拒绝 (手动推/补推/update-all
+    不能叠), 错误结果归一成 HTTP 码 (超时/断连无 code 不能冒充 202)。"""
     from modules.federation_ws import registry
+    if not _beginPush(remote['id']):
+        return {'error': '成员 %s 已在推送中' % remote['name'],
+                'status': 'pushing'}, 409
     token = secrets.token_urlsafe(24)
-    with _pushLock:
-        _downloadTokens[token] = (remote['id'], path, time.time() + 600)
-    result = registry().call(remote['id'], 'update.offer', {
-        'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
-        'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
-        'title': str(upd.get('title') or '')[:200],
-        'urgency': str(upd.get('urgency') or 'normal'),
-        'summaryText': str(upd.get('summary') or '')[:600],
-        'restart': str(upd.get('restart') or 'web-only'),
-        'downloadPath': '/api/federation/update/bundle',
-        'downloadToken': token}, actor='hub-owner',
-        capability='update', need='read', timeout=330)
-    with _pushLock:
-        _downloadTokens.pop(token, None)
+    try:
+        with _pushLock:
+            _downloadTokens[token] = (remote['id'], path, time.time() + 600)
+        result = registry().call(remote['id'], 'update.offer', {
+            'build': build, 'commit': meta.COMMIT, 'codeRev': meta.CODEREV,
+            'dirty': meta.DIRTY, 'sha256': sha, 'size': os.path.getsize(path),
+            'title': str(upd.get('title') or '')[:200],
+            'urgency': str(upd.get('urgency') or 'normal'),
+            'summaryText': str(upd.get('summary') or '')[:600],
+            'restart': str(upd.get('restart') or 'web-only'),
+            'downloadPath': '/api/federation/update/bundle',
+            'downloadToken': token}, actor='hub-owner',
+            capability='update', need='read', timeout=330)
+    finally:
+        with _pushLock:
+            _downloadTokens.pop(token, None)
+        _endPush(remote['id'])
     if not isinstance(result, dict) or result.get('error') == '成员离线':
         return {'code': 'offline', 'error': '成员离线'}, 502
-    return result, int(result.get('code') or 202)
+    try:
+        code = int(result.get('code') or 0)
+    except (TypeError, ValueError):     # 如 error 帧 code='unsupported'
+        code = 0
+    if result.get('error') and not 400 <= code < 600:
+        code = 502                      # 超时/断连/未知错误一律失败
+    return result, code or 202
 
 @blueprint.route('/api/federation/update/bundle', methods=['GET'])
 def bundleDownload():
