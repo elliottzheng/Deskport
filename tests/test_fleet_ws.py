@@ -107,3 +107,42 @@ def test_deleted_remote_not_shown(state, monkeypatch):
     monkeypatch.setattr(fleet.federation, 'remotes', lambda: [])
     fleet.poll(force=True)
     assert [m for m in fleet.machines()['machines'] if m['id']] == []
+
+
+def test_fleet_scope_text_parses_capabilities():
+    """fleet.js scopeText 解析嵌套 capabilities (normalize_scope 形状),
+    不能把 nodes/capabilities/actors 对象渲染成 [object Object]。"""
+    import json
+    import os
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('无 node')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = r'''
+const fs = require('fs');
+let methods;
+global.Vue = { createApp: opts => { methods = opts.methods;
+                                   return { mount() {} }; } };
+eval(fs.readFileSync(process.argv[1], 'utf8'));
+const cases = [
+  {scope: {nodes: ['local'], actors: {'hub-owner': 'full-scope'},
+           capabilities: {tasks: 'write', exec: 'read', files: 'none',
+                          terminal: true, update: false, apps: ['a', 'b']}}},
+  {scope: {exec: 'write', tasks: 'write'}},
+  {scope: {capabilities: {tasks: 'none', exec: 'none', files: 'off',
+                          terminal: false, update: false, apps: []}}},
+  {},
+];
+console.log(JSON.stringify(cases.map(c => methods.scopeText(c))));
+'''
+    out = subprocess.run(
+        [node, '-e', script,
+         os.path.join(root, 'frontend', 'assets', 'js', 'fleet.js')],
+        capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        '共享 tasks=write exec=read terminal apps=a,b',
+        '共享 tasks=write exec=write', '', '']

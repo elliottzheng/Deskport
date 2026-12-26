@@ -28,10 +28,10 @@ def save_config(cfg):
     os.chmod(tmp, 0o600)
     os.replace(tmp, CONFIG)
 
-def call(base, path, token='', body=None, timeout=30):
+def call(base, path, token='', body=None, timeout=30, method=None, timeout_exit=None):
     req = urllib.request.Request( base.rstrip('/') + path,
         data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type': 'application/json',
-                 **({'X-Agent-Token': token} if token else {})}, method='POST' if body is not None else 'GET')
+                 **({'X-Agent-Token': token} if token else {})}, method=method or ('POST' if body is not None else 'GET'))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode('utf-8'))
@@ -43,6 +43,8 @@ def call(base, path, token='', body=None, timeout=30):
             pass
         sys.exit('错误: HTTP %s %s' % (e.code, detail or e.reason))
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if timeout_exit and isinstance(getattr(e, 'reason', e), TimeoutError):
+            print('错误: 请求超时', file=sys.stderr); sys.exit(timeout_exit)
         sys.exit('错误: 连接失败 %s' % getattr(e, 'reason', e))
 
 def profile(cfg, name=''):
@@ -91,28 +93,20 @@ def _out(result):
 
 def _summary(cmd, result):
     """nodes/task-list/wi-list 摘要表格; 结构不符回退 JSON。"""
+    tables = {
+        'nodes': ('nodes', '%-18s %-8s %-8s %s', ('节点', '在线', '系统', '默认目录'),
+                  lambda n: (n.get('name'), n.get('online'), n.get('os') or '', n.get('defaultCwd') or '')),
+        'task-list': ('tasks', '%-14s %-10s %-14s %s', ('任务', '状态', '节点', '标题'),
+                      lambda t: (t.get('id'), t.get('status'), t.get('node') or '', t.get('title') or '')),
+        'wi-list': ('workItems', '%-14s %-12s %s', ('工作项', '状态', '标题'),
+                    lambda w: (w.get('id'), w.get('state') or w.get('status'), w.get('title') or ''))}
     try:
-        if cmd == 'nodes':
-            rows = result.get('nodes') or []
-            print('%-18s %-8s %-8s %s' % ('节点', '在线', '系统', '默认目录'))
-            for n in rows:
-                print('%-18s %-8s %-8s %s' % (n.get('name'), n.get('online'), n.get('os') or '', n.get('defaultCwd') or ''))
-            return
-        if cmd == 'task-list':
-            rows = result.get('tasks') or []
-            print('%-14s %-10s %-14s %s' % ('任务', '状态', '节点', '标题'))
-            for t in rows:
-                print('%-14s %-10s %-14s %s' % (t.get('id'), t.get('status'), t.get('node') or '', t.get('title') or ''))
-            return
-        if cmd == 'wi-list':
-            rows = result.get('workItems') or []
-            print('%-14s %-12s %s' % ('工作项', '状态', '标题'))
-            for w in rows:
-                print('%-14s %-12s %s' % (w.get('id'), w.get('state') or w.get('status'), w.get('title') or ''))
-            return
+        key, fmt, head, row = tables[cmd]
+        print(fmt % head)
+        for item in result.get(key) or []:
+            print(fmt % row(item))
     except Exception:
-        pass
-    _out(result)
+        _out(result)
 
 def _task_watch(args, base, token):
     deny = re.compile(args.deny, re.I)
@@ -159,21 +153,20 @@ def _task_watch(args, base, token):
 def _dispatch(args, base, token, prof):
     """全覆盖子命令分发; 返回 None 表示已处理。"""
     cmd = args.cmd
-    simple = {
-        'hosts': ('GET', '/api/agent/hosts', None), 'lead': ('GET', '/api/agent/lead', None),
-        'registry': ('GET', '/api/agent/registry', None), 'task-list': ('GET', '/api/tasks', None),
-        'wi-list': ('GET', '/api/workitems', None), }
+    simple = {'hosts': '/api/agent/hosts', 'lead': '/api/agent/lead',
+              'registry': '/api/agent/registry', 'task-list': '/api/tasks',
+              'wi-list': '/api/workitems'}
     if cmd in simple:
-        m, path, body = simple[cmd]
-        result = call(base, path, token, body)
+        result = call(base, simple[cmd], token)
         if cmd in ('task-list', 'wi-list') and not args.json:
             return _summary(cmd, result)
         return _out(result)
     if cmd == 'call':
-        body = json.loads(args.json_body) if args.json_body else None
-        if args.method.upper() == 'GET':
-            body = None
-        return _out(call(base, args.path, token, body, timeout=args.timeout))
+        method = args.method.upper()
+        if method not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'):
+            sys.exit('不支持的方法 %s (GET/POST/PUT/PATCH/DELETE)' % method)
+        body = json.loads(args.json_body) if args.json_body else (None if method in ('GET', 'HEAD', 'DELETE') else {})
+        return _out(call(base, args.path, token, body, timeout=args.timeout, method=method))
     if cmd == 'task-status':
         return _out(call(base, '/api/tasks/%s' % args.task_id, token))
     if cmd == 'task-close':
@@ -269,20 +262,24 @@ def _dispatch(args, base, token, prof):
                           'contentB64': base64.b64encode(data).decode(),
                           'sha256': hashlib.sha256(data).hexdigest(), 'mkdirs': not args.no_mkdirs}, timeout=300))
     if cmd == 'federation':
-        if args.action == 'invite':
-            return _out(call(base, '/api/agent/federation/invite', token, {}))
-        if args.action == 'update-all':
-            return _out(call(base, '/api/agent/federation/update-all',
-                             token, {}, timeout=300))
-        if args.action == 'update-status':
-            return _out(call(base, '/api/agent/federation/update-status', token))
+        body = json.loads(args.json_body) if (args.json_body or '').startswith('{') else None
+        if args.action in ('invite', 'update-all', 'update-status'):
+            return _out(call(base, '/api/agent/federation/' + args.action, token,
+                             None if args.action == 'update-status' else {},
+                             timeout=300 if args.action == 'update-all' else 30))
         if args.action == 'join-out':
-            if args.json_body:
-                body = json.loads(args.json_body)
-            else:
-                body = {'hub': args.hub, 'code': args.code, 'id': args.id, 'name': args.name}
-            return _out(call(base, '/api/agent/federation/join-out', token,
-                             body, timeout=120))
+            return _out(call(base, '/api/agent/federation/join-out', token, body or
+                             {'hub': args.hub, 'code': args.code, 'id': args.id, 'name': args.name}, timeout=120))
+        if args.action == 'remove-member':
+            vals = ([args.json_body] if body is None and args.json_body else []) + list(args.ids) + ([args.id] if args.id else [])
+            ids = (body or {}).get('ids') or [x for v in vals for x in str(v).split(',') if x]
+            if not ids: sys.exit('用法: federation remove-member <id> [<id>...]')
+            return _out(call(base, '/api/agent/federation/remove-member', token, {'ids': ids}))
+        if args.action == 'direct-ticket':
+            body = body or {'member': args.member or args.id or args.json_body or ''}
+            if args.tier: body['tier'] = args.tier
+            if not body.get('member'): sys.exit('用法: federation direct-ticket <member> [--tier read|write|full-scope]')
+            return _out(call(base, '/api/agent/federation/direct-ticket', token, body))
     return False
 
 def main(argv=None):
@@ -336,8 +333,10 @@ def main(argv=None):
     p = sub.add_parser('sftp-put'); p.add_argument('--node', default='local')
     p.add_argument('local_file'); p.add_argument('remote_path'); p.add_argument('--no-mkdirs', action='store_true')
     p = sub.add_parser('federation')
-    p.add_argument('action', choices=['invite', 'join-out', 'update-all', 'update-status']); p.add_argument('json_body', nargs='?')
+    p.add_argument('action', choices=['invite', 'join-out', 'update-all', 'update-status', 'remove-member', 'direct-ticket'])
+    p.add_argument('json_body', nargs='?'); p.add_argument('ids', nargs='*')
     p.add_argument('--hub'); p.add_argument('--code'); p.add_argument('--id'); p.add_argument('--name')
+    p.add_argument('--member'); p.add_argument('--tier')
     p = sub.add_parser('task-watch'); p.add_argument('task_ids', nargs='+')
     p.add_argument('--interval', type=int, default=20); p.add_argument('--auto-approve', action='store_true')
     p.add_argument('--deny', default=r'promote\.sh|git\s+push|13214|PROD|push|生产'); p.add_argument('--max-hours', type=float, default=6)
@@ -380,10 +379,12 @@ def main(argv=None):
         body = {'node': args.node or prof.get('node', 'local'), 'command': command, 'cwd': args.cwd or prof.get('cwd', '')}
         if args.shell:
             body['shell'] = args.shell
-        result = call(base, '/api/agent/ssh/exec', token, body, timeout=660)
-        sys.stdout.write(result.get('out') or result.get('stdout') or '')
-        sys.stderr.write(result.get('err') or result.get('stderr') or '')
-        sys.exit(result.get('exit', result.get('exitCode')) or 0)
+        result = call(base, '/api/agent/ssh/exec', token, body, timeout=660, timeout_exit=124)
+        sys.stdout.write(result.get('out') or result.get('stdout') or ''); sys.stderr.write(result.get('err') or result.get('stderr') or '')
+        if result.get('timedOut') or result.get('reason') == 'timeout':
+            sys.exit(124)   # 与 GNU timeout 一致; 服务端超时 exit=None 不能当 0
+        code = result.get('exit')
+        sys.exit(code if code is not None else (result.get('exitCode') or 0))
     if args.cmd == 'task':
         body = {'prompt': args.prompt, 'title': args.title, 'node': args.node or prof.get('node', 'local'),
                 'cwd': args.cwd or prof.get('cwd', '')}

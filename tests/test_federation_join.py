@@ -240,3 +240,54 @@ def test_join_ws_transport_registers_public_key_no_probe(anonClient, env):
     writeInvite(env['state'])
     r = knock(anonClient, transport='ws', publicKey='bad', token='', port=0)
     assert r.status_code == 400 and '公钥' in r.get_json()['error']
+
+
+def test_remove_member_kicks_ws_connection(env, monkeypatch):
+    """删成员同时踢 WS 活连接: 注册表摘除、pending 唤醒、bye+close、
+    之后帧不再处理; 不存在的 id 忽略, ids 类型不对 400。"""
+    import threading
+
+    from flask import Flask
+
+    from modules import agent_api
+    from modules.federation_ws import normalize_scope
+    from modules.federation_ws_hub import MemberConnection, registry
+
+    monkeypatch.setattr(agent_api, 'requireAgentScope',
+                        lambda scope=None: ({'name': 't'}, None))
+    monkeypatch.setattr(config, 'load',
+                        lambda: {'remotes': [dict(r) for r in env['store']]})
+    sent, closed = [], []
+    conn = MemberConnection('existing', '已有', normalize_scope(None),
+                            sent.append)
+    conn.close = lambda: closed.append(True)
+    event, box = threading.Event(), []
+    conn.pending['req-1'] = (event, box)
+    conn.queue = [(9999999999, {'type': 'task.create'})]
+    reg = registry()
+    reg.connections['existing'] = conn
+    app = Flask(__name__)
+    try:
+        with app.test_request_context(
+                '/api/agent/federation/remove-member', method='POST',
+                json={'ids': ['existing', 'ghost']}):
+            resp = federation_join._agentRemoveMember()
+        body = resp.get_json()
+        assert body['removed'] == ['existing']
+        assert body['kicked'] == ['existing']
+        assert body['remaining'] == []
+        assert env['store'] == []
+        assert 'existing' not in reg.connections
+        assert conn.closed and conn.queue == [] and closed == [True]
+        assert event.is_set() and box[0]['payload']['code'] == 403
+        assert sent and sent[-1]['type'] == 'bye'
+        # 被踢后帧不再处理 (ping 不回 pong)
+        reg.handle_frame(conn, {'type': 'ping', 'id': 'p1'})
+        assert len(sent) == 1
+        with app.test_request_context(
+                '/api/agent/federation/remove-member', method='POST',
+                json={'ids': 'existing'}):
+            resp, code = federation_join._agentRemoveMember()
+        assert code == 400
+    finally:
+        reg.connections.pop('existing', None)

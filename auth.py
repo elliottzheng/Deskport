@@ -236,7 +236,9 @@ def register(app):
         ticket = request.headers.get('X-Deskport-Ticket')
         if ticket:
             return _ticketGuard(ticket)
-        if fedToken and request.headers.get('X-Deskport-Token') == fedToken:
+        givenToken = request.headers.get('X-Deskport-Token') or ''
+        if fedToken and hmac.compare_digest(givenToken.encode(),
+                                            fedToken.encode()):
             # 联邦身份同样进审计留痕（批次 FD）: /api/tasks*、/api/worklines*
             # 的 owner 与 agent.task.* 审计记「联邦:<来源>」而非「面板」
             from modules.agent_api import federationTokenName

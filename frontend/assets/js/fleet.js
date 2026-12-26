@@ -47,9 +47,23 @@ createApp({
             return 'hub 主动拉取的旧通道（需成员入站可达）';
         },
         scopeText(m) {
+            // scope 形状 (federation_ws.normalize_scope): {nodes, capabilities:
+            // {tasks/exec/files: 档位, terminal/update: bool, apps: []}, actors}
+            // 旧扁平 {exec: 'write'} 兼容。只展示开着的能力, 不渲染对象。
             const scope = m.scope || {};
-            const parts = Object.keys(scope).filter(k => scope[k] && scope[k] !== 'off')
-                .map(k => k + '=' + scope[k]);
+            const caps = (scope.capabilities && typeof scope.capabilities === 'object')
+                ? scope.capabilities : scope;
+            const parts = [];
+            for (const k of ['tasks', 'exec', 'files']) {
+                const v = caps[k];
+                if (v && v !== 'none' && v !== 'off') { parts.push(k + '=' + v); }
+            }
+            for (const k of ['terminal', 'update']) {
+                if (caps[k] === true) { parts.push(k); }
+            }
+            if (Array.isArray(caps.apps) && caps.apps.length) {
+                parts.push('apps=' + caps.apps.join(','));
+            }
             return parts.length ? ('共享 ' + parts.join(' ')) : '';
         },
         freeText(m) {

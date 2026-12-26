@@ -327,11 +327,23 @@ def _agentRemoveMember():
     agent, err = requireAgentScope()
     if agent is None:
         return err
-    ids = set((request.get_json(silent=True) or {}).get('ids') or [])
+    raw_ids = (request.get_json(silent=True) or {}).get('ids') or []
+    if not isinstance(raw_ids, list) or any(
+            not isinstance(x, str) for x in raw_ids):
+        return jsonify({'error': 'ids 必须是字符串数组'}), 400
+    ids = set(raw_ids)
     raw = config.load().get('remotes') or []
     kept = [r for r in raw if not (isinstance(r, dict) and r.get('id') in ids)]
+    removed = sorted(ids & {r.get('id') for r in raw if isinstance(r, dict)})
     config.setRemotes(kept)
-    return jsonify({'ok': True, 'removed': sorted(ids & {r.get('id') for r in raw if isinstance(r, dict)}),
+    # 删登记必须同时踢 WS 连接: 否则已删成员的活连接还能收指令/上报,
+    # 且 ws_status 仍显示在线 (重连 hello 会因登记已删被拒)。
+    from modules.federation_ws_hub import registry
+    kicked = [mid for mid in removed if registry().disconnect(mid)]
+    if removed:
+        events.log('federation.remove-member', ','.join(removed), 'ok',
+                   'kicked=%s' % ','.join(kicked), request.remote_addr or '')
+    return jsonify({'ok': True, 'removed': removed, 'kicked': kicked,
                     'remaining': [r.get('id') for r in kept if isinstance(r, dict)]})
 
 

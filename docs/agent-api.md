@@ -254,6 +254,97 @@ POST /api/agent/device/logout   （X-Agent-Token: 设备令牌自吊销）
 - 设置页管理面：`GET /api/settings/devices`（列表不含令牌）、
   `POST /api/settings/devices/revoke {"id": "..."}`（会话 Cookie 态）。
 
+## CLI 登录（链接确认换令牌）
+
+`deskport login <url>` 的三步：CLI 发起 → 主人在已登录浏览器核对短码确认 →
+CLI 轮询换令牌。一次性码 5 分钟过期、用后即焚；`code` 是秘密，不要外发，
+`shortCode` 只用来人工核对「确认的是不是自己发起的那次」。
+
+```text
+POST /api/agent/cli/login/start     （无需令牌, 免 Cookie）
+{"name": "cli-agent"}               ← 可选, 缺省 cli-agent, 截断 40 字符
+→ 200 {"code": "<一次性码>", "shortCode": "1234",
+       "loginPath": "/cli/login?code=<一次性码>", "expiresInSec": 300}
+→ 429 {"error": "待确认登录过多, 稍后再试"}   ← 待确认 ≥20 个时
+
+POST /api/agent/cli/login/confirm   （主人网页会话 Cookie, 非令牌通道）
+{"code": "<一次性码>"}              ← 也接受表单字段 code（确认页表单）
+→ 200 HTML「已确认」; 同时建 external 主管 + 签发绑定该主管的全权令牌
+→ 401 {"error": "请先登录"}          ← 无网页会话
+→ 404 {"error": "链接无效、已过期或已确认"}
+
+POST /api/agent/cli/login/poll      （无需令牌, 免 Cookie）
+{"code": "<一次性码>"}
+→ 200 {"status": "pending"}         ← 主人还没确认, 继续轮询
+→ 200 {"status": "confirmed", "token": "dk_...", "lead": "<主管 id>",
+       "name": "cli-agent", "instanceId": "<实例 id>",
+       "instanceName": "<实例名>"}   ← 令牌只出现这一次, 随后码即销毁
+→ 404 {"error": "链接无效或已过期"}
+```
+
+确认页本身是 `GET /cli/login?code=...`（浏览器打开，显示申请者/短码/权限，
+未登录先跳登录页）；CLI 把 `loginPath` 拼上实例地址给主人打开即可。
+
+## 联邦管理（全权令牌）
+
+以下端点都要求 `full` 令牌（`X-Agent-Token`），受限令牌 403。CLI 对应
+`deskport federation <action>`（invite / join-out / update-all /
+update-status / remove-member / direct-ticket）。
+
+```text
+GET  /api/agent/federation/invite
+→ 200 {"invite": {"code": "...", "hint": "<hub 地址>", "expiresInSec": 1234}}
+      或 {"invite": null}           ← 无有效邀请码
+POST /api/agent/federation/invite   {}            → 生成新码（30 分钟、单次
+                                    使用; 重新生成即吊销旧码）, 同上形状
+POST /api/agent/federation/invite   {"revoke": true}
+→ 200 {"ok": true, "invite": null}  ← 吊销当前码
+
+POST /api/agent/federation/join-out   （成员侧: 把本机加入对方联邦）
+{"hub": "http://<hub 地址>", "code": "<邀请码>", "id": "<本机 id>",
+ "name": "<本机名>", "transport": "ws"}   ← transport 可选, 缺省 ws;
+                                    pull 须本机已设 federationToken
+→ 200 hub 的加入回执 {"ok": true, "id", "base", "updated", "transport",
+       "hubPublic", "strategy", "note"}; 成功后本机钉扎 hub 公钥、
+       保存成员身份并立即连 hub, 无需重启
+→ 4xx/502 {"error": ...}            ← hub 回执原样透传（码无效/探不通等）
+
+POST /api/agent/federation/remove-member
+{"ids": ["<成员 id>", ...]}
+→ 200 {"ok": true, "removed": [...], "kicked": [...], "remaining": [...]}
+      removed = 实际删掉的登记; kicked = 其中被踢掉的 WS 活连接
+      （删登记同时断连接, 成员重连 hello 会被拒）; 不存在的 id 忽略
+→ 400 {"error": "ids 必须是字符串数组"}
+
+POST /api/agent/federation/direct-ticket
+{"member": "<成员 id>", "tier": "full-scope"}  ← member 必填（票据绑定
+                                    成员）; tier 可选 read/write/full-scope,
+                                    缺省 full-scope
+→ 200 {"ticket": "<票据>", "claims": {"iss", "actor", "tier", "member",
+       "iat", "exp", "jti"}}        ← 有效期 1 天
+→ 400 {"error": "member 必填（票据须绑定成员）"}
+
+GET  /api/agent/federation/update-status
+→ 200 {"hubBuild", "hubCodeRev", "summary": {...},
+       "members": [{"id", "name", "transport", "state", "targetBuild",
+                    "currentBuild", "deferred", "attempts", "lastError",
+                    "healthOk", "updatedAt"}]}
+
+POST /api/agent/federation/update-all
+{"ids": ["<成员 id>", ...]}         ← 可选; 省略 = 全部可达且已开启成员
+→ 200 {"build", "commit", "codeRev", "dirty", "results": [...],
+       "skipped": [...], "summary": {...},
+       "hubUpdateStale", "hubUpdateReason"}
+      单台失败/离线不阻断后续成员, 逐台结果看 results/skipped 与
+      update-status 的落盘状态（离线成员上线自动补推）
+→ 400 {"error": "ids 必须是字符串数组"}
+```
+
+直连票据用法：拿票后直连成员实例，请求带 `X-Deskport-Ticket: <票据>`
+（不带令牌）；成员用钉扎的 hub 公钥验签并核对绑定成员，有效档 =
+`min(票据 tier, 成员对该 actor 的档)`，`read` 只读、且只开放
+`/api/tasks*` 与 `/api/agent/*`。票据等同短期全权凭证，按令牌保管。
+
 ## 认证与错误格式
 
 - 每次请求带 `X-Agent-Token: <令牌>` 或 `Authorization: Bearer <令牌>`；

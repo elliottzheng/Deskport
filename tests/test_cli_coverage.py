@@ -111,3 +111,62 @@ def test_summary_and_json_flag(monkeypatch, capsys):
                                       'os': 'windows', 'defaultCwd': 'C:/'}]})
     out = capsys.readouterr().out
     assert 'xmu' in out and '节点' in out
+
+
+def test_call_verbs(monkeypatch, tmp_path):
+    """call 动词原样下发: DELETE/PUT/PATCH 不能被 body 有无改写成 GET/POST。"""
+    for method in ('PUT', 'PATCH', 'DELETE'):
+        c = run(monkeypatch, tmp_path,
+                ['call', method, '/api/x', '{"a":1}'])
+        assert c[0][0] == method and c[0][3] == {'a': 1}
+    # 无 body: DELETE 不带 body, PUT/PATCH 带 {} (服务端按 JSON 解析)
+    assert run(monkeypatch, tmp_path, ['call', 'DELETE', '/api/x'])[0][3] is None
+    assert run(monkeypatch, tmp_path, ['call', 'PUT', '/api/x'])[0][3] == {}
+    assert run(monkeypatch, tmp_path, ['call', 'get', '/api/x'])[0][0] == 'GET'
+    import pytest
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, ['call', 'FETCH', '/api/x'])
+
+
+def test_exec_timeout_exit_124(monkeypatch, tmp_path):
+    """服务端超时 exit=None/timedOut 必须退 124, 不能当成功 0。"""
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        run(monkeypatch, tmp_path, ['exec', '--', 'sleep', '999'],
+            payload={'out': '', 'err': '', 'exit': None, 'timedOut': True})
+    assert e.value.code == 124
+    # HTTP 层超时同样 124 (而非连接失败的文字退出)
+    cfg = {'default': 'hub', 'profiles': {
+        'hub': {'url': 'http://hub:6789', 'token': 'tok', 'node': 'local'}}}
+    path = tmp_path / 'config.json'
+    path.write_text(json.dumps(cfg))
+    monkeypatch.setattr(cli, 'CONFIG', str(path))
+    monkeypatch.setattr(cli.urllib.request, 'urlopen',
+                        lambda req, timeout=30: (_ for _ in ()).throw(
+                            TimeoutError('timed out')))
+    with pytest.raises(SystemExit) as e:
+        cli.main(['exec', '--', 'sleep', '999'])
+    assert e.value.code == 124
+
+
+def test_federation_remove_member_and_direct_ticket(monkeypatch, tmp_path):
+    c = run(monkeypatch, tmp_path, ['federation', 'remove-member', 'xmu', 'i7'])
+    assert c[0][1].endswith('/api/agent/federation/remove-member')
+    assert c[0][3] == {'ids': ['xmu', 'i7']}
+    c = run(monkeypatch, tmp_path, ['federation', 'remove-member', 'xmu,i7'])
+    assert c[0][3] == {'ids': ['xmu', 'i7']}
+    c = run(monkeypatch, tmp_path,
+            ['federation', 'remove-member', '{"ids": ["xmu"]}'])
+    assert c[0][3] == {'ids': ['xmu']}
+    c = run(monkeypatch, tmp_path,
+            ['federation', 'direct-ticket', 'xmu', '--tier', 'read'])
+    assert c[0][1].endswith('/api/agent/federation/direct-ticket')
+    assert c[0][3] == {'member': 'xmu', 'tier': 'read'}
+    c = run(monkeypatch, tmp_path,
+            ['federation', 'direct-ticket', '--member', 'i7'])
+    assert c[0][3] == {'member': 'i7'}
+    import pytest
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, ['federation', 'remove-member'])
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, ['federation', 'direct-ticket'])

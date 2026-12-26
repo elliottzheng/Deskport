@@ -162,6 +162,25 @@ def test_builtin_token_identity_unchanged(env):
     assert execs[-1]['detail'].startswith('[测试智能体] ')
 
 
+def test_auth_guard_federation_token_constant_time(env, monkeypatch):
+    """authGuard 的 federationToken 比较必须走 hmac.compare_digest
+    (常量时间), 不能 == 明文比。"""
+    import hmac as hmac_mod
+
+    import auth
+    calls = []
+
+    def spy(a, b):
+        calls.append((a, b))
+        return hmac_mod.compare_digest(a, b)
+
+    monkeypatch.setattr(auth, 'hmac', SimpleNamespace(
+        compare_digest=spy, new=hmac_mod.new))
+    resp = env.client.get('/api/agent/hosts', headers=FED_H)
+    assert resp.status_code == 200
+    assert (FED_TOKEN.encode(), FED_TOKEN.encode()) in calls
+
+
 def test_builtin_wins_when_same_value_configured_twice(env, monkeypatch):
     """同一值同时配成 agentToken 与 federationToken: 内置优先,
     身份记内置名, 不出现「联邦来源」的歧义命名。"""

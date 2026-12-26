@@ -47,6 +47,8 @@ class MemberConnection:
         self.report = {}            # nodes/apps/sessions 上报缓存
         self.pending = {}           # req id -> (event, result)
         self.queue = []             # 离线排队指令 [(expire, frame)]
+        self.closed = False         # 被踢/被顶替后帧不再处理
+        self.close = None           # WS 层注入的 close()，踢人时真断 socket
 
 
 class HubRegistry:
@@ -107,10 +109,7 @@ class HubRegistry:
         if old is not None:
             events.log('federation.ws', member_id, 'warn',
                        '新连接顶替旧连接', '')
-            try:
-                old.send(sign_frame({'type': 'bye', 'payload': {'reason': 'replaced'}}))
-            except Exception:
-                pass
+            self._kick(old, 'replaced', code=502)
         welcome = {'type': 'welcome', 'replyTo': frame.get('id'),
                    'payload': {'protocol': PROTOCOL_VERSION,
                                'heartbeatSec': HEARTBEAT_SEC,
@@ -129,8 +128,55 @@ class HubRegistry:
                            'on_connect 钩子异常', '')
         return conn, ''
 
+    def _fail_pending(self, conn, code):
+        """标记连接关闭并唤醒全部等待中的 call (P0-4): 否则调用方要
+        等满超时 (update.offer 330s)。closed 与 pending 摘除在锁内
+        原子完成, 与 call 注册 pending 的复核互斥, 不漏唤醒。"""
+        with self._lock:
+            conn.closed = True
+            conn.last_seen = 0
+            pending = list(conn.pending.values())
+            conn.pending = {}
+        for event, box in pending:
+            box.append({'payload': {'error': '成员连接已断开',
+                                    'code': code}})
+            event.set()
+
+    def connection_lost(self, conn):
+        """自然断连 (socket 关闭/异常): 唤醒 pending, 但保留连接对象
+        作离线队列持有者 (task.create 排队等重连 hello 转移队列)。"""
+        self._fail_pending(conn, 502)
+
+    def _kick(self, conn, reason, code=403):
+        """断开一条成员连接：标记关闭、清离线队列、唤醒等待中的 call
+        （否则调用方要等满超时）、发 bye 并关 socket（成员重连时 hello
+        会因登记已删被拒）。顶替时 code=502 (可重试), 删成员 403。"""
+        self._fail_pending(conn, code)
+        conn.queue = []
+        try:
+            conn.send(sign_frame({'type': 'bye',
+                                  'payload': {'reason': reason}}))
+        except Exception:
+            pass
+        if conn.close is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def disconnect(self, member_id, reason='removed'):
+        """删成员时踢掉其 WS 连接；返回是否确有连接被踢。"""
+        with self._lock:
+            conn = self.connections.pop(member_id, None)
+        if conn is None:
+            return False
+        self._kick(conn, reason)
+        events.log('federation.ws', member_id, 'warn',
+                   '成员连接已被踢 (%s)' % reason, '')
+        return True
+
     def handle_frame(self, conn, frame):
-        if not isinstance(frame, dict):
+        if not isinstance(frame, dict) or conn.closed:
             return
         conn.last_seen = time.time()
         ftype = frame.get('type') or ''
@@ -280,8 +326,9 @@ def register(app, sock):
                 events.log('federation.ws', '', 'deny', why, '')
                 send({'type': 'error', 'payload': {'error': 'handshake failed'}})
                 return
+            conn.close = getattr(ws, 'close', None)
             events.log('federation.ws', conn.member_id, 'ok', '成员 WS 已连接', '')
-            while True:
+            while not conn.closed:
                 raw = ws.receive()
                 if raw is None:
                     break
