@@ -18,7 +18,7 @@ def test_redact_hides_member_topology():
 
 
 def test_revocation_apply_malformed():
-    from modules.federation_ws import RevocationStore
+    from modules.federation.ws import RevocationStore
     rev = RevocationStore()
     assert rev.apply(None) is False
     assert rev.apply({'version': 'x'}) is False
@@ -29,6 +29,6 @@ def test_revocation_apply_malformed():
 
 
 def test_ticket_length_cap():
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     seed, public = fc.generate_keypair()
     assert fc.verify_ticket(public, 'x' * 5000) is None

@@ -9,7 +9,8 @@ from flask import jsonify, request, send_file
 
 from modules.files_base import (blueprint, FILE_ATTRIBUTE_HIDDEN,
                                 FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_READONLY)
-from modules import federation_write, textio
+from modules import textio
+from modules.federation import write as federation_write
 
 def _drives():
     return [letter + ':\\' for letter in string.ascii_uppercase

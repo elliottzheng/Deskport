@@ -17,7 +17,8 @@ import zipfile
 import requests
 from flask import Response, jsonify, request
 
-from modules import events, federation, files_relay, fsutil
+from modules import events, files_relay, fsutil
+from modules.federation import core as federation
 from modules.files_relay_tree import (MemberZipError, memberZipItems,
                                       memberZipName)
 from modules.files_base import blueprint, log

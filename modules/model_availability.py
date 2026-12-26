@@ -132,7 +132,7 @@ def _refreshNodeHealth(name):
         except Exception:
             return False
     else:
-        from modules.federation_node_health import fetchLocalHealth
+        from modules.federation.node_health import fetchLocalHealth
         from modules.tasks_federation import _memberCall, findFederationMember
         member = findFederationMember(wanted)
         if member is None:

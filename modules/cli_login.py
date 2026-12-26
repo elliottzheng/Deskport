@@ -175,7 +175,7 @@ def login_confirm():
                        'tokenHash': tokenHash(token),
                        'lead': (lead or {}).get('id') or ''})
         config.setAgentTokens(tokens)
-        from modules.federation_ws import load_identity
+        from modules.federation.ws import load_identity
         entry.update({'status': 'confirmed', 'token': token,
                       'lead': (lead or {}).get('id') or '',
                       'instanceId': load_identity().get('hubId') or '',

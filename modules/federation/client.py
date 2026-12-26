@@ -12,8 +12,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import config
-from modules import events, federation_crypto as fc, federation_report
-from modules.federation_ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
+from modules import events
+from modules.federation import crypto as fc, report as federation_report
+from modules.federation.ws import (HEARTBEAT_SEC, PROTOCOL_VERSION,
                                    hello_signed_bytes,
                                    RevocationStore, check_command,
                                    load_identity, normalize_scope,

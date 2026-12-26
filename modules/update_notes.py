@@ -368,8 +368,8 @@ def receive_offer(payload, hub_base):
     if not hub_base or not path.startswith('/api/federation/update/bundle'):
         return {'accepted': False, 'code': 400, 'error': 'downloadPath 无效'}
     zpath = os.path.join(updDir(), 'incoming.zip')
-    from modules import fed_download
-    from modules.federation_ws import load_identity
+    from modules.federation import download as fed_download
+    from modules.federation.ws import load_identity
     ok, code, error = fed_download.fetch_bundle(
         hub_base.rstrip('/') + path,
         str(payload.get('downloadToken') or ''), zpath,

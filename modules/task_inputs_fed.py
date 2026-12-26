@@ -18,7 +18,8 @@ from urllib.parse import quote
 import requests
 
 import config
-from modules import federation_write, fsutil, node_path
+from modules import fsutil, node_path
+from modules.federation import write as federation_write
 from modules.task_inputs_base import DeliverError, memberError
 
 HTTP_TIMEOUT = 30

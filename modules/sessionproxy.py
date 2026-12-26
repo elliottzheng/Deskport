@@ -16,7 +16,7 @@ import requests
 from flask import jsonify, request
 from simple_websocket import Client, ConnectionClosed
 
-import modules.federation as federation
+from modules.federation import core as federation
 import modules.internal_api as internal_api
 from modules.wsproto import sealSocketAfterClose
 

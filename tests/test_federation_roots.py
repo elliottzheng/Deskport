@@ -5,7 +5,8 @@ import os
 import pytest
 
 import config
-from modules import events, federation_write as fw
+from modules import events
+from modules.federation import write as fw
 
 
 @pytest.fixture()

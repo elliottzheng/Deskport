@@ -56,7 +56,7 @@ def run_cli(monkeypatch, tmp_path, argv, payload=None):
 
 # ---------------------------------------------------------------- P2-2
 def test_challenge_per_ip_outstanding_and_rate():
-    from modules.federation_challenge import ChallengePool
+    from modules.federation.challenge import ChallengePool
     pool = ChallengePool(per_ip_outstanding=2, per_ip_rate=3)
     a1, a2 = pool.issue('1.1.1.1'), pool.issue('1.1.1.1')
     assert a1 and a2
@@ -68,7 +68,7 @@ def test_challenge_per_ip_outstanding_and_rate():
 
 
 def test_challenge_global_lru_evicts_oldest_not_reject_all():
-    from modules.federation_challenge import ChallengePool
+    from modules.federation.challenge import ChallengePool
     pool = ChallengePool(global_cap=3, per_ip_outstanding=99,
                          per_ip_rate=99)
     issued = [pool.issue('10.0.0.%d' % i) for i in range(5)]
@@ -78,8 +78,8 @@ def test_challenge_global_lru_evicts_oldest_not_reject_all():
 
 
 def test_hub_issue_challenge_passes_ip():
-    from modules.federation_ws_hub import HubRegistry
-    from modules.federation_queue import OfflineQueue
+    from modules.federation.ws_hub import HubRegistry
+    from modules.federation.queue import OfflineQueue
     import tempfile
     reg = HubRegistry(lambda mid: None, queue=OfflineQueue(
         os.path.join(tempfile.mkdtemp(), 'q.json')))
@@ -90,10 +90,10 @@ def test_hub_issue_challenge_passes_ip():
 
 
 def test_seen_nonces_capped(monkeypatch):
-    from modules import federation_client, federation_ws
-    from modules.federation_client import FederationClient
+    from modules.federation import client as federation_client, ws as federation_ws
+    from modules.federation.client import FederationClient
     monkeypatch.setattr(federation_client, 'SEEN_NONCE_CAP', 5)
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     client = FederationClient(
         'http://hub', 'm1', 'M1', report_provider=lambda scope: {},
         pinned_public=fc.b64u(federation_ws.hub_public()))
@@ -106,7 +106,7 @@ def test_seen_nonces_capped(monkeypatch):
 
 # ---------------------------------------------------------------- P2-1
 def test_transport_pull_and_ws_unified_call():
-    from modules import federation_transport as ft
+    from modules.federation import transport as ft
 
     def http(member, method, path, payload, timeout):
         return 200, {'via': 'http', 'path': path}
@@ -130,7 +130,7 @@ def test_transport_pull_and_ws_unified_call():
 
 
 def test_member_call_entrypoints_route_through_transport(monkeypatch):
-    from modules import federation_node_health, federation_transport
+    from modules.federation import node_health as federation_node_health, transport as federation_transport
     seen = []
     monkeypatch.setattr(federation_transport, 'member_call',
                         lambda *a, **k: seen.append(a) or (200, {}))
@@ -235,5 +235,5 @@ def test_registry_import_path_unified():
     for path in glob.glob(os.path.join(ROOT, 'modules', '*.py')):
         with open(path, encoding='utf-8') as fh:
             src = fh.read()
-        assert 'from modules.federation_ws import registry' not in src, path
+        assert 'from modules.federation.ws import registry' not in src, path
         assert 'federation_ws import OFFLINE_AFTER_SEC, registry' not in src

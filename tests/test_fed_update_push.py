@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 import config
-from modules import fed_update_push as push
+from modules.federation import update_push as push
 
 
 @pytest.fixture(autouse=True)
@@ -142,7 +142,7 @@ def test_status_view(monkeypatch):
 
 
 def test_hello_report_signed_and_compat():
-    from modules.federation_ws import hello_signed_bytes
+    from modules.federation.ws import hello_signed_bytes
     base = {'challenge': 'c', 'memberId': 'xmu', 'name': 'XMU', 'ts': 1,
             'scope': {}, 'protocol': 1}
     # 旧成员无 report: 签名材料不含 report, 新 Hub 验签兼容
@@ -185,8 +185,8 @@ def test_start_job_async_immediate_and_no_duplicate():
 def test_register_no_duplicate_on_connect_hook():
     """Gemini 回归 5: 多次 create_app/register 不重复挂 _repushOnOnline。"""
     from flask import Flask
-    from modules import fed_update
-    from modules.federation_ws_hub import registry
+    from modules.federation import update as fed_update
+    from modules.federation.ws_hub import registry
     reg = registry()
     before = reg.on_connect.count(fed_update._repushOnOnline)
     fed_update.register(Flask('t1'))

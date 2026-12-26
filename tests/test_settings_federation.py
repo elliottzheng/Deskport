@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import config
-from modules import fed_update, federation
+from modules.federation import update as fed_update, core as federation
 
 
 @pytest.fixture()
@@ -264,7 +264,7 @@ console.log(JSON.stringify({
 
 def test_update_all_requires_login(monkeypatch):
     from app import app
-    from modules import fed_update
+    from modules.federation import update as fed_update
     monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [])
     app.config.update(TESTING=True)
     with app.test_client() as c:
@@ -273,7 +273,7 @@ def test_update_all_requires_login(monkeypatch):
 
 def test_update_all_accepts_full_federation_token(cfgfile, monkeypatch):
     from app import app
-    from modules import fed_update
+    from modules.federation import update as fed_update
     config.setFederationToken('fed-token-123')
     monkeypatch.setattr(fed_update.federation, 'remotes', lambda: [])
     monkeypatch.setattr(fed_update, '_bundleBytes', lambda: ('', 'b-test', ''))

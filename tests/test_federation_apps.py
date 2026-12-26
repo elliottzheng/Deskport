@@ -8,7 +8,7 @@ import pytest
 
 import config
 import modules.external_proxy as externalProxy
-import modules.federation as federation
+from modules.federation import core as federation
 from app import create_app
 
 

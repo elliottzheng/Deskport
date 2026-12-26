@@ -13,7 +13,8 @@ import urllib.parse
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import federation_node_health, node_path, task_node
+from modules import node_path, task_node
+from modules.federation import node_health as federation_node_health
 
 log = logging.getLogger('federation-tasks')
 
@@ -203,14 +204,14 @@ def resolveFederationNode(name, timeout=federation_node_health.MEMBER_NODES_TIME
 def _memberCall(member, method, path, payload=None, timeout=20):
     """成员调用分发: 走 federation_transport 统一 call (P2-1);
     http_call 晚绑定模块级 _httpMemberCall, 保留既有打桩接缝。"""
-    from modules import federation_transport
+    from modules.federation import transport as federation_transport
     return federation_transport.member_call(
         member, method, path, payload, timeout,
         http_call=lambda *a: _httpMemberCall(*a))
 
 
 def _httpMemberCall(member, method, path, payload=None, timeout=20):
-    from modules import federation_transport
+    from modules.federation import transport as federation_transport
     return federation_transport.http_member_call(
         member, method, path, payload, timeout)
 

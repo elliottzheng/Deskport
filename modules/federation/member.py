@@ -54,7 +54,7 @@ def _exec_run(payload, actor):
 
 def _update_offer(payload, actor):
     from modules import update_notes
-    from modules.federation_ws import load_identity
+    from modules.federation.ws import load_identity
     hub = load_identity().get('hubBase') or ''
     return update_notes.receive_offer(payload or {}, hub)
 

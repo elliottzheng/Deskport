@@ -137,7 +137,7 @@ def test_interrupted_upload_runtime_error_leaves_no_part(tmp_path):
 
 
 def test_federated_upload_over_limit_leaves_no_part(client, tmp_path, monkeypatch):
-    from modules import federation_write
+    from modules.federation import write as federation_write
     monkeypatch.setattr(federation_write, 'roots', lambda: [str(tmp_path)])
     monkeypatch.setattr(federation_write, 'uploadLimitMB', lambda: 1)
     payload = b'x' * (1024 * 1024 + 1)

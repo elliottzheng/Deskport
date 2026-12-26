@@ -20,8 +20,8 @@ import urllib.request
 from flask import Blueprint
 
 import config
-from modules import (agent_busy, agent_node_health, federation_node_health,
-                     node_conn, task_engines, task_node, task_result)
+from modules import (agent_busy, agent_node_health, node_conn, task_engines, task_node, task_result)
+from modules.federation import node_health as federation_node_health
 from modules.agent_tunnel import tunnelPort, dropTunnelsFor
 
 blueprint = Blueprint('agent_nodes', __name__)
@@ -101,7 +101,7 @@ def _refreshHealthModels(rounds=8, interval=5):
         memberOk = 0
         for member in members:
             try:
-                from modules.federation_node_health import (
+                from modules.federation.node_health import (
                     fetchLocalHealth, fetchMemberNodes, memberAgentNodes)
                 from modules.tasks_federation import _memberCall
                 timeout = federation_node_health.MEMBER_NODES_TIMEOUT

@@ -6,7 +6,7 @@ import time
 import pytest
 
 import config
-from modules import federation_join
+from modules.federation import join as federation_join
 
 
 GOOD = {'code': 'deadbeef' * 4, 'id': 'win4710', 'name': 'i7-4710MQ',
@@ -225,7 +225,7 @@ def test_join_out_requires_local_token_and_valid_input(ownerClient, env,
 
 def test_join_ws_transport_registers_public_key_no_probe(anonClient, env):
     """WS 成员敲门: 不探测回连, 登记公钥+transport, 回 hubPublic 供钉扎。"""
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     writeInvite(env['state'])
     _seed, public = fc.generate_keypair()
     r = knock(anonClient, transport='ws', publicKey=fc.b64u(public),
@@ -250,8 +250,8 @@ def test_remove_member_kicks_ws_connection(env, monkeypatch):
     from flask import Flask
 
     from modules import agent_api
-    from modules.federation_ws import normalize_scope
-    from modules.federation_ws_hub import MemberConnection, registry
+    from modules.federation.ws import normalize_scope
+    from modules.federation.ws_hub import MemberConnection, registry
 
     monkeypatch.setattr(agent_api, 'requireAgentScope',
                         lambda scope=None: ({'name': 't'}, None))

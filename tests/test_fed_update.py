@@ -5,7 +5,7 @@ import hashlib, io, json, os, subprocess, sys, zipfile  # noqa: E401
 import pytest
 
 import config
-from modules import fed_update
+from modules.federation import update as fed_update
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

@@ -9,7 +9,8 @@ import zipfile
 import pytest
 
 import config
-from modules import fed_update, tasks_store, update_notes
+from modules import tasks_store, update_notes
+from modules.federation import update as fed_update
 from app import create_app
 
 SUMMARY = {'title': '测试更新批次', 'urgency': 'normal', 'restart': 'web-only',

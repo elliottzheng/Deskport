@@ -14,7 +14,7 @@ from flask import Flask, jsonify, request
 from werkzeug.serving import make_server
 
 import config
-from modules import federation
+from modules.federation import core as federation
 from app import create_app
 
 TOKEN = 'tok-upload'

@@ -4,7 +4,7 @@
 成员主动出站连 Hub `/api/federation/ws`，不需要入站可见性。
 鉴权：Hub 下发一次性 challenge（60 秒、用后即焚），成员 hello 全字段
 Ed25519 签名，Hub 用登记公钥验签；单位元/小阶公钥一律拒绝。
-challenge 池按 IP 限速（modules/federation_challenge.py：单 IP 未用
+challenge 池按 IP 限速（modules/federation/challenge.py：单 IP 未用
 ≤5、60 秒签发 ≤20，IP 取 client_ip 真实地址含受信任反代解析），
 全局上限 200 满时 LRU 淘汰最旧未用，不再单来源刷满拒所有人。
 成员侧已见 nonce 池上限 4096、超限 LRU 淘汰最旧（其帧 ts 早已出

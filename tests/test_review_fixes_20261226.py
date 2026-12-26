@@ -7,9 +7,9 @@ import sys
 import pytest
 
 import config
-from modules import federation_crypto as fc
-from modules.federation_client import FederationClient
-from modules.federation_ws import (load_identity, normalize_scope,
+from modules.federation import crypto as fc
+from modules.federation.client import FederationClient
+from modules.federation.ws import (load_identity, normalize_scope,
                                    sign_frame, verify_frame)
 
 
@@ -50,7 +50,7 @@ def test_p1_2_empty_base_ws_remote_kept(monkeypatch):
 
 
 def test_p0_4_p1_3_member_handlers():
-    from modules.federation_member import handlers
+    from modules.federation.member import handlers
     seen = {}
 
     class FakeApp:
@@ -97,7 +97,7 @@ def test_p1_8_cli_login_file_0600(tmp_path, monkeypatch):
 
 
 def test_p2_1_scope_intersect():
-    from modules.federation_ws_hub import intersect_scope
+    from modules.federation.ws_hub import intersect_scope
     old = normalize_scope({'capabilities': {'exec': 'read', 'terminal': True,
                                             'apps': ['a']},
                            'actors': {'lead:*': 'read'}})
@@ -131,14 +131,14 @@ def test_p2_6_posix_case_sensitive(monkeypatch):
 
 
 def test_p1_14_client_singleton(monkeypatch):
-    from modules import federation
+    from modules.federation import core as federation
     stopped = []
     class FakeClient:
         def __init__(self, *a, **k): pass
         def run_forever(self): pass
         def stop(self): stopped.append(True)
-    monkeypatch.setattr('modules.federation_client.FederationClient', FakeClient)
-    monkeypatch.setattr('modules.federation_ws.load_identity',
+    monkeypatch.setattr('modules.federation.client.FederationClient', FakeClient)
+    monkeypatch.setattr('modules.federation.ws.load_identity',
                         lambda: {'hubBase': 'http://h:1', 'memberId': 'm1'})
     federation._memberClient = None
     federation.start_member_client(force=True)
@@ -151,6 +151,6 @@ def test_p1_14_client_singleton(monkeypatch):
 
 
 def test_p1_9_ticket_member_required():
-    from modules.federation_ws import issue_direct_ticket
+    from modules.federation.ws import issue_direct_ticket
     with pytest.raises(ValueError):
         issue_direct_ticket('lead:1')

@@ -11,7 +11,7 @@ from flask import jsonify, request
 
 import config
 from modules import termcore, wsproto
-from modules import federation as federationModule
+from modules.federation import core as federationModule
 from modules.termcore import ConPTYBackend
 
 # 默认 pwsh 7 (用户指定); 没装则回落 Windows PowerShell 5.1。

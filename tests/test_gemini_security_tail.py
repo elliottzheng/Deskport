@@ -9,7 +9,7 @@ import zipfile
 import pytest
 
 import config as configMod
-from modules.federation_ws import direct_ticket_allows
+from modules.federation.ws import direct_ticket_allows
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

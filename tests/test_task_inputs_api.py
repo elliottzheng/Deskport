@@ -241,7 +241,7 @@ def test_fed_target_upload_and_cleanup(tmp_path):
 
 def test_fed_info_without_from_header_and_limit_takes_min(monkeypatch):
     """能力声明不带 X-Deskport-From（会撞成员端联邦白名单）；上限两端取小。"""
-    from modules import federation_write
+    from modules.federation import write as federation_write
     from modules.task_inputs_fed import FedTarget
 
     target = FedTarget({'id': 'win4710', 'name': 'win4710',

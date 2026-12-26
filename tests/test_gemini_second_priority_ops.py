@@ -143,7 +143,8 @@ def test_client_ip_trusted_proxy_chain(monkeypatch):
 
 def test_rate_limit_sites_share_client_ip():
     import auth
-    from modules import cli_login, federation_join
+    from modules import cli_login
+    from modules.federation import join as federation_join
     assert auth.clientIp is client_ip.clientIp
     assert cli_login.clientIp is client_ip.clientIp
     assert federation_join.clientIp is client_ip.clientIp

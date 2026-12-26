@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 import config
-from modules import federation
+from modules.federation import core as federation
 from app import create_app
 
 FED_TOKEN = 'fed-tok-0002'

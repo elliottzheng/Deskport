@@ -113,7 +113,7 @@ def _relay(agent, action, member, method, path, payload=None, readTimeout=None,
     timeout = (CONNECT_TIMEOUT, BASE_READ_TIMEOUT if readTimeout is None
                else BASE_READ_TIMEOUT + readTimeout)
     tokens = (member.get('token'), *secrets)
-    from modules.federation_transport import PullTransport
+    from modules.federation.transport import PullTransport
     try:
         status, body = PullTransport(_pullHttp).call(
             member, method, path, payload, timeout)
@@ -164,7 +164,7 @@ def _relayWs(agent, action, member, path, payload, node=''):
         body = {'error': 'WS 联邦成员暂不支持 %s' % path, 'code': 'ws_unsupported'}
         return jsonify(_memberContext(body, node, member, 502)), 502
     ftype, capability, need = route
-    from modules.federation_transport import WsTransport
+    from modules.federation.transport import WsTransport
     result = WsTransport().frame_call(
         member, ftype, payload or {}, 'agent-token:%s' % ((agent or {}).get('name') or (agent or {}).get('id') or 'unknown'),
         capability=capability, need=need, timeout=min(max(int((payload or {}).get('timeoutSec') or 120), 10), 3600)

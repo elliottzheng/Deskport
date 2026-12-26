@@ -4,7 +4,7 @@ import os
 
 import config
 from modules.agent_federation import findMember
-from modules.federation_ws import check_command, normalize_scope
+from modules.federation.ws import check_command, normalize_scope
 from modules.fsutil import decodeShellOut
 
 

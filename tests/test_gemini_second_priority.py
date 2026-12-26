@@ -11,11 +11,13 @@ from types import SimpleNamespace
 import pytest
 
 import config
-from modules import (fed_download, federation_node_health,
-                     federation_report, fleet, tasks_federation)
-from modules import federation_crypto as fc
-from modules.federation_client import FederationClient
-from modules.federation_ws import hello_signed_bytes, load_identity
+from modules import fleet, tasks_federation
+from modules.federation import (download as fed_download,
+                                node_health as federation_node_health,
+                                report as federation_report)
+from modules.federation import crypto as fc
+from modules.federation.client import FederationClient
+from modules.federation.ws import hello_signed_bytes, load_identity
 
 SUMMARY = {'build': 'b-ws-9', 'host': 'xmu-pc', 'runningTasks': 2,
            'disk': {'freeBytes': 10, 'totalBytes': 100},
@@ -53,8 +55,8 @@ def test_hello_carries_summary_nodes_signed_and_hub_caches(tmp_path,
     assert not fc.verify(public, hello_signed_bytes(payload), sig)
     payload['report']['summary']['build'] = 'b-ws-9'
 
-    from modules.federation_ws import HubRegistry
-    from modules.federation_queue import OfflineQueue
+    from modules.federation.ws import HubRegistry
+    from modules.federation.queue import OfflineQueue
     queue = OfflineQueue(str(tmp_path / 'q.json'))
     reg = HubRegistry(lambda mid: public if mid == 'm1' else None,
                       queue=queue)
@@ -144,7 +146,7 @@ def test_member_call_ws_uses_cache_then_channel_never_http(monkeypatch):
             calls.append((mid, ftype, payload, need, timeout))
             return {'status': 200, 'body': {'ok': True, 'models': ['m1']}}
 
-    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: Reg())
+    monkeypatch.setattr('modules.federation.ws_hub.registry', lambda: Reg())
 
     def boom(*a, **k):
         raise AssertionError('WS 成员不应走 HTTP')
@@ -259,7 +261,7 @@ def test_download_token_grace_uses_expiry_and_member_binding(tmp_path):
 
 def test_bundle_download_endpoint_allows_short_retry(tmp_path):
     from flask import Flask
-    from modules import fed_update
+    from modules.federation import update as fed_update
     bundle = tmp_path / 'bundle.zip'
     bundle.write_bytes(b'zip-bytes')
     app = Flask(__name__)

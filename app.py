@@ -66,9 +66,9 @@ from modules import workitem_api as workitemApiModule  # noqa: E402  路由注�
 from modules import task_result_mcp as taskResultMcpModule  # noqa: E402  路由注册（submit_result MCP，批 G1）
 from modules import worklines_api as worklinesModule  # noqa: E402  路由注册
 from modules import external_proxy as externalProxyModule  # noqa: E402
-from modules import federation as federationModule  # noqa: E402
+from modules.federation import core as federationModule  # noqa: E402
 from modules import files_federation as filesFederationModule  # noqa: E402
-from modules import fed_update as fedUpdateModule  # noqa: E402  联邦更新分发
+from modules.federation import update as fedUpdateModule  # noqa: E402  联邦更新分发
 from modules import fleet as fleetModule  # noqa: E402  机群观测
 from modules import files_relay as filesRelayModule  # noqa: E402  发送到联邦
 

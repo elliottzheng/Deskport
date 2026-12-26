@@ -12,10 +12,10 @@ import threading
 import time
 
 import config
-from modules import fed_update, federation
-from modules import federation_crypto as fc
-from modules.federation_client import FederationClient
-from modules.federation_ws import (HubRegistry, hello_signed_bytes,
+from modules.federation import update as fed_update, core as federation
+from modules.federation import crypto as fc
+from modules.federation.client import FederationClient
+from modules.federation.ws import (HubRegistry, hello_signed_bytes,
                                    load_identity, sign_frame)
 from modules.tasks_federation import FederationTaskClient
 
@@ -196,11 +196,11 @@ def test_hub_status_ws_member_online_and_offline(monkeypatch, tmp_path):
 
     seed, _ = fc.generate_keypair()
     import os, tempfile
-    from modules.federation_queue import OfflineQueue
+    from modules.federation.queue import OfflineQueue
     reg = HubRegistry(lambda mid: fc.public_from_seed(seed),
                       queue=OfflineQueue(os.path.join(
                           tempfile.mkdtemp(), 'q.json')))
-    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: reg)
+    monkeypatch.setattr('modules.federation.ws_hub.registry', lambda: reg)
     payload = {'memberId': 'nat1', 'name': 'NAT',
                'challenge': reg.issue_challenge(), 'ts': int(time.time()),
                'scope': {'capabilities': {'update': True}},
@@ -250,7 +250,7 @@ def test_push_remote_ws_error_codes_and_concurrency(tmp_path, monkeypatch):
             seen.append(ftype)
             return next(results)
 
-    monkeypatch.setattr('modules.federation_ws_hub.registry', lambda: Reg())
+    monkeypatch.setattr('modules.federation.ws_hub.registry', lambda: Reg())
     codes = [fed_update._pushRemoteWs(remote, str(bundle), 'b1', 'sha', {})[1]
              for _ in range(4)]
     assert codes == [502, 502, 502, 202]
@@ -293,7 +293,7 @@ def test_ws_upstream_https_slice_and_ws_transport(monkeypatch):
 def _registry_with_member():
     seed, _ = fc.generate_keypair()
     import os, tempfile
-    from modules.federation_queue import OfflineQueue
+    from modules.federation.queue import OfflineQueue
     reg = HubRegistry(lambda mid: fc.public_from_seed(seed)
                       if mid == 'm1' else None,
                       queue=OfflineQueue(os.path.join(

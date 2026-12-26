@@ -78,7 +78,7 @@ for module in BLUEPRINT_MODULES:
 | `modules/share_core.py` | 无路由 | 分享交付内核：字段规则、三个去处、执行点/任务列表；`agent_share` 与 `share_web` 共用 |
 | `modules/agent_nodes.py` | `blueprint`（当前无路由） | 远端节点 HTTP 客户端、执行点分派注册（local/agent/federation）、节点模型/健康探测；端点本身挂在 `agent_api` 与 `tasks_federation` |
 | `modules/tasks_federation.py` | `blueprint` | `/api/tasks/nodes*`（执行点呈现、探测、健康） |
-| `modules/federation.py` | 无路由 | `bindApp(app)` 交给刷新线程做成员广播与导航注入 |
+| `modules/federation/core.py` | 无路由 | `bindApp(app)` 交给刷新线程做成员广播与导航注入 |
 | `modules/external_proxy.py` | `register(app, apps)` | 手工调用：挂反代前缀，`prefix` 与已有路由重合直接抛错拒绝装配 |
 | `modules/ssh.py` | `register(app, sock, sessionRoutes)` | 注册 `Sock` 的 WS；app 恒传 `sessionRoutes=False`（一律代理到 sshd，不退化） |
 | `modules/terminal.py` | `register(app, sock, sessionRoutes)` | 同上，本机终端（同样恒代理到 sessiond） |
@@ -113,7 +113,7 @@ for module in BLUEPRINT_MODULES:
 
 ## 联邦传输与 CLI 正本（2026-12-26 Gemini 第三批）
 
-联邦成员两种传输统一在 `modules/federation_transport.py`：
+联邦成员两种传输统一在 `modules/federation/transport.py`：
 `FederationTransport.call(member, method, path, payload, timeout) ->
 (status, body)`（REST 语义）与 `frame_call(...)`（WS 原生指令
 exec.run/task.create 等）。`PullTransport` 直打成员 base（HTTP），
@@ -121,18 +121,19 @@ exec.run/task.create 等）。`PullTransport` 直打成员 base（HTTP），
 调用方不再各自判 transport：`tasks_federation._memberCall`、
 `federation_node_health.memberCall`、`agent_federation._relay/_relayWs`
 全部改走它（http_call/registry 可注入，保留既有打桩接缝）。
-hello challenge 池在 `modules/federation_challenge.py`（按 IP 限速
+hello challenge 池在 `modules/federation/challenge.py`（按 IP 限速
 + 全局 LRU 淘汰），成员侧 nonce 池封顶 4096。会话 HMAC 评估不做，
 理由见 [federation-ws-cli.md](federation-ws-cli.md)。
 
-`modules/` 子包拆分（federation/*）本轮只做最小可行：新增
-federation_transport / federation_challenge 两个平铺模块承接新抽象，
-不搬既有文件。剩余：把 federation_*.py / fed_update*.py 迁入子包需
-改约 50 处 import 与结构门禁的 FEATURES 扫描（当前只扫 modules/ 顶层，
-子包会逃逸行数预算与横向 import 检查）——须先扩门禁到子包再搬，
-否则是拿门禁覆盖换目录好看，暂缓并在此登记。
-前端 `fleet.js` 尚未纳入 `tests/js/` 原生单测（仅 Python 抽测
-`canBrowseFiles`），与子包拆分同列下一迭代登记项。
+`modules/federation/` 子包拆分已完成（2026-12-26 下一迭代）：
+原 federation.py→core、federation_*→同名短名、fed_update*→update*、
+fed_download→download，全部 import 改走 `modules.federation.*`
+（不留旧平铺垫片，避免模块身份分裂）。前置条件已先行落地：
+check_structure/check_coupling 递归扫描子包（预算/横向 import/
+私有接缝/pyflakes/import 环/锁纪律均覆盖子包，同子包内部接缝
+放行），自检在 tests/test_structure_gates.py。
+前端 `fleet.js` 已纳入 `tests/js/fleet.test.mjs` 原生单测
+（纯函数抽出、浏览器行为不变）。
 
 CLI 正本是 `sdk/deskport_cli.py`（`deskport` 命令，分发拆在
 `sdk/deskport_cli_commands.py`）；`.agents/skills/deskport/deskport.py`

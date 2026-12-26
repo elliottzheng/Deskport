@@ -139,8 +139,8 @@ def revokeAgentTokens(tid):
                                  '门外）；请先新建一条全权令牌再删这条'}), 400
     config.setAgentTokens([t for t in tokens if t is not hit])
     try:  # 联邦吊销链 (P1-6): 记录 actor、清离线队列、广播成员
-        from modules.federation_ws import hub_revocations
-        from modules.federation_ws_hub import registry
+        from modules.federation.ws import hub_revocations
+        from modules.federation.ws_hub import registry
         actor = 'agent-token:%s' % (hit.get('name') or hit.get('id') or '')
         hub_revocations().revoke(actor=actor)
         reg = registry()

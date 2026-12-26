@@ -203,7 +203,7 @@ def report_of(conn):
 def cached_nodes(member_id, now=None):
     """WS 成员缓存的执行点列表; 未连接/离线/上报陈旧/旧成员未上报
     返回 None, 调用方回落 WS 通道 task.call 现查。"""
-    from modules.federation_ws_hub import registry
+    from modules.federation.ws_hub import registry
     conn = registry().connections.get(member_id)
     if conn is None or getattr(conn, 'closed', False):
         return None

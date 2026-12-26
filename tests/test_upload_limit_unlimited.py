@@ -5,7 +5,7 @@
 缺省亦为 0 不限制（2026-12-26 Zheng: 不要限制文件大小），另一端为 0 时以非零端为准，两端都 0 才不限。
 """
 import config
-from modules import federation_write as fw
+from modules.federation import write as fw
 
 
 def test_upload_limit_0_means_unlimited(monkeypatch):

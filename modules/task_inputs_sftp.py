@@ -13,7 +13,8 @@ import posixpath
 import re
 import stat as statMod
 
-from modules import federation_write, fsutil, node_path
+from modules import fsutil, node_path
+from modules.federation import write as federation_write
 from modules import ssh_hosts as hosts
 from modules.ssh_sftp_base import _openSftp
 from modules.task_inputs_base import DeliverError

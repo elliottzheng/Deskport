@@ -16,9 +16,9 @@ import pytest
 from werkzeug.serving import make_server
 
 import config
-from modules import federation_crypto as fc
-from modules import federation_client, federation_ws, federation_ws_hub
-from modules.federation_client import FederationClient
+from modules.federation import crypto as fc
+from modules.federation import client as federation_client, ws as federation_ws, ws_hub as federation_ws_hub
+from modules.federation.client import FederationClient
 
 SCOPE = {'capabilities': {'tasks': 'write', 'exec': 'write'}}
 

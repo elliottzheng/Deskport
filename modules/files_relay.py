@@ -32,7 +32,8 @@ import requests
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import federation, fsutil
+from modules import fsutil
+from modules.federation import core as federation
 
 log = logging.getLogger('files-relay')
 

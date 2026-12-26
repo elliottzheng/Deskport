@@ -11,8 +11,8 @@ import requests
 from flask import Blueprint, jsonify, request
 
 import config
-from modules import agent_node_deploy, device_auth, events, federation, federation_write, sensitive_values, ssh_hosts
-
+from modules import agent_node_deploy, device_auth, events, sensitive_values, ssh_hosts
+from modules.federation import core as federation, write as federation_write
 blueprint = Blueprint('settings', __name__)
 agent_node_deploy.register(blueprint)
 

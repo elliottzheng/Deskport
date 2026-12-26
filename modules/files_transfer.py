@@ -11,7 +11,8 @@ import requests
 import urllib3
 from flask import jsonify, request
 
-from modules import federation_write, fsutil
+from modules import fsutil
+from modules.federation import write as federation_write
 from modules.files_base import blueprint
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)

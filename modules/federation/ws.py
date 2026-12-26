@@ -13,7 +13,8 @@ import threading
 import time
 
 import config
-from modules import events, federation_crypto as fc
+from modules import events
+from modules.federation import crypto as fc
 
 PROTOCOL_VERSION = 1
 HEARTBEAT_SEC = 20
@@ -372,6 +373,6 @@ def __getattr__(name):
     # Hub 面拆到 federation_ws_hub, 这里转发保持旧 import 路径
     if name in ('HubRegistry', 'MemberConnection', 'registry', 'ws_status',
                 'register'):
-        from modules import federation_ws_hub
+        from modules.federation import ws_hub as federation_ws_hub
         return getattr(federation_ws_hub, name)
     raise AttributeError(name)

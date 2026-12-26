@@ -122,8 +122,8 @@ def _ticketGuard(ticket):
     effectiveTier=min(票据档,actor档); read 只读, write/full 可 exec/task。"""
     from flask import jsonify
     try:
-        from modules.federation_client import FederationClient  # noqa
-        from modules.federation_ws import (RevocationStore, load_identity,
+        from modules.federation.client import FederationClient  # noqa
+        from modules.federation.ws import (RevocationStore, load_identity,
                                            normalize_scope,
                                            verify_direct_ticket)
         ident = load_identity()

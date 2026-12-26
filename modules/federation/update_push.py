@@ -267,7 +267,7 @@ def statusView(remotes, memberInfo=None):
 def agentUpdateStatus():
     """全权主管查推送状态 (目标/当前 build、状态、失败原因、时间)。"""
     from modules.agent_api import requireAgentScope
-    from modules import fed_update, federation
+    from modules.federation import update as fed_update, core as federation
     agent, err = requireAgentScope()
     if agent is None:
         return err

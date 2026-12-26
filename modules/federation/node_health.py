@@ -12,7 +12,7 @@ MEMBER_NODES_TIMEOUT = 4
 def memberCall(member, method, path, payload=None, timeout=20,
                http_call=None):
     """唯一分发口: 实际传输走 federation_transport (P2-1)。"""
-    from modules import federation_transport
+    from modules.federation import transport as federation_transport
     return federation_transport.member_call(
         member, method, path, payload, timeout, http_call=http_call)
 

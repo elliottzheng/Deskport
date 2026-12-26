@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-from modules import federation_crypto as fc
-from modules.federation_client import FederationClient
-from modules.federation_ws import (HubRegistry, RevocationStore,
+from modules.federation import crypto as fc
+from modules.federation.client import FederationClient
+from modules.federation.ws import (HubRegistry, RevocationStore,
                                    hello_signed_bytes,
                                    check_command, normalize_scope,
                                    verify_direct_ticket)
@@ -50,7 +50,7 @@ def test_actor_deny_and_downgrade():
 
 def _registry(member_seed):
     import os, tempfile
-    from modules.federation_queue import OfflineQueue
+    from modules.federation.queue import OfflineQueue
     public = fc.public_from_seed(member_seed)
     queue = OfflineQueue(os.path.join(tempfile.mkdtemp(), 'q.json'))
     return HubRegistry(lambda mid: public if mid == 'm1' else None,
@@ -107,7 +107,7 @@ def test_hub_call_dispatch_and_offline_queue():
 
 
 def test_member_client_rechecks_scope():
-    from modules.federation_ws import sign_frame, load_identity
+    from modules.federation.ws import sign_frame, load_identity
     client = FederationClient('http://hub:6789', 'm1', 'M1',
                               handlers={'exec.run': lambda p, a: {'out': 'ok'}},
                               pinned_public=load_identity()['public'])
@@ -127,7 +127,7 @@ def test_member_client_rechecks_scope():
 def test_member_client_task_call_method_tier():
     """task.call 按 method 分档 (Gemini P0-1): GET=read, POST=write,
     能力声明与 actor 档两维都按此复核。"""
-    from modules.federation_ws import sign_frame, load_identity
+    from modules.federation.ws import sign_frame, load_identity
     pinned = load_identity()['public']
     handler = {'task.call': lambda p, a: {'status': 200}}
 
@@ -192,8 +192,8 @@ def test_hello_replay_and_scope_tamper_rejected():
 
 
 def test_p1_ticket_member_binding_and_tier_cap():
-    from modules import federation_crypto as fc
-    from modules.federation_ws import (RevocationStore, issue_direct_ticket,
+    from modules.federation import crypto as fc
+    from modules.federation.ws import (RevocationStore, issue_direct_ticket,
                                        verify_direct_ticket, hub_public,
                                        normalize_scope)
     scope = normalize_scope({'capabilities': {'tasks': 'write'},
@@ -210,7 +210,7 @@ def test_p1_ticket_member_binding_and_tier_cap():
 
 
 def test_p1_malformed_ticket_claims_no_exception():
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     seed, public = fc.generate_keypair()
     for bad in ('x', 'a.b.c', '', None, 123):
         assert fc.verify_ticket(public, bad) is None
@@ -223,7 +223,7 @@ def test_p1_malformed_ticket_claims_no_exception():
 
 
 def test_p1_identity_point_public_key_rejected():
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     # 单位元公钥 (0,1) 编码: y=1 -> 01 00...; 伪造签名须被拒
     identity_public = bytes([1]) + bytes(31)
     assert fc.verify(identity_public, b'msg', bytes(64)) is False
@@ -231,7 +231,7 @@ def test_p1_identity_point_public_key_rejected():
 
 def test_p0_identity_public_forgery_rejected():
     """审计 P0 实证: R=r*B, S=r 对单位元公钥的伪造签名必须被拒。"""
-    from modules import federation_crypto as fc
+    from modules.federation import crypto as fc
     identity_public = bytes([1]) + bytes(31)
     r = 12345
     R = fc._encodepoint(fc._scalarmult(fc._B, r))

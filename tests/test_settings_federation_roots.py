@@ -6,7 +6,7 @@ import os
 import pytest
 
 import config
-from modules import federation_write as fw
+from modules.federation import write as fw
 
 
 @pytest.fixture(autouse=True)

@@ -30,7 +30,8 @@ import requests
 from flask import jsonify, request
 
 import config
-from modules import events, federation_crypto as fc, federation_ws
+from modules import events
+from modules.federation import crypto as fc, ws as federation_ws
 from modules.client_ip import clientIp
 
 INVITE_TTL_SEC = 30 * 60
@@ -297,12 +298,12 @@ def joinOut():
         return jsonify({'error': '敲门失败（hub 不可达）: %s' % exc}), 502
     ok = resp.status_code < 300 and bool(body.get('ok'))
     if ok and body.get('hubPublic'):
-        from modules.federation_client import pin_hub_public
+        from modules.federation.client import pin_hub_public
         pin_hub_public(body['hubPublic'], mid)
         ident = federation_ws.load_identity()
         ident.update({'hubBase': hub, 'memberName': name, 'memberId': mid})
         federation_ws.save_identity(ident)
-        from modules.federation import start_member_client
+        from modules.federation.core import start_member_client
         start_member_client(force=True)   # 加入后立即连 Hub, 不等重启
     events.log('federation.join', name or mid, 'ok' if ok else str(resp.status_code),
                '敲门 %s → %s' % (hub, body.get('base') or body.get('error') or ''),
@@ -342,7 +343,7 @@ def _agentRemoveMember():
     config.setRemotes(kept)
     # 删登记必须同时踢 WS 连接: 否则已删成员的活连接还能收指令/上报,
     # 且 ws_status 仍显示在线 (重连 hello 会因登记已删被拒)。
-    from modules.federation_ws_hub import registry
+    from modules.federation.ws_hub import registry
     kicked = [mid for mid in removed if registry().disconnect(mid)]
     if removed:
         events.log('federation.remove-member', ','.join(removed), 'ok',

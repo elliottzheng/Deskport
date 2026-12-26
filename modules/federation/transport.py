@@ -71,7 +71,7 @@ class WsTransport(FederationTransport):
     def _reg(self):
         if self._registry is not None:
             return self._registry
-        from modules.federation_ws_hub import registry
+        from modules.federation.ws_hub import registry
         return registry()
 
     def frame_call(self, member, frame_type, payload, actor,
@@ -85,7 +85,7 @@ class WsTransport(FederationTransport):
     def call(self, member, method, path, payload=None, timeout=20):
         if str(method).upper() == 'GET' \
                 and path.split('?')[0] == '/api/tasks/nodes':
-            from modules import federation_report
+            from modules.federation import report as federation_report
             nodes = federation_report.cached_nodes(member['id'])
             if nodes is not None:
                 return 200, {'nodes': nodes}

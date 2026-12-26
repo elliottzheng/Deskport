@@ -164,7 +164,7 @@ curl -s -b cookie.txt -H 'Content-Type: application/json' \
 `writeRootsConfigured`（本列表是否非空）与 `maxUploadMB` 一起声明给中枢，
 用于转发前预检。
 
-校验规则（`modules/federation_write.py`）：
+校验规则（`modules/federation/write.py`）：
 
 1. 空数组 = 带 `X-Deskport-From` 的联邦转发写一律 403，不是"不校验"；
 2. 先剥 `\\?\` / `\\?\UNC\` 长路径前缀；本地路径再 `realpath`（解析软链与 `..`）；

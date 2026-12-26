@@ -8,7 +8,7 @@ import hashlib
 
 import pytest
 
-from modules import federation_write
+from modules.federation import write as federation_write
 
 
 @pytest.fixture()

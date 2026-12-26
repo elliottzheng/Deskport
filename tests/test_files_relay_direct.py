@@ -158,7 +158,7 @@ def test_visible_dest_pulls_direct_bytes_bypass_hub(peers, monkeypatch):
     DestStub.FETCHED = None
     DestStub.UPLOADED = False
     SourceStub.DOWNLOADS = []
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
     monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
@@ -185,7 +185,7 @@ def test_visible_dest_pulls_direct_bytes_bypass_hub(peers, monkeypatch):
 
 def test_invisible_or_old_dest_relays_through_hub(peers, monkeypatch):
     srcBase, destBase = peers
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
     monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
@@ -222,7 +222,7 @@ def test_invisible_or_old_dest_relays_through_hub(peers, monkeypatch):
 def test_direct_failure_propagates_and_never_relabels(peers, monkeypatch):
     """dest 说看得见但拉取半路失败：报错原文带回，绝不改走 hub 中转。"""
     srcBase, destBase = peers
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
     monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
@@ -246,7 +246,7 @@ def test_direct_failure_propagates_and_never_relabels(peers, monkeypatch):
 def test_local_to_member_push_succeeds(peers, monkeypatch, tmp_path):
     """回归锁：本机→成员曾因 target 未赋值 500（传输完成却报失败）。"""
     srcBase, destBase = peers
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
     monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
@@ -272,7 +272,7 @@ def test_relay_dest_folder_picker_browses_dest_machine(peers, monkeypatch):
     """A3「发送到…」目标文件夹可选：对话框对目标机器 browse 目录走同一
     联邦转发 — 成员令牌带上、machine 参数剥掉、folder/drive 条目可选。"""
     srcBase, destBase = peers
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: _entries(srcBase, destBase))
     monkeypatch.setattr(config, 'getBrandName', lambda: '中枢A')
@@ -295,7 +295,7 @@ def test_relay_dest_folder_picker_browses_dest_machine(peers, monkeypatch):
 def test_summary_reports_visible_peers_without_token(monkeypatch):
     """成员摘要带 visiblePeers（id/名字/base），绝不含令牌。"""
     from modules import fleet
-    from modules import federation
+    from modules.federation import core as federation
     monkeypatch.setattr(federation, '_ensureThread', lambda force=False: None)
     monkeypatch.setattr(config, 'getRemotes', lambda: [
         {'id': 'src', 'name': '源机', 'base': 'http://10.0.0.9:6789/',

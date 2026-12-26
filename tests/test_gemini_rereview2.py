@@ -13,12 +13,13 @@ import pytest
 from flask import Flask
 
 import config
-from modules import (fed_update, fed_update_board, fed_update_push as push,
-                     federation)
-from modules.federation_queue import OfflineQueue
-from modules.federation_ws import direct_ticket_allows
-from modules import federation_ws_hub
-from modules.federation_ws_hub import HubRegistry, MemberConnection
+from modules.federation import (core as federation, update as fed_update,
+                                update_board as fed_update_board,
+                                update_push as push)
+from modules.federation.queue import OfflineQueue
+from modules.federation.ws import direct_ticket_allows
+from modules.federation import ws_hub as federation_ws_hub
+from modules.federation.ws_hub import HubRegistry, MemberConnection
 
 
 @pytest.fixture(autouse=True)

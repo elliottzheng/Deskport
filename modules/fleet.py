@@ -24,7 +24,8 @@ from flask import Blueprint, jsonify
 
 import config
 import modules.meta as meta
-from modules import events, federation, internal_api, tasks_store
+from modules import events, internal_api, tasks_store
+from modules.federation import core as federation
 
 _log = logging.getLogger('fleet')
 blueprint = Blueprint('fleet', __name__)
@@ -126,7 +127,7 @@ def _probe(remote):
 
 
 def _wsStatus():
-    from modules.federation_ws_hub import ws_status
+    from modules.federation.ws_hub import ws_status
     return {str(x.get('id') or ''): x for x in (ws_status() or [])}
 
 

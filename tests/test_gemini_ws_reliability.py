@@ -5,11 +5,11 @@ import threading
 import time
 
 import config
-from modules import federation_crypto as fc
-from modules import fed_update_push as push
-from modules.federation_client import FederationClient
-from modules.federation_queue import OfflineQueue
-from modules.federation_ws import (HubRegistry, hello_signed_bytes,
+from modules.federation import crypto as fc
+from modules.federation import update_push as push
+from modules.federation.client import FederationClient
+from modules.federation.queue import OfflineQueue
+from modules.federation.ws import (HubRegistry, hello_signed_bytes,
                                    load_identity, sign_frame)
 
 

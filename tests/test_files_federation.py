@@ -15,7 +15,7 @@ import pytest
 
 import config
 from modules import events as eventsModule
-from modules import federation
+from modules.federation import core as federation
 from app import create_app
 
 DOWNLOAD_BYTES = bytes(range(256)) * 8192   # 2MB 固定图案, 验证流式完整

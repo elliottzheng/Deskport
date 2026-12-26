@@ -40,8 +40,8 @@ from flask import Response, jsonify, request
 
 import config
 from modules import capability, events
-from modules import federation
-from modules import federation_write
+from modules.federation import core as federation
+from modules.federation import write as federation_write
 from modules.external_proxy import RESPONSE_DROP, _dropHopHeaders  # noqa: PLC2701 同包复用转发件
 
 _log = logging.getLogger('files-federation')

@@ -7,10 +7,11 @@ import threading
 import time
 
 import config
-from modules import events, federation_crypto as fc, federation_report
-from modules.federation_challenge import ChallengePool
-from modules.federation_queue import OfflineQueue
-from modules.federation_ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
+from modules import events
+from modules.federation import crypto as fc, report as federation_report
+from modules.federation.challenge import ChallengePool
+from modules.federation.queue import OfflineQueue
+from modules.federation.ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
                                    issue_direct_ticket,
                                    PROTOCOL_VERSION,
                                    QUEUE_TTL_SEC, check_command,

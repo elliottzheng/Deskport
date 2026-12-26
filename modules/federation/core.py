@@ -22,7 +22,7 @@ import requests
 
 import config
 from modules import external_proxy as externalProxy
-from modules import federation_join, federation_ws
+from modules.federation import join as federation_join, ws as federation_ws
 
 _log = logging.getLogger('federation')
 
@@ -290,13 +290,13 @@ def start_member_client(force=False):
             _memberClientThread.join(timeout=5)
         _memberClient = None
     try:
-        from modules.federation_client import FederationClient
-        from modules.federation_ws import load_identity
+        from modules.federation.client import FederationClient
+        from modules.federation.ws import load_identity
         ident = load_identity()
         hub_base, member_id = ident.get('hubBase'), ident.get('memberId')
         if not hub_base or not member_id:
             return
-        from modules.federation_member import handlers
+        from modules.federation.member import handlers
         client = FederationClient(hub_base, member_id,
                                   ident.get('memberName') or member_id,
                                   scope=ident.get('scope'),

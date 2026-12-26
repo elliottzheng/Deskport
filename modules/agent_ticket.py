@@ -17,7 +17,7 @@ def ticketAgent(scope):
     tier = getattr(g, 'directTicketTier', '')
     if not tier:
         return None, None
-    from modules.federation_ws import direct_ticket_allows
+    from modules.federation.ws import direct_ticket_allows
     ok, why, need = direct_ticket_allows(
         tier, request.method, request.path, scope)
     if not ok:
