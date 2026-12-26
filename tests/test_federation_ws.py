@@ -115,6 +115,37 @@ def test_member_client_rechecks_scope():
     assert unknown['payload']['code'] == 'unsupported'
 
 
+def test_member_client_task_call_method_tier():
+    """task.call 按 method 分档 (Gemini P0-1): GET=read, POST=write,
+    能力声明与 actor 档两维都按此复核。"""
+    from modules.federation_ws import sign_frame, load_identity
+    pinned = load_identity()['public']
+    handler = {'task.call': lambda p, a: {'status': 200}}
+
+    def call(client, method, actor):
+        return client.handle_frame(sign_frame({
+            'type': 'task.call', 'actor': actor,
+            'payload': {'method': method, 'path': '/api/tasks/t1'}}))
+
+    # 能力只共享 read: 全权 actor 也只能 GET
+    ro_cap = FederationClient(
+        'http://hub:6789', 'm1', 'M1', handlers=handler,
+        scope=normalize_scope({'capabilities': {'tasks': 'read'}}),
+        pinned_public=pinned)
+    assert call(ro_cap, 'GET', 'hub-owner')['payload'] == {'status': 200}
+    assert call(ro_cap, 'POST', 'hub-owner')['payload']['code'] == 403
+    # 能力 write 但 actor 只读档: GET 放行, POST 拒; write actor 全放行
+    client = FederationClient(
+        'http://hub:6789', 'm1', 'M1', handlers=handler,
+        scope=normalize_scope({'capabilities': {'tasks': 'write'},
+                               'actors': {'lead:ro': 'read',
+                                          'lead:rw': 'write'}}),
+        pinned_public=pinned)
+    assert call(client, 'GET', 'lead:ro')['payload'] == {'status': 200}
+    assert call(client, 'POST', 'lead:ro')['payload']['code'] == 403
+    assert call(client, 'POST', 'lead:rw')['payload'] == {'status': 200}
+
+
 def test_direct_ticket_revocation_and_cap():
     hub_seed, hub_public = fc.generate_keypair()
     ticket, claims = fc.issue_ticket(

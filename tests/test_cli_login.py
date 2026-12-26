@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 """CLI 登录链接: 发起->主人确认->轮询换 token 用后即焚。"""
+import json
+import os
+
 import pytest
 
 import config
@@ -8,6 +11,7 @@ from modules import cli_login
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    cli_login._resetForTests()          # start 按 IP 限速计数跨用例隔离
     state = str(tmp_path / 'state')
     monkeypatch.setattr(config, 'stateDir', lambda: state)
     monkeypatch.setattr(config, 'statePath', lambda f: state + '/' + f)
@@ -44,3 +48,38 @@ def test_cli_login_flow(env):
     # 用后即焚
     assert client.post('/api/agent/cli/login/poll',
                        json={'code': code}).status_code == 404
+
+
+def _start(client, ip):
+    return client.post('/api/agent/cli/login/start', json={'name': 'cli'},
+                       environ_base={'REMOTE_ADDR': ip})
+
+
+def test_cli_login_start_rate_limited_per_ip(env, monkeypatch):
+    """无鉴权 start 按 IP 限速 (Gemini P0-2): 同 IP 超限 429, 他 IP 不受累。"""
+    client, _ = env
+    monkeypatch.setattr(cli_login, 'START_MAX_PER_IP', 3)
+    monkeypatch.setattr(cli_login, 'START_MAX_PENDING_PER_IP', 99)
+    for _ in range(3):
+        assert _start(client, '10.0.0.1').status_code == 200
+    assert _start(client, '10.0.0.1').status_code == 429
+    assert _start(client, '10.0.0.2').status_code == 200
+
+
+def test_cli_login_start_pending_cap_per_ip(env, monkeypatch):
+    """单 IP 待确认上限: 防刷满全局槽位 DoS 他人登录。"""
+    client, _ = env
+    monkeypatch.setattr(cli_login, 'START_MAX_PER_IP', 99)
+    monkeypatch.setattr(cli_login, 'START_MAX_PENDING_PER_IP', 2)
+    assert _start(client, '10.0.0.3').status_code == 200
+    assert _start(client, '10.0.0.3').status_code == 200
+    assert _start(client, '10.0.0.3').status_code == 429
+    assert _start(client, '10.0.0.4').status_code == 200
+
+
+def test_cli_login_save_without_fchmod(env, monkeypatch):
+    """Windows 无 os.fchmod (Gemini P0-2): _save 平台守卫后照常落盘。"""
+    monkeypatch.delattr(os, 'fchmod', raising=False)
+    cli_login._save({'probe': {'status': 'pending'}})
+    with open(cli_login._path(), encoding='utf-8') as f:
+        assert json.load(f)['probe']['status'] == 'pending'

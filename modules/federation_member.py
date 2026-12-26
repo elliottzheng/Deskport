@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """联邦 WS 成员侧指令 handler: Hub 经 WS 下发的 task.create / exec.run
 在本机执行。scope 复核在 federation_client.handle_frame 已做, 这里只执行。"""
+import posixpath
 import subprocess
+from urllib.parse import unquote
 
+import auth
 from modules import events
 from modules.fsutil import decodeShellOut
 
@@ -56,25 +59,69 @@ def _update_offer(payload, actor):
     return update_notes.receive_offer(payload or {}, hub)
 
 
+def _normalize_task_path(raw):
+    """task.call 路径白名单 (Gemini P0-1): 只放行规范化后仍在
+    /api/tasks[/...] 内的路径, 其余一律 None (调用方回 400)。
+
+    拒: 非字符串/超长、反斜杠、控制字符与空格、# 片段、空段 (// 与
+    尾斜杠)、. / .. 段 (含 %2e%2e、双重编码 %252e 等解码后现形)、
+    编码斜杠 %2f 造新段、/api/tasksfoo 这类前缀冒充。query 原样保留
+    (同样过反斜杠/控制字符检查)。"""
+    if not isinstance(raw, str) or not raw or len(raw) > 2048:
+        return None
+    if '\\' in raw or '#' in raw or ' ' in raw or any(
+            ord(c) < 0x20 or ord(c) == 0x7f for c in raw):
+        return None
+    path, sep, query = raw.partition('?')
+    decoded = path
+    for _ in range(3):              # 多重百分号编码解到底再判定
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    if '\\' in decoded or any(ord(c) < 0x20 or ord(c) == 0x7f
+                              for c in decoded):
+        return None
+    segments = path.split('/')
+    if segments[:3] != ['', 'api', 'tasks']:
+        return None
+    if any(seg in ('', '.', '..') for seg in segments[3:]):
+        return None
+    decoded_segments = decoded.split('/')
+    if len(decoded_segments) != len(segments) or any(
+            seg in ('.', '..') for seg in decoded_segments):
+        return None
+    normalized = posixpath.normpath(path)
+    if normalized != '/api/tasks' and not normalized.startswith('/api/tasks/'):
+        return None
+    return normalized + (sep + query if sep else '')
+
+
 def _task_call(payload, actor, app=None):
     """WS 任务协议: Hub 把任务 REST 调用封进 task.call, 成员内部 dispatch
-    (事件镜像/状态/审批/续聊/取消/关闭/模式/策略全走既有路由语义)。"""
+    (事件镜像/状态/审批/续聊/取消/关闭/模式/策略全走既有路由语义)。
+
+    身份走受控内部联邦身份 (auth.internalFederationHeaders): 不伪造主人
+    会话, authGuard 只对 /api/tasks* 放行且 actor 进审计
+    (g.agentTokenName=联邦:ws:<actor>, 与拉取联邦同口径)。"""
     payload = payload or {}
     method = str(payload.get('method') or 'GET').upper()
-    path = str(payload.get('path') or '')
-    if method not in ('GET', 'POST') or not path.startswith('/api/tasks'):
+    path = _normalize_task_path(payload.get('path'))
+    if method not in ('GET', 'POST') or path is None:
         return {'status': 400, 'body': {'error': 'task.call 只允许 /api/tasks*'}}
     if app is None:
         return {'status': 500, 'body': {'error': '成员 app 未注入'}}
     with app.test_client() as client:
-        with client.session_transaction() as sess:
-            sess['authenticated'] = True
-        resp = client.open(path, method=method,
-                           json=payload.get('body'))
+        resp = client.open(path, method=method, json=payload.get('body'),
+                           headers=auth.internalFederationHeaders(actor))
     try:
         body = resp.get_json() or {}
     except Exception:
         body = {'raw': resp.get_data(as_text=True)[:500]}
+    events.log('federation.ws.task', actor,
+               'ok' if resp.status_code < 300 else 'fail',
+               'task.call %s %s -> %s' % (method, path.split('?')[0],
+                                          resp.status_code), '')
     return {'status': resp.status_code, 'body': body}
 
 

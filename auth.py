@@ -2,8 +2,10 @@
 """认证模块 — 会话登录守卫 + 登录限速"""
 import hmac
 import html
+import secrets
 import threading
 import time
+from urllib.parse import quote
 
 from flask import g, request, session, redirect, jsonify
 
@@ -36,6 +38,21 @@ EXEMPT_PREFIXES = (
 
 loginAttempts = {}
 loginAttemptsLock = threading.Lock()
+
+# 受控内部联邦身份 (Gemini P0-1): WS 成员 task.call 在本进程内 dispatch
+# /api/tasks* 时用, 不再伪造主人会话 (session authenticated)。密钥每进程
+# 随机生成、只经 internalFederationHeaders() 在进程内传递, 从不落盘/出网,
+# 外部请求无从伪造; authGuard 只对 /api/tasks* GET/POST 放行, actor 经
+# X-Deskport-From 进 g.agentTokenName 审计 (联邦:ws:<actor>)。
+INTERNAL_FEDERATION_HEADER = 'X-Deskport-Internal-Federation'
+_INTERNAL_FEDERATION_SECRET = secrets.token_hex(32)
+
+
+def internalFederationHeaders(actor):
+    """进程内 dispatch 专用头: 内部密钥 + actor 来源 (审计留痕)。"""
+    who = str(actor or 'hub').strip()[:120] or 'hub'
+    return {INTERNAL_FEDERATION_HEADER: _INTERNAL_FEDERATION_SECRET,
+            'X-Deskport-From': quote('ws:' + who, safe='')}
 
 
 def isAuthenticated():
@@ -199,6 +216,21 @@ def register(app):
 
     @app.before_request
     def authGuard():
+        # 受控内部联邦身份: 进程内随机密钥命中才放行, 且只开放任务面
+        # GET/POST (最小权限); 密钥不对视同没带, 落到下方正常鉴权。
+        internal = request.headers.get(INTERNAL_FEDERATION_HEADER) or ''
+        if internal and hmac.compare_digest(
+                internal, _INTERNAL_FEDERATION_SECRET):
+            if request.method not in ('GET', 'POST') or not (
+                    request.path == '/api/tasks'
+                    or request.path.startswith('/api/tasks/')):
+                return jsonify(
+                    {'error': '内部联邦身份只开放 /api/tasks* GET/POST'}), 403
+            from modules.agent_api import federationTokenName
+            g.agentTokenName = federationTokenName()
+            g.agentOnBehalfOf = ''
+            g.agentLead = ''
+            return None
         # 联邦模式: 门面 Deskport 持有本机 token, header 认证免疫 CSRF
         fedToken = config.getFederationToken()
         ticket = request.headers.get('X-Deskport-Ticket')

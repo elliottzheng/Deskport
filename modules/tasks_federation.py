@@ -272,7 +272,8 @@ class FederationTaskClient:
         result = registry().call(
             member['id'], 'task.call',
             {'method': method, 'path': path, 'body': payload},
-            actor='hub-owner', capability='tasks', need='write',
+            actor='hub-owner', capability='tasks',
+            need='read' if str(method).upper() == 'GET' else 'write',
             timeout=max(timeout, 30))
         if not isinstance(result, dict) or 'status' not in result:
             return 502, {'error': (result or {}).get('error') or 'WS 成员无响应'}

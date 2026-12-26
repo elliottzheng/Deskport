@@ -20,6 +20,38 @@ from modules.agent_api import tokenHash
 blueprint = Blueprint('cli_login', __name__)
 _lock = threading.Lock()
 TTL_SEC = 300
+# login/start 无鉴权 (Gemini P0-2): 按 IP 限速 + 单 IP 待确认上限, 防单
+# 来源刷满全局 20 个待确认槽位 DoS 他人登录。窗口/上限与网页登录、
+# 联邦敲门同口径 (5/60s)。
+START_MAX_PER_IP = 5
+START_WINDOW_SEC = 60.0
+START_MAX_PENDING_PER_IP = 5
+_startAttempts = {}                 # IP -> [发起时间, ...] (滑动窗口)
+_startLock = threading.Lock()
+
+
+def _startRateLimited(ip):
+    """记一次发起; 窗口内已达上限返回 True (被拒的不计数, 窗口自然恢复)。"""
+    now = time.time()
+    with _startLock:
+        if len(_startAttempts) > 1024:      # 防多 IP 刷表无界增长
+            for key in [k for k, v in _startAttempts.items()
+                        if not v or now - v[-1] >= START_WINDOW_SEC]:
+                del _startAttempts[key]
+        recent = [t for t in _startAttempts.get(ip, [])
+                  if now - t < START_WINDOW_SEC]
+        if len(recent) >= START_MAX_PER_IP:
+            _startAttempts[ip] = recent
+            return True
+        recent.append(now)
+        _startAttempts[ip] = recent
+        return False
+
+
+def _resetForTests():
+    """清空 start 限速计数 (仅测试用; 同 device_auth 口径)。"""
+    with _startLock:
+        _startAttempts.clear()
 
 
 def _path():
@@ -44,13 +76,22 @@ def _save(data):
         pass
     fd, tmp = tempfile.mkstemp(dir=parent, prefix='.cli-login-')
     try:
-        os.fchmod(fd, 0o600)
+        # os.fchmod 仅 POSIX 有 (Windows 无此属性, Gemini P0-2): 平台守卫,
+        # 无 fchmod 时靠下方 os.chmod 兜底, 权限收紧失败不拦登录流程。
+        if hasattr(os, 'fchmod'):
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, _path())
-        os.chmod(_path(), 0o600)
+        try:
+            os.chmod(_path(), 0o600)
+        except OSError:
+            pass
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -69,16 +110,22 @@ def _prune(data):
 def login_start():
     data = request.get_json(force=True, silent=True) or {}
     name = str(data.get('name') or 'cli-agent').strip()[:40] or 'cli-agent'
+    ip = request.remote_addr or 'unknown'
+    if _startRateLimited(ip):
+        events.log('cli.login', name, 'locked', 'start rate limited', ip)
+        return jsonify({'error': '尝试次数过多, 请稍后再试'}), 429
     code = secrets.token_urlsafe(24)
     short = '%04d' % secrets.randbelow(10000)
     with _lock:
         store = _prune(_load())
-        if len(store) >= 20:
+        if len(store) >= 20 or sum(
+                1 for v in store.values()
+                if v.get('from') == ip) >= START_MAX_PENDING_PER_IP:
             return jsonify({'error': '待确认登录过多, 稍后再试'}), 429
         store[_hash(code)] = {'name': name, 'shortCode': short,
                               'status': 'pending',
                               'expiresAt': time.time() + TTL_SEC,
-                              'from': request.remote_addr or ''}
+                              'from': ip}
         _save(store)
     events.log('cli.login', name, 'ok', '登录链接已生成', request.remote_addr)
     return jsonify({'code': code, 'shortCode': short,

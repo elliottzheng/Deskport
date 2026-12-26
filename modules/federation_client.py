@@ -112,7 +112,15 @@ class FederationClient:
                     'payload': {'code': 403, 'error': 'actor 缺失或已被吊销'}}
         cap = _CAPABILITY_OF.get(ftype)
         if cap:
-            ok, why = check_command(self.scope, actor, cap[0], cap[1])
+            need = cap[1]
+            if ftype == 'task.call':
+                # 按 method 分档 (Gemini P0-1): GET 只读镜像只需 tasks
+                # read, POST (审批/续聊/取消等) 才要 write; method 缺省
+                # 与成员 handler 同口径按 GET, 其余一律按写 fail-closed。
+                method = str((frame.get('payload') or {}).get('method')
+                             or 'GET').upper()
+                need = 'read' if method == 'GET' else 'write'
+            ok, why = check_command(self.scope, actor, cap[0], need)
             if not ok:
                 events.log('federation.ws', actor, 'deny',
                            '%s %s' % (ftype, why), '')
