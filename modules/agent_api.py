@@ -73,10 +73,8 @@ SCOPE_UPLOAD = 'upload'
 SCOPE_SHARE = 'share'   # 手机「转发文件交给执行方」：投暂存区 + 建任务/追消息
 SCOPE_UPLOAD_REMOTE = 'upload_remote'   # 往远端执行点投附件（share 的第三层）
 
-
 def tokenHash(token):
     return hashlib.sha256(token.encode('utf-8')).hexdigest()
-
 
 def agentHasScope(agent, scope):
     """令牌是否持有 scope。判定走 capability.decide（批次 H），语义与老
@@ -84,7 +82,6 @@ def agentHasScope(agent, scope):
     写了 scopes 则精确匹配。scope 门 → 能力查询的映射在 capability.py
     （SCOPE_QUERIES），与 scopes → capabilities 映射同一处，别散落。"""
     return capability.tokenAllows(agent, scope)
-
 
 def onBehalfOfKwargs(agent):
     """on_behalf_of 关键字（批次 H）：令牌条目带 onBehalfOf（代表谁）时才传。
@@ -179,10 +176,8 @@ def requireAgentScope(scope=SCOPE_FULL):
     """
     agent = agentFromRequest()
     if agent is None:
-        tier = getattr(g, 'directTicketTier', '')
-        if tier in ('write', 'full', 'full-scope'):
-            return {'name': getattr(g, 'agentTokenName', 'direct-ticket'),
-                    'scope': SCOPE_FULL}, None
+        if getattr(g, 'directTicketTier', '') in ('write', 'full', 'full-scope'):
+            return {'name': getattr(g, 'agentTokenName', 'direct-ticket'), 'scope': SCOPE_FULL}, None
         return None, (jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401)
     denied = scopeDenied(agent, scope)
     if denied is not None:
