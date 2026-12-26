@@ -119,7 +119,8 @@ def check_js_syntax(errors, warnings):
         return '[skip] node 未安装，跳过 JS 语法检查'
     for path in js_files():
         rel = os.path.relpath(path, ROOT).replace('\\', '/')
-        proc = subprocess.run(['node', '--check', path], capture_output=True, text=True)
+        proc = subprocess.run(['node', '--check', path], capture_output=True,
+                              text=True, encoding='utf-8', errors='replace')
         if proc.returncode != 0:
             errors.append('%s 语法错误: %s' % (rel, (proc.stderr or '').strip().splitlines()[:2]))
 
@@ -304,7 +305,8 @@ def check_js_unit_tests(errors, warnings):
     if not files:
         return '跳过（tests/js/ 没有 .test.mjs）'
     proc = subprocess.run(['node', '--test', *files], cwd=ROOT,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True,
+                          encoding='utf-8', errors='replace')
     for line in (proc.stdout or '').splitlines()[-8:]:
         print('[js] ' + line)
     if proc.returncode != 0:

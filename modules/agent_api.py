@@ -47,7 +47,7 @@ import tempfile
 import time
 
 import paramiko
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, jsonify, request
 from urllib.parse import unquote
 
 import config

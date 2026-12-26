@@ -281,26 +281,35 @@ _TICKET_FULL_ONLY = ('/api/agent/federation/invite',
                      '/api/agent/federation/remove-member',
                      '/api/agent/federation/direct-ticket',
                      '/api/agent/federation/update-all',
-                     '/api/agent/announce', '/api/agent/lead')
+                     '/api/agent/announce')
+# 方法敏感的管理面: GET 只读放行 (leads_api: 任何有效令牌可自查),
+# 非 GET (自助注册认领) 只有 full-scope
+_TICKET_FULL_ONLY_WRITE = ('/api/agent/lead',)
 
 
 def direct_ticket_allows(tier, method, path, scope='full'):
-    """票据档位 -> 端点放行判定。返回 (ok, why)。
+    """票据档位 -> 端点放行判定。返回 (ok, why, need): need 是拒绝时
+    所需档位 (read 打业务写端点只需 write, 管理面才需 full-scope)。
     read: 仅 GET 且非管理面 (hosts/skills/update-status/share 只读等);
     write: 业务写端点 (exec/sftp/sessions/share/upload/tasks) 可打,
     管理面 (联邦邀请/删成员/发新票/全机群更新/公告/主管注册) 不可;
     full-scope: 全放行。scope 是端点要求的令牌 scope (full/share/upload)。"""
     tier = {'read-only': 'read', 'full': 'full-scope'}.get(tier, tier)
     if tier == 'full-scope':
-        return True, ''
+        return True, '', ''
     if tier not in ('read', 'write'):
-        return False, '直连票据档位 %s 不可访问' % (tier or '(空)')
+        return False, '直连票据档位 %s 不可访问' % (tier or '(空)'), 'full-scope'
+    method = str(method or '').upper()
     if any(path == p or path.startswith(p + '/')
-           for p in _TICKET_FULL_ONLY):
-        return False, '直连票据档位 %s 不可访问管理端点 %s' % (tier, path)
-    if tier == 'read' and str(method or '').upper() != 'GET':
-        return False, '直连票据档位 read 不可写'
-    return True, ''
+           for p in _TICKET_FULL_ONLY) or (
+            method != 'GET' and any(
+                path == p or path.startswith(p + '/')
+                for p in _TICKET_FULL_ONLY_WRITE)):
+        return (False, '直连票据档位 %s 不可访问管理端点 %s' % (tier, path),
+                'full-scope')
+    if tier == 'read' and method != 'GET':
+        return False, '直连票据档位 read 不可写', 'write'
+    return True, '', ''
 
 
 # ---------------------------------------------------------------- Hub 注册表

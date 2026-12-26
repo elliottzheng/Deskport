@@ -136,7 +136,6 @@ def _memberInfo(remote):
     except (requests.RequestException, ValueError) as exc:
         return None, '成员不可达: %s' % exc
 
-
 @blueprint.route('/api/settings/federation/update-config', methods=['POST'])
 def updateConfig():
     """本机作为成员: 开不开联邦更新、自拉源地址（空 = 只收中枢推送）。"""
@@ -176,6 +175,7 @@ def hubStatus():
                'transport': remote.get('transport') or 'pull',
                'online': member.get('online') if ws else not why,
                'pushState': member.get('pushState') or '',
+               'targetBuild': member.get('targetBuild') or meta.BUILD,
                'build': member.get('build') or '', 'commit': member.get('commit') or '',
                'codeRev': codeRevOf(member), 'dirty': member.get('dirty') is True,
                'enabled': bool(member.get('enabled')), 'applied': member.get('applied') or {},
@@ -190,6 +190,8 @@ def hubStatus():
             row['status'], row['statusError'] = (
                 (member.get('status') or {}, '') if ws
                 else _memberStatus(remote))
+            if not ws:   # pull 旧 done/failed 与落盘 pushState 对齐 (#2)
+                fed_update_board.alignPullRow(row, remote)
         out['members'].append(row)
     return jsonify(out)
 
@@ -258,10 +260,10 @@ def hubPush():
         return jsonify({'error': '联邦成员不存在: %s' % (mid or '(空)')}), 404
     upd = update_notes.currentSummary()
     fromAddr = request.remote_addr or ''
-    fed_update_push.record(remote, 'pending', meta.BUILD, meta.CODEREV,
-                           attempts=0, lastError='', deferred=False)
 
     def run():
+        # pending 启动后才写 (#1): alreadyRunning 不覆写落盘状态
+        fed_update_push.recordPending([remote], meta.BUILD, meta.CODEREV)
         path, build, sha = _bundleBytes()
         doPush = (lambda: _pushRemoteWs(remote, path, build, sha, upd)) \
             if remote.get('transport') == 'ws' else \
@@ -290,11 +292,9 @@ def hubPushAll():
     remotes = [r for r in federation.remotes() if not selected or r['id'] in selected]
     upd = update_notes.currentSummary()
     fromAddr = request.remote_addr or ''
-    for remote in remotes:
-        fed_update_push.record(remote, 'pending', meta.BUILD, meta.CODEREV,
-                               attempts=0, lastError='', deferred=False)
 
     def run():
+        fed_update_push.recordPending(remotes, meta.BUILD, meta.CODEREV)
         path, build, sha = _bundleBytes()
         results, skipped, summary = fed_update_push.pushAll(
             remotes, build, meta.CODEREV,
@@ -310,7 +310,10 @@ def hubPushAll():
                        ','.join('%s:%s' % (x['id'], x['code'])
                                 for x in skipped)), fromAddr)
         return results, skipped, summary
-    started = fed_update_push.startJob('all', run)
+    # 任务键按 ids 子集哈希: 不同子集不互相吞 (同成员另有 _beginPush)
+    subset = hashlib.sha256(','.join(sorted(
+        r['id'] for r in remotes)).encode()).hexdigest()[:12]
+    started = fed_update_push.startJob('all:' + subset, run)
     return jsonify({'accepted': True, 'async': True,
                     'alreadyRunning': not started,
                     'build': meta.BUILD, 'commit': meta.COMMIT,

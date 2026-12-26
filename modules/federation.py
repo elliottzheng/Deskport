@@ -94,7 +94,7 @@ def refreshOnce():
             if r.get('transport') == 'ws':
                 continue    # WS 成员不走 HTTP 拉取/不发令牌 (P0-2)
             # 终端: 策略 terminal=false 的机器不拉取、不清缓存条目 (直接清空)
-            if r['terminal']:
+            if r.get('terminal'):
                 entries = None
                 try:
                     resp = requests.get(r['base'] + '/api/terminal/sessions',

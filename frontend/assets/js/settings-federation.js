@@ -35,6 +35,28 @@
         return '失败: ' + (row.error || '未知原因');
     }
 
+    // 轮询判定 (Gemini 二次复审#2): 与服务端 pushState/目标 build
+    // 对齐——failed/offline 立即终局; done/applied 只认成员 build 已
+    // 到目标, 旧 done (build 未到目标) 继续等, 不提前报完成
+    function pollVerdict(m, hubBuild) {
+        const labels = { done: '完成', applied: '已落盘（待重启）',
+                         'rolled-back': '失败已回滚', failed: '失败',
+                         offline: '离线（上线自动补推）', 'dry-run': '预演' };
+        const st = (m && m.status) || {};
+        const push = (m && m.pushState) || '';
+        const target = (m && m.targetBuild) || hubBuild || '';
+        const atTarget = !target || (m && m.build === target);
+        let state = st.state || '';
+        if (push === 'failed' || push === 'offline') { state = push; }
+        else if ((state === 'done' || state === 'applied') && !atTarget) {
+            state = 'running';
+        }
+        const terminal = !!state && state !== 'running' && state !== 'pending';
+        const text = terminal
+            ? (labels[state] || state) + (st.message ? '：' + st.message : '')
+            : '更新中…' + ((st.step || push) ? ' ' + (st.step || push) : '');
+        return { state: state, terminal: terminal, text: text };
+    }
     function mixin() {
         return {
             data() {
@@ -433,8 +455,6 @@
                 }
             },
             async pollUpdate(id) {
-                const labels = { done: '完成', applied: '已落盘（待重启）', 'rolled-back': '失败已回滚',
-                                 failed: '失败', 'dry-run': '预演' };
                 for (let i = 0; i < 40; i++) {
                     await new Promise(res => setTimeout(res, 3000));
                     try {
@@ -443,12 +463,9 @@
                         const m = (d.members || [])[0];
                         if (!m) { continue; }
                         this.fedBuilds = Object.assign({}, this.fedBuilds, { [id]: m });
-                        const st = m.status || {};
-                        const text = st.state && st.state !== 'running'
-                            ? (labels[st.state] || st.state) + (st.message ? '：' + st.message : '')
-                            : '更新中…' + (st.step ? ' ' + st.step : '');
-                        this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [id]: text });
-                        if (st.state && st.state !== 'running') { return; }
+                        const verdict = pollVerdict(m, d.hubBuild);
+                        this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [id]: verdict.text });
+                        if (verdict.terminal) { return; }
                     } catch (err) { /* 重启期间连不上属正常 */ }
                 }
                 this.fedUpdateMsg = Object.assign({}, this.fedUpdateMsg, { [id]: '轮询超时，刷新页面看结果' });
@@ -460,9 +477,9 @@
     if (typeof window !== 'undefined') {
         window.WPSettingsFederation = { mixin: mixin, summaryWarning: summaryWarning,
                                        nodeHealthText: nodeHealthText, deltaText: deltaText,
-                                       pushResultText: pushResultText };
+                                       pushResultText: pushResultText, pollVerdict: pollVerdict };
     }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {summaryWarning, nodeHealthText, deltaText, pushResultText};
+        module.exports = {summaryWarning, nodeHealthText, deltaText, pushResultText, pollVerdict};
     }
 })();

@@ -66,22 +66,43 @@ def wsMemberInfo(remote):
             'transport': 'ws', 'online': online,
             'lastSeen': int(conn.last_seen) if conn else 0,
             'pushState': row.get('state') or '',
+            'targetBuild': row.get('targetBuild') or meta.BUILD,
             # hello 报告不带更新摘要: 标记未知, 别让 delta 误报摘要不同
             'summaryUnknown': True,
             'applied': {'state': report.get('updateState') or '',
                         'message': report.get('message') or ''}}
     state = str(report.get('updateState') or '')
-    if not online:
+    push = row.get('state') or ''
+    target = info['targetBuild']
+    # 无推送记录时 hello done 是成员自身上次结果; 有记录才对目标
+    atTarget = not row.get('targetBuild') or info['build'] == target
+    active = push in ('pending', 'applying')
+    # 与落盘 pushState/目标 build 对齐 (Gemini 二次复审#2): failed/
+    # offline 不伪装 running; 旧 hello 的 done/failed 只在成员 build
+    # 已到目标 (或无进行中推送) 时才算本次结果, 否则仍在更新中
+    if push in ('failed', 'offline'):
+        status = {'state': push, 'build': info['build'],
+                  'message': row.get('lastError') or ''}
+    elif not online and not (push == 'done' and (
+            atTarget or row.get('currentBuild') == target)):
+        # 离线不报旧 hello 终态 (轮询不误判), 等重连对账
         status = {'state': 'running', 'step': '成员离线, 等待重连',
                   'build': info['build']}
-    elif state in ('done', 'applied', 'rolled-back', 'failed', 'dry-run'):
+    elif state in ('done', 'applied') and atTarget:
         status = {'state': state, 'message': report.get('message') or '',
                   'build': info['build']}
-    elif row.get('state') == 'done':
+    elif push == 'done' and (atTarget
+                             or row.get('currentBuild') == target):
         status = {'state': 'done', 'build': info['build']}
-    else:
+    elif state in ('rolled-back', 'failed', 'dry-run') and not active:
+        status = {'state': state, 'message': report.get('message') or '',
+                  'build': info['build']}
+    elif active or state in ('done', 'applied', 'rolled-back', 'failed'):
         status = {'state': 'running', 'build': info['build'],
-                  'step': row.get('state') or '已连接'}
+                  'step': push or '等待成员到目标版本'}
+    else:
+        status = {'state': 'pending', 'build': info['build'],
+                  'step': '已连接'}
     info['status'] = status
     nodes = (conn.report.get('nodes.report') if conn else None)
     if isinstance(nodes, dict):
@@ -117,3 +138,28 @@ def memberDelta(info, hubUpdate, hubVersion):
             'appliedUrgency': applied.get('urgency') or '', 'summaryMatch': summaryMatch,
             'needsUpdate': bool(compareBy) and (not versionMatch or not summaryMatch)}
 
+
+
+def alignPullRow(row, remote):
+    """pull 成员看板行与落盘 pushState 对齐 (二次复审#2): 成员 status
+    是上一次更新的旧 done 时, 本次推送未到目标 build 前不报 done;
+    pushState failed/offline 直接报失败/离线, 不等前端轮询超时。
+    原地改 row (build 取 row 已有当前 build)。"""
+    push = fed_update_push.get(remote['id']) or {}
+    state = push.get('state') or ''
+    row['pushState'] = state
+    row['targetBuild'] = push.get('targetBuild') or meta.BUILD
+    status = row.get('status') if isinstance(row.get('status'), dict) else {}
+    if state in ('failed', 'offline'):
+        row['status'] = {'state': state, 'build': row.get('build') or '',
+                         'message': push.get('lastError') or ''}
+    elif push.get('targetBuild') and status.get('state') in \
+            ('done', 'applied') and row.get('build') != row['targetBuild']:
+        # 旧 done: 本次还没到目标, 报进行中 (pending/applying) 或待更新
+        row['status'] = {'state': 'running' if state in
+                         ('pending', 'applying') else 'pending',
+                         'build': row.get('build') or '',
+                         'step': state or '等待成员到目标版本'}
+    elif state == 'done' and row.get('build') == row['targetBuild'] \
+            and status.get('state') not in ('done', 'applied'):
+        row['status'] = {'state': 'done', 'build': row.get('build') or ''}

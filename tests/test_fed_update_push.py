@@ -125,9 +125,9 @@ def test_push_all_summary(monkeypatch):
     results, skipped, summary = push.pushAll(
         remotes, 'b2', 'rev2', push_ws,
         lambda r: ({'member': {'accepted': True}}, 202), member_info)
-    assert summary == {'total': 4, 'done': 0, 'applying': 1, 'deferred': 1,
-                       'offline': 2, 'failed': 0, 'skipped': 0,
-                       'unknown': 0, 'ok': True}
+    assert summary == {'total': 4, 'done': 0, 'applying': 1, 'pending': 0,
+                       'deferred': 1, 'offline': 2, 'failed': 0,
+                       'skipped': 0, 'unknown': 0, 'ok': True}
     assert push.get('lap')['state'] == 'offline'
     assert push.get('i7')['currentBuild'] == 'b1'
 

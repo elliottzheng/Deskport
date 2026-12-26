@@ -18,11 +18,12 @@ def ticketAgent(scope):
     if not tier:
         return None, None
     from modules.federation_ws import direct_ticket_allows
-    ok, why = direct_ticket_allows(tier, request.method, request.path, scope)
+    ok, why, need = direct_ticket_allows(
+        tier, request.method, request.path, scope)
     if not ok:
         events.log('agent.scope', getattr(g, 'agentTokenName', ''), 'deny',
                    'ticket tier=%s %s' % (tier, why), request.remote_addr)
-        return None, (jsonify({'error': why, 'need': 'full-scope'}), 403)
+        return None, (jsonify({'error': why, 'need': need}), 403)
     return {'name': getattr(g, 'agentTokenName', 'direct-ticket'),
             'kind': 'direct-ticket', 'tier': tier,
             'scopes': ['direct-ticket:' + tier]}, None

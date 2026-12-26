@@ -38,12 +38,10 @@ RETRYABLE_CODES = (408, 429, 500, 502, 503, 504)
 _lock = threading.Lock()
 _repushing = set()          # 正在补推的成员 id, 防 hello 风暴重复补推
 
-
 def _storePath():
     path = os.path.join(config.stateDir(), 'fed-update')
     os.makedirs(path, exist_ok=True)
     return os.path.join(path, 'push-status.json')
-
 
 def loadStore():
     try:
@@ -53,7 +51,6 @@ def loadStore():
     except (OSError, ValueError):
         return {}
 
-
 def _saveStore(store):
     tmp = _storePath() + '.tmp'
     try:
@@ -62,7 +59,6 @@ def _saveStore(store):
         os.replace(tmp, _storePath())
     except OSError as exc:
         _log.warning('push-status 落盘失败: %s', exc)
-
 
 def record(remote, state, targetBuild='', targetCodeRev='', **fields):
     """合并写一条成员推送状态并落盘; 返回该条目。"""
@@ -82,10 +78,19 @@ def record(remote, state, targetBuild='', targetCodeRev='', **fields):
         _saveStore(store)
         return dict(row)
 
-
 def get(mid):
     return loadStore().get(str(mid or ''))
 
+def recordPending(remotes, build, codeRev):
+    """后台任务真启动后才写 pending (Gemini 二次复审#1): 请求线程在
+    startJob 前写会覆写 alreadyRunning 任务的 done/applying/failed。
+    另一任务正推同目标 (applying) 时不打回 pending。"""
+    for remote in remotes:
+        row = get(remote['id']) or {}
+        if row.get('state') == 'applying' and row.get('targetBuild') == build:
+            continue
+        record(remote, 'pending', build, codeRev, attempts=0,
+               lastError='', deferred=False)
 
 def classify(payload, code):
     """推送响应 -> (state, deferred, error, retryable)。
@@ -206,12 +211,12 @@ def onMemberOnline(remote, report, repush):
 def summarize(results, skipped):
     """update-all 汇总分类: 成功(已接受应用中)/缓应用/离线/失败/跳过。"""
     summary = {'total': len(results) + len(skipped), 'done': 0,
-               'applying': 0, 'deferred': 0, 'offline': 0, 'failed': 0,
-               'skipped': 0, 'unknown': 0}
+               'applying': 0, 'pending': 0, 'deferred': 0, 'offline': 0,
+               'failed': 0, 'skipped': 0, 'unknown': 0}
     for row in results:
         state = row.get('state') or ('applying' if row.get('ok') else 'failed')
-        if state == 'pending':
-            summary['deferred'] += 1
+        if state == 'pending':   # pending 独立计数, 不冒充缓应用
+            summary['deferred' if row.get('deferred') else 'pending'] += 1
         elif state in summary:
             summary[state] += 1
         else:

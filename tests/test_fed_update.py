@@ -64,7 +64,6 @@ def test_bundle_only_code_surface(tree):
     raw = (tree / 'app.py').read_bytes()          # 文本写入可能被转成 CRLF
     assert data['files']['app.py'] == hashlib.sha256(raw).hexdigest()
 
-
 def test_bundle_cached_until_forced(tree):
     first = fed_update.buildBundle()
     second = fed_update.buildBundle()
@@ -79,7 +78,6 @@ def test_bundle_cached_until_forced(tree):
     assert before != after
     with zipfile.ZipFile(fed_update.buildBundle()[0]) as z:
         assert json.loads(z.read('update-summary.json'))['title'] == '同一构建下更新摘要'
-
 
 def client(monkeypatch):
     from app import create_app
@@ -96,6 +94,10 @@ def client(monkeypatch):
     monkeypatch.setattr(fed_update.fed_update_push, 'startJob', _run_job)
     return c
 
+def jobAllResult():   # update-all 键 = all:<子集哈希>, 取最近一条
+    r = fed_update.fed_update_push._jobResults
+    return r[[k for k in r if k.startswith('all:')][-1]]['result']
+
 def test_member_requires_opt_in(tree, monkeypatch):
     from modules import update_notes
     monkeypatch.setattr(update_notes, 'enabled', lambda: False)
@@ -103,7 +105,6 @@ def test_member_requires_opt_in(tree, monkeypatch):
     r = c.post('/api/federation/update', data={'build': 'b-test-2'})
     assert r.status_code == 403
     assert 'federationUpdate' in r.get_json()['error']
-
 
 def test_member_accepts_verified_bundle(tree, monkeypatch):
     from modules import update_notes
@@ -120,7 +121,6 @@ def test_member_accepts_verified_bundle(tree, monkeypatch):
     assert r.status_code == 202
     body = r.get_json()
     assert body['build'] == build and body['helperPid'] == 4242
-
 
 def test_member_rejects_bad_checksum(tree, monkeypatch):
     from modules import update_notes
@@ -317,7 +317,7 @@ def test_update_all_reachable_members(tree, monkeypatch):
     r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
     assert r.status_code == 202 and r.get_json()['async'] is True
     body = r.get_json()
-    results, skipped, _s = fed_update.fed_update_push.jobResult('all')['result']
+    results, skipped, _s = jobAllResult()
     assert posts == ['a', 'b'] and skipped == []
     assert [x['id'] for x in results] == ['a', 'b']
     assert all(x['ok'] and x['error'] is None and x['member'] for x in results)
@@ -332,7 +332,7 @@ def test_update_all_skips_and_continues_after_failure(tree, monkeypatch):
     monkeypatch.setattr(fed_update.events, 'log', lambda *args: audit.append(args))
     r = client(monkeypatch).post('/api/settings/federation/update-all', json={})
     assert r.status_code == 202
-    results, skipped, summary = fed_update.fed_update_push.jobResult('all')['result']
+    results, skipped, summary = jobAllResult()
     assert posts == ['a', 'd', 'd', 'd']  # d 失败退避重试共 3 次
     assert [(x['id'], x['ok']) for x in results] == [('a', True), ('d', False)]
     assert results[1]['error'] == 'boom'
@@ -349,7 +349,7 @@ def test_update_all_concurrent_member_is_not_pushed_twice(tree, monkeypatch):
     finally:
         fed_update._endPush('a')
     assert r.status_code == 202
-    results = fed_update.fed_update_push.jobResult('all')['result'][0]
+    results = jobAllResult()[0]
     assert posts == [] and results[0]['ok'] is False
     assert '已在推送中' in results[0]['error']
 

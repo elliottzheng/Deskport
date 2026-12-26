@@ -175,10 +175,13 @@ class HubRegistry:
                 self._queue.remember_scope(conn.member_id, conn.scope)
             else:
                 conn.report[ftype] = frame.get('payload')
-        elif self._queue.ack(conn.member_id, frame.get('replyTo')) or \
-                frame.get('replyTo') in conn.pending:
-            # 离线指令 ACK: result 帧 replyTo 命中落盘队列即出队;
-            # 在线 pending 命中照常唤醒 (两者可同时命中)
+        elif frame.get('replyTo') in conn.pending or any(
+                f.get('id') == frame.get('replyTo') for _e, f in conn.queue):
+            # 先查在线 pending (热路径不碰离线队列落盘, 二次复审#3);
+            # replyTo 在 conn.queue 镜像里才 ack 出队 (两者可同时命中)
+            if any(f.get('id') == frame.get('replyTo')
+                   for _e, f in conn.queue):
+                self._queue.ack(conn.member_id, frame.get('replyTo'))
             conn.queue = [(e, f) for e, f in conn.queue
                           if f.get('id') != frame.get('replyTo')]
             hit = conn.pending.pop(frame.get('replyTo'), None)

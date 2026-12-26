@@ -126,7 +126,7 @@
 不堵请求线程）。不可达、未开启的记入落盘状态；正在推送的成员不会重复
 并发推送。单台失败不阻断后续成员；进度与逐台结果查
 `GET /api/agent/federation/update-status`（或设置页看板）的落盘状态，
-summary 分类含 done/applying/deferred/offline/failed/skipped/unknown。
+summary 分类含 done/applying/pending/deferred/offline/failed/skipped/unknown（pending 为已受理未推/排队，deferred 为成员忙缓应用）。
 
 响应契约：
 

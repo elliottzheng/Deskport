@@ -10,7 +10,7 @@ from modules import fed_update_push as push
 from modules.federation_client import FederationClient
 from modules.federation_queue import OfflineQueue
 from modules.federation_ws import (HubRegistry, hello_signed_bytes,
-                                   load_identity, normalize_scope, sign_frame)
+                                   load_identity, sign_frame)
 
 
 def _reg(tmp_path, seed, scope=None):
