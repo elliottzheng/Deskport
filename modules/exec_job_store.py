@@ -163,8 +163,8 @@ def append(root, rec, stream, chunk):
         written = 0
         try:
             _ensureRoot(root)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-                         0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                         | getattr(os, 'O_BINARY', 0), 0o600)
             if hasattr(os, 'fchmod'):
                 try:
                     os.fchmod(fd, 0o600)

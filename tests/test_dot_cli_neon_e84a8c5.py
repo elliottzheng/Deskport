@@ -243,6 +243,18 @@ def test_long_wait_busy_503(env, monkeypatch):
 
 # ---------------------------------------------------------------- P1-3/4
 
+def test_append_newlines_not_expanded_on_windows(env):
+    # Neon 复审 bbe2253 新 P1：Windows os.open 无 O_BINARY 时文本模式把
+    # \n 扩写 \r\n，stdoutBytes 与磁盘字节脱节、logs offset/tail 丢尾。
+    root, rec = _insertJob(env, 'job_000000000000a00a')
+    exec_job_store.append(root, rec, 'stdout', b'line1\nline2\nline3\n')
+    path = exec_job_store.paths(root, rec['jobId'])[1]
+    assert rec['stdoutBytes'] == 18
+    assert os.path.getsize(path) == rec['stdoutBytes']
+    with open(path, 'rb') as f:
+        assert f.read() == b'line1\nline2\nline3\n'
+
+
 def test_append_truncation_offset_tail_and_terminal_drop(env):
     root, rec = _insertJob(env, 'job_000000000000a00b')
     big = b'x' * (exec_job_store.MAX_OUTPUT_BYTES + 100)
