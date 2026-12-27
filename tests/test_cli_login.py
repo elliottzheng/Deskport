@@ -196,3 +196,22 @@ def test_approve_quota(env, monkeypatch):
                    'tokenHash': tokenHash('dk_root')})
     assert _confirm(client, _start_full(client, 'a'), 'dk_root').status_code == 200
     assert _confirm(client, _start_full(client, 'b'), 'dk_root').status_code == 429
+
+
+def test_rebind_existing_lead(env):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    tokens.append({'id': 'approver1', 'name': 'muse', 'lead': 'ld_root',
+                   'tokenHash': tokenHash('dk_full')})
+    r = _confirm(client, _start_full(client, 'Dot'), 'dk_full')
+    assert r.status_code == 200
+    lead_id = r.get_json()['lead']
+    # 同名再申请: 不加 rebind 报同名, 加 rebind 复用同一主管发新 token
+    s2 = _start_full(client, 'Dot')
+    assert _confirm(client, s2, 'dk_full').status_code == 400
+    r2 = client.post('/api/agent/cli/login/confirm',
+                     json={'code': s2['code'], 'shortCode': s2['shortCode'],
+                           'rebind': True},
+                     headers={'X-Agent-Token': 'dk_full'})
+    assert r2.status_code == 200 and r2.get_json()['rebind'] is True
+    assert r2.get_json()['lead'] == lead_id

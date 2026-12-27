@@ -51,14 +51,11 @@ _LOCK = threading.RLock()
 # 节流状态在进程内存（重启清零 = 重启后首个请求必写一次，可接受）
 _seenAt = {}                       # leadId -> 上次写盘时间（time.time）
 
-
 def storePath():
     return config.statePath('leads.json')
 
-
 def _now():
     return time.time()
-
 
 def _load():
     # 读也要进锁（RLock 可重入，setCursor 等持锁调用不受影响）。理由（主控
@@ -71,7 +68,6 @@ def _load():
     with _LOCK:
         return _loadUnlocked()
 
-
 def _loadUnlocked():
     try:
         with open(storePath(), encoding='utf-8') as f:
@@ -79,7 +75,6 @@ def _loadUnlocked():
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
-
 
 def _save(data):
     # L6：只读进程（状态目录属于 web）的任何写入一律明确异常
@@ -92,13 +87,11 @@ def _save(data):
     # （杀毒/索引）时才走满，常态是几毫秒
     state.atomicWriteJson(storePath(), data)
 
-
 def _newId(data):
     while True:
         leadId = 'ld_' + secrets.token_hex(4)
         if leadId not in data:
             return leadId
-
 
 def _nameTaken(data, name, exceptId=''):
     """非 retired 的主管里不重名（retired 的名字可回收）。"""
@@ -111,7 +104,6 @@ def _nameTaken(data, name, exceptId=''):
             return True
     return False
 
-
 def cleanName(raw):
     """返回 (name, error)：与令牌名同一套校验（1–24、无 < > " ' 与换行）。"""
     if not isinstance(raw, str):
@@ -121,7 +113,6 @@ def cleanName(raw):
             or any(c in name for c in BAD_NAME_CHARS):
         return '', ('name 需为 1-%d 个字符, 不能含 < > " \' 或换行' % MAX_NAME)
     return name, ''
-
 
 def cleanProject(raw):
     """返回 (project, error)：≤40 字符，可空（None 归一成 ''）。"""
@@ -134,7 +125,6 @@ def cleanProject(raw):
         return '', 'project 过长（上限 %d 字符）' % MAX_PROJECT
     return project, ''
 
-
 def get(leadId):
     """按 id 取记录（每次从盘上读，拿到的是私有副本）；不存在返回 None。"""
     leadId = str(leadId or '')
@@ -144,12 +134,20 @@ def get(leadId):
         lead = _load().get(leadId)
     return lead if isinstance(lead, dict) else None
 
-
 def list():
     """全部记录（含 retired——停用历史要在列表里可见）。"""
     with _LOCK:
         return [dict(lead) for lead in _load().values() if isinstance(lead, dict)]
 
+def findByName(name):
+    """按名找非 retired 主管（重绑用）；不存在返回 None。"""
+    name = str(name or '').strip()
+    with _LOCK:
+        for lead in _load().values():
+            if isinstance(lead, dict) and (lead.get('status') or '') != 'retired' \
+                    and str(lead.get('name') or '').strip() == name:
+                return dict(lead)
+    return None
 
 def create(name, project='', kind='external'):
     """建主管记录。返回 (record, error)——校验失败 record 为 None。"""
@@ -174,7 +172,6 @@ def create(name, project='', kind='external'):
         data[lead['id']] = lead
         _save(data)
         return lead, ''
-
 
 def update(leadId, patch):
     """改 name/project/status（patch 只许这三个键，由调用方校验键集）。
@@ -210,7 +207,6 @@ def update(leadId, patch):
         _save(data)
         return lead, ''
 
-
 def remove(leadId):
     """删记录；不存在返回 False。调用方负责先检查任务引用与令牌绑定。"""
     with _LOCK:
@@ -220,7 +216,6 @@ def remove(leadId):
         del data[leadId]
         _save(data)
         return True
-
 
 def touch(leadId):
     """令牌通道鉴权时刷新主管 lastSeenAt（Q7）；60 秒内最多写盘一次。
@@ -242,7 +237,6 @@ def touch(leadId):
             return
         lead['lastSeenAt'] = now
         _save(data)
-
 
 def setCursor(leadId, inboxSeq=None, readSeq=None, reportSeq=None):
     """推进主管收件箱游标（批次 P3）；只改给了值的键，且只增不减（max）。
@@ -270,7 +264,6 @@ def setCursor(leadId, inboxSeq=None, readSeq=None, reportSeq=None):
         _save(data)
         return lead, ''
 
-
 def markIdleNoticed(leadId, at=None):
     """记一次无动静提示（批次 P3 P3-5）：同一主管每 leadIdleSec 最多一条。"""
     leadId = str(leadId or '')
@@ -284,7 +277,6 @@ def markIdleNoticed(leadId, at=None):
         _save(data)
         return lead, ''
 
-
 def markResponseNoticed(leadId, at=None):
     """记一次主管反应超时提醒（批次 L L1）：同一主管每 leadResponseSec 最多一条。"""
     leadId = str(leadId or '')
@@ -297,7 +289,6 @@ def markResponseNoticed(leadId, at=None):
         lead['updatedAt'] = _now()
         _save(data)
         return lead, ''
-
 
 def markNoticeCleared(leadId, family, seq):
     """记某族 notice 已收回（N1：族名→seq，读侧据此不再返回它）；返回 (record, error)。
@@ -325,7 +316,6 @@ def markNoticeCleared(leadId, family, seq):
 
 
 RESOLVED_CAP = 500        # resolvedRequests 上限：只留最近这么多（按 at 丢最旧）
-
 
 def setResolved(leadId, requestId, by='', at=None):
     """标记一个审批请求已落定（主控追加：escalation 落定后不再算未处理）。
@@ -362,7 +352,6 @@ def setResolved(leadId, requestId, by='', at=None):
         _save(data)
         return lead, ''
 
-
 def bindTask(leadId, taskId):
     """绑定托管任务（补 1）：kind 置 hosted、taskId 置该任务。
 
@@ -381,7 +370,6 @@ def bindTask(leadId, taskId):
         lead['updatedAt'] = _now()
         _save(data)
         return lead, ''
-
 
 def unbindTask(leadId):
     """解绑托管任务（补 1）：taskId 清空、kind 回 external；幂等。"""

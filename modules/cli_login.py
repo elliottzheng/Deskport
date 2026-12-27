@@ -287,9 +287,13 @@ def login_confirm():
                                      APPROVE_MAX_PER_TOKEN, APPROVE_WINDOW_SEC):
             return _confirmError('审批配额已达上限, 稍后再试', 429, name,
                                  'approve quota approverId=%s' % approver.get('id'), ip)
-        lead, lead_err = leads_store.create(name, kind='external')
-        if lead_err:
-            return jsonify({'error': lead_err}), 400
+        rebind = bool(body.get('rebind') or request.form.get('rebind'))
+        lead = leads_store.findByName(name) if rebind else None
+        if lead is None:
+            lead, lead_err = leads_store.create(name, kind='external')
+            if lead_err:
+                return jsonify({'error': lead_err + '；重绑已有主管请审批时加 rebind'}), 400
+            rebind = False
         token = 'dk_' + secrets.token_urlsafe(32)
         row = {'id': secrets.token_hex(8), 'name': name,
                'tokenHash': tokenHash(token),
@@ -307,13 +311,13 @@ def login_confirm():
         _issued[_hash(code)] = (token, entry['expiresAt'])
     _audit(name, 'ok',
            '已确认 approverId=%s approverLead=%s issuedTokenId=%s scopes=%s '
-           'canApproveCliLogin=%s' % (
+           'canApproveCliLogin=%s rebind=%s' % (
                (approver or {}).get('id', 'owner-session'),
                (approver or {}).get('lead', ''), row['id'],
-               ','.join(row['scopes']), row['canApproveCliLogin']), ip)
+               ','.join(row['scopes']), row['canApproveCliLogin'], rebind), ip)
     if request.is_json:
         return jsonify({'ok': True, 'status': 'confirmed', 'name': name,
-                        'lead': row['lead'], 'issuedTokenId': row['id']})
+                        'lead': row['lead'], 'issuedTokenId': row['id'], 'rebind': rebind})
     return '<h1>已确认</h1><p>回到 CLI, 登录会自动完成。</p>'
 
 
