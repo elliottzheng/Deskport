@@ -90,7 +90,7 @@ def devicePair():
                for t in config.getUploadTargets()]
     events.log('device.pair', name, 'ok', 'scopes=%s' % ','.join(scopes), ip)
     return jsonify({'token': token, 'name': name, 'scopes': scopes,
-                    'createdAt': createdAt, 'targets': targets})
+                    'createdAt': createdAt, 'deviceId': device_auth._deviceIdByName(name), 'targets': targets})
 
 
 @settingsBlueprint.route('/api/settings/devices/pair-code', methods=['POST'])

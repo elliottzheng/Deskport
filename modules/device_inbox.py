@@ -262,9 +262,7 @@ def deviceInboxPull():
     if err is not None:
         return err
     deviceId = str(agent.get('id') or '')
-    asked = (request.args.get('deviceId') or '').strip()
-    if asked and asked != deviceId:
-        return jsonify({'error': 'deviceId 与设备令牌不一致'}), 403
+    # 以令牌绑定 id 为准, 忽略客户端传参(旧版客户端自造 deviceId 会不一致)
     with _lock:
         items = _loadItems()
     pending = [i for i in items if _visibleTo(i, deviceId)

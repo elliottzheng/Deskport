@@ -144,7 +144,8 @@ def test_inbox_auth_matrix(env):
     assert env.client.get('/api/device/inbox',
                           headers=env.full).status_code == 403
     mismatch = pull(env, env.phone, '?deviceId=' + env.tablet.id)
-    assert mismatch.status_code == 403
+    assert mismatch.status_code == 200  # 以令牌为准忽略传参
+    assert mismatch.get_json()['deviceId'] == env.phone.id
     assert pushJson(env, {'deviceId': 'no-such', 'title': 'x'}).status_code == 400
     assert pushJson(env, {'body': '没标题'}).status_code == 400
 

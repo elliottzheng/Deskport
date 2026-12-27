@@ -150,6 +150,13 @@ def _cleanDeviceName(raw):
     return text
 
 
+def _deviceIdByName(name):
+    for d in _loadDevices():
+        if d.get('name') == name:
+            return d.get('id') or ''
+    return ''
+
+
 def _capError(devices, name):
     """设备数满员且这是新设备名时的 400 应答；否则 None。"""
     fresh = not any(d.get('name') == name for d in devices)
@@ -331,7 +338,7 @@ def deviceLogin():
         events.log('device.login', name, 'ok',
                    'scopes=%s' % ','.join(scopes), ip)
         return jsonify({'token': token, 'name': name,
-                        'scopes': scopes, 'createdAt': createdAt,
+                        'scopes': scopes, 'createdAt': createdAt, 'deviceId': _deviceIdByName(name),
                         'targets': targets})
     if _recordFailure(ip):
         events.log('device.lockout', 'global', 'on',
