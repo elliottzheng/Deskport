@@ -75,3 +75,65 @@ def test_deliver_kind_filter_and_4xx_no_retry(env):
         'ld_1', {'seq': 2, 'kind': 'peer'}, hook=hook,
         _post=lambda *a: calls.append(1) or 404, _sleep=lambda s: None)
     assert not ok and len(calls) == 1
+
+
+def test_validate_url_neon_edges():
+    for bad in ('https://example.com:99999/hook', 'https://example.com:abc/hook',
+                'https://224.0.0.1/hook', 'https://localhost./hook',
+                'https://a.local./hook', 'https://example.com/ho\r\nok',
+                'https://[::ffff:127.0.0.1]/hook'):
+        _p, err = lead_webhook.validateUrl(bad)
+        assert err, bad
+
+
+def _client(env, monkeypatch, agent, lead):
+    from flask import Flask
+    from modules import agent_api, leads_store
+    monkeypatch.setattr(agent_api, 'agentFromRequest', lambda: agent)
+    monkeypatch.setattr(leads_store, 'get', lambda lid: lead)
+    monkeypatch.setattr(lead_webhook, '_resolvePublic',
+                        lambda host: ['93.184.216.34'])
+    app = Flask(__name__)
+    app.register_blueprint(lead_webhook.blueprint)
+    return app.test_client()
+
+
+def test_endpoint_permission_gates(env, monkeypatch):
+    lead = {'id': 'ld_1', 'status': 'active'}
+    # 受限令牌 403
+    c = _client(env, monkeypatch,
+                {'name': 'up', 'kind': '', 'scopes': ['upload'],
+                 'lead': 'ld_1'}, lead)
+    assert c.post('/api/agent/leads/webhook',
+                  json={'url': 'https://example.com/h',
+                        'includeText': True}).status_code == 403
+    # 联邦 kind 即使 full 也 403
+    c = _client(env, monkeypatch,
+                {'name': 'fed', 'kind': 'federation', 'scopes': ['full'],
+                 'lead': 'ld_1'}, lead)
+    assert c.get('/api/agent/leads/webhook').status_code == 403
+    # paused 主管 403
+    c = _client(env, monkeypatch,
+                {'name': 'm', 'kind': '', 'scopes': ['full'], 'lead': 'ld_1'},
+                {'id': 'ld_1', 'status': 'paused'})
+    assert c.post('/api/agent/leads/webhook',
+                  json={'url': 'https://example.com/h'}).status_code == 403
+
+
+def test_endpoint_register_get_test_bypasses_kinds(env, monkeypatch):
+    lead = {'id': 'ld_1', 'status': 'active'}
+    c = _client(env, monkeypatch,
+                {'name': 'm', 'kind': 'agent', 'scopes': ['full'],
+                 'lead': 'ld_1'}, lead)
+    r = c.post('/api/agent/leads/webhook',
+               json={'url': 'https://example.com/h', 'kinds': ['peer'],
+                     'secret': '                '})
+    assert r.status_code == 400          # 16 空格弱 secret 拒
+    r = c.post('/api/agent/leads/webhook',
+               json={'url': 'https://example.com/h', 'kinds': ['peer']})
+    assert r.status_code == 200 and r.get_json()['secret']
+    got = c.get('/api/agent/leads/webhook').get_json()['webhook']
+    assert 'secret' not in got and got['kinds'] == ['peer']
+    monkeypatch.setattr(lead_webhook, '_postOnce', lambda *a: 200)
+    r = c.post('/api/agent/leads/webhook/test')   # kinds=peer 也不挡 test
+    assert r.status_code == 200 and r.get_json()['ok']
