@@ -17,12 +17,22 @@ from modules import agent_api, exec_job_store as store
 from modules import ssh_hosts as hosts
 from modules.agent_local import (CREATE_NO_WINDOW, buildLocalCmd,
                                  killTree, normalizeLocalPath)
-from modules.agent_tunnel import killRemoteGroup, buildExecScript
+from modules.agent_tunnel import (buildExecScript, buildWindowsExecScript,
+                                 killRemoteGroup)
 
 def run(root, rec, kind, hostEntry, command, token, app):
     runtime = store.RUNTIME.get(rec['jobId']) or {'cancel': threading.Event()}
     cancel = runtime['cancel']
-    with store.SEMAPHORE:
+    # 排队计入 timeoutSec（Neon P1-2）：总预算自 createdAt 起算，
+    # 信号量等待耗尽即 timed_out，不许 queued 无限等；排队总数
+    # 上限在创建端 MAX_QUEUED 把关。
+    if _remainingSec(rec) <= 0 or not store.SEMAPHORE.acquire(
+            timeout=max(_remainingSec(rec), 0)):
+        if rec.get('status') not in store.TERMINAL:
+            store.finish(root, rec, 'timed_out')
+        store.RUNTIME.pop(rec['jobId'], None)
+        return
+    try:
         with store.LOCK:
             if rec.get('status') in store.TERMINAL:      # 排队期被取消
                 return
@@ -39,12 +49,18 @@ def run(root, rec, kind, hostEntry, command, token, app):
             store.finish(root, rec, 'error', error={
                 'code': 'transport_error',
                 'message': '执行失败: %s' % type(e).__name__})
-        finally:
-            store.RUNTIME.pop(rec['jobId'], None)
+    finally:
+        store.RUNTIME.pop(rec['jobId'], None)
+        store.SEMAPHORE.release()
+
+def _remainingSec(rec):
+    budget = int(rec.get('timeoutSec') or store.DEFAULT_TIMEOUT_SEC)
+    created = float(rec.get('createdAt') or time.time())
+    return created + budget - time.time()
 
 
 def _deadline(rec):
-    return time.monotonic() + int(rec.get('timeoutSec') or store.DEFAULT_TIMEOUT_SEC)
+    return time.monotonic() + max(_remainingSec(rec), 0)
 
 
 def _local(root, rec, command, cancel):
@@ -106,23 +122,26 @@ def _local(root, rec, command, cancel):
 
 
 def _killLocal(proc):
+    if proc.poll() is not None:     # 已退出不杀，防 PID/PGID 复用误杀
+        return
     if os.name == 'nt':
         killTree(proc.pid)
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
-        try:
-            proc.wait(timeout=2)
-            return
-        except subprocess.TimeoutExpired:
-            pass
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
-
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        proc.wait(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    if proc.poll() is not None:     # SIGKILL 前复查（Neon P1-4）
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
 
 def _ssh(root, rec, hostEntry, command, cancel):
     try:
@@ -131,9 +150,20 @@ def _ssh(root, rec, hostEntry, command, cancel):
         channel = transport.open_session(timeout=10)
     except Exception as e:
         return store.finish(root, rec, 'error', error={
-            'code': 'transport_error', 'message': 'SSH 执行失败: %s' % e})
+            'code': 'transport_error',
+            'message': 'SSH 执行失败: %s' % str(e)[:200]})
+    # Windows 判定（Neon P0-3）：shell 显式 powershell/pwsh，或未指定
+    # shell 且主机声明 os=windows；显式 bash/sh 仍走 POSIX 外壳。
+    shell = str(rec.get('shell') or '').strip().lower()
+    windows = shell in ('powershell', 'pwsh') or (
+        not shell and str((hostEntry or {}).get('os') or '').lower()
+        == 'windows')
     channel.settimeout(1.0)
-    channel.exec_command(buildExecScript(command, rec.get('cwd') or ''))
+    channel.exec_command(buildWindowsExecScript(
+        command, rec.get('cwd') or '',
+        exe='pwsh.exe' if shell == 'pwsh' else 'powershell.exe')
+        if windows else
+                         buildExecScript(command, rec.get('cwd') or ''))
     channel.shutdown_write()
     deadline, outcome, pid = _deadline(rec), '', None
     head = bytearray()          # 首包找 __PID__ 标记，剥掉不进日志
@@ -146,7 +176,7 @@ def _ssh(root, rec, hostEntry, command, cancel):
                 got = True
                 if not headDone:
                     head += chunk
-                    match = re.search(rb'__PID__(\d+)\r?\n', bytes(head))
+                    match = re.search(rb'\A__PID__(\d+)\r?\n', bytes(head))
                     if match:
                         pid = int(match.group(1))
                         with store.LOCK:
@@ -168,7 +198,7 @@ def _ssh(root, rec, hostEntry, command, cancel):
                 break
             if cancel.is_set() or time.monotonic() >= deadline:
                 outcome = 'cancelled' if cancel.is_set() else 'timed_out'
-                killRemoteGroup(transport, pid)
+                killRemoteGroup(transport, pid, windows=windows)
                 break
             if not got:
                 time.sleep(0.05)
@@ -180,7 +210,8 @@ def _ssh(root, rec, hostEntry, command, cancel):
             store.append(root, rec, 'stderr', channel.recv_stderr(65536))
     except Exception as e:
         return store.finish(root, rec, 'error', error={
-            'code': 'transport_error', 'message': 'SSH 执行失败: %s' % e})
+            'code': 'transport_error',
+            'message': 'SSH 执行失败: %s' % str(e)[:200]})
     finally:
         try:
             channel.close()
@@ -203,10 +234,13 @@ def _federation(root, rec, command, token, app, cancel):
     """
     payload = {'node': rec.get('node'), 'command': command,
                'cwd': rec.get('cwd') or '',
-               'timeoutSec': min(int(rec.get('timeoutSec')
-                                     or store.DEFAULT_TIMEOUT_SEC), 600)}
+               'timeoutSec': max(1, min(int(_remainingSec(rec)), 600))}
+    if rec.get('shell'):            # shell 透传（Neon P0-3），不静默丢弃
+        payload['shell'] = rec.get('shell')
     headers = {}
-    if token:
+    if isinstance(token, tuple) and len(token) == 2 and token[1]:
+        headers[token[0]] = token[1]    # 保留原认证头名，不混用
+    elif token:
         headers['Authorization' if token.startswith('Bearer ')
                 else 'X-Agent-Token'] = token
     with app.test_request_context('/api/agent/ssh/exec', method='POST',
@@ -216,7 +250,11 @@ def _federation(root, rec, command, token, app, cancel):
         resp, status = resp[0], resp[1]
     else:
         status = resp.status_code
-    body = resp.get_json(silent=True) or {}
+    body = resp.get_json(silent=True)
+    if not isinstance(body, dict):
+        return store.finish(root, rec, 'error', httpStatus=status, error={
+            'code': 'transport_error',
+            'message': '成员返回非 JSON 对象（HTTP %d）' % status})
     store.append(root, rec, 'stdout', str(body.get('out') or '').encode())
     store.append(root, rec, 'stderr', str(body.get('err') or '').encode())
     if body.get('outTruncated'):

@@ -566,17 +566,31 @@ POST /api/agent/exec/jobs/<job_id>/cancel   取消（幂等）
   `?wait=` 到期 job 还在跑 → 200 当前状态 + `waitTimedOut: true`，
   job 继续跑，拿 jobId 回来接着等。
 - `timeoutSec` 1–86400（缺省 600），异步不占连接可超同步 600 上限；
-  联邦成员节点经成员同步 exec 转发，有效上限仍 600，取消只标记并
-  丢弃回程结果（成员侧跑到其自身超时为止，best-effort）。本机/SSH
-  取消与超时真击杀（整树/远端进程组）。`scriptB64` 暂不支持 job，
-  显式 400，用同步 exec。
-- `idempotencyKey`（同令牌/主管内）：重试创建返回原 job
-  （200 + `deduplicated: true`），不重复执行。记录与日志落状态目录，
-  单流日志上限 2MiB（`stdoutTruncated` 标记）；服务重启后未终态 job
-  标 `error`/`interrupted`，不假装还在跑；终态保留 7 天。
-- 访问控制：只有创建令牌（同名）或同主管绑定令牌可查/取消（他人
-  403），输出可能含敏感内容不跨令牌开放。日志 `offset`/`limit` 增量
-  拉取，响应带 `nextStdoutOffset`/`nextStderrOffset` 与各流总字节。
+  **自创建起算含排队**（排队耗尽预算即 `timed_out`）。并发上限 16、
+  排队上限 64，排队满创建返 **429** `exec_queue_full`；`?wait=` 与
+  `inbox/wait` 长轮询共用并发上限 32，满返 **503** `long_wait_busy`
+  （稍后重试，不是 job 失败）。联邦成员节点经成员同步 exec 转发
+  （`shell` 原样透传、原认证头名保留），有效上限仍 600，取消只标记
+  并丢弃回程结果，响应带 `cancelBestEffort: true`（成员侧可能仍在
+  跑到其自身超时为止）。本机/SSH 取消与超时真击杀（整树/远端进程
+  组；SSH `shell: powershell|pwsh` 或未指定 shell 且主机声明
+  `os: windows` 时走 Windows 外壳 + `taskkill /T`，显式 `bash|sh`
+  走 POSIX 外壳；其余 shell 值 400）。`scriptB64` 暂不支持 job，
+  显式 400，用同步 exec。勿在 `command` 里直接拼明文密钥——命令
+  与输出会落盘（目录 0700、文件 0600）并进审计摘要。
+- `idempotencyKey`（同令牌 id/主管内）：同参数重试创建返回原 job
+  （200 + `deduplicated: true`），不重复执行；**同 key 不同参数**
+  （node/command/cwd/shell 指纹不符）返 **409**
+  `idempotency_conflict`，不静默吞新命令。记录与日志落状态目录，
+  单流日志上限 2MiB（`stdoutTruncated` 标记，截断后 `offset`/`tail`
+  仍按已落盘字节计）；服务重启后未终态 job 标
+  `error`/`interrupted`，不假装还在跑；终态保留 7 天。
+- 访问控制：只有创建令牌（按**唯一令牌 id**，绝不按可碰撞的令牌名）
+  或同主管绑定令牌可查/取消（他人 403），输出可能含敏感内容不跨
+  令牌开放；令牌绑定主管非 `active`（paused/retired）时不可新建
+  job（403 `lead_not_active`）。日志 `offset`/`limit` 增量拉取，
+  响应带 `nextStdoutOffset`/`nextStderrOffset` 与各流总字节，
+  `stdoutBytes` 与落盘文件长度严格同步。
 - CLI：`deskport exec --async [--idempotency-key K] -- <command>`、
   `job-status <id> [--wait 秒] [--exit-code]`、`job-logs <id>
   [--offset N] [--tail]`、`job-cancel <id>`、`job-list`。
@@ -1260,6 +1274,10 @@ GET  /api/agent/leads/inbox/wait?since=<seq>&timeout=<秒>
   原生事件长轮询（Dot CLI 改进②）：since 游标（after 同义）、timeout
   1–600 缺省 30（wait 同义，0=立即返回）。到期无新事件不是错误：
   200 + events=[] + timedOut=true，cursor 原样返回继续等即可。
+  鉴权三重门（与 peer/webhook 同口径）：仅全权智能体令牌（kind
+  空/agent），受限（upload/share）/设备/联邦/票据 **403**；绑定
+  主管非 `active` **403** `lead_not_active`；未绑定 **400**
+  `lead_not_bound`。长等并发满 **503** `long_wait_busy`。
 ```
 
 每条条目带幂等 `event_id`（=`"<leadId>:<seq>"`，另有同值 `eventId`）：
@@ -1442,10 +1460,19 @@ POST /api/agent/message
   高危 MIME 降级 octet-stream，attachment+nosniff）。收件箱截头/主管
   删除联动清理附件，孤儿批次由 sweeper 引用 GC 回收。
   CLI：`peer-message --attach 文件`（数量/大小预检，响应逐项核查
-  sha256+size，旧服务端丢附件/不符明确报错）、
-  `inbox-attachment <seq> <idx> --out 路径 [--expect-sha256 H]`
-  （原子写，期望哈希不符不落盘，输出带 sha256+size）。
-  与安卓设备收件箱是两套，不互通。
+  sha256+size）、`inbox-attachment <seq> <idx> --out 路径
+  [--expect-sha256 H]`（默认强校验下载响应头 sha256/size，
+  `--expect-sha256` 须 64 位 hex，原子写、不符不落盘，输出带
+  sha256+size；`--json` 错误 envelope 保留 `httpStatus` 与服务端
+  `code`）。与安卓设备收件箱是两套，不互通。
+- **新旧 CLI/服务端混跑矩阵**（部署顺序：**先服务端，后 CLI**）：
+
+  | 组合 | peer 附件 | inbox-attachment | exec job / inbox-wait / --json |
+  |---|---|---|---|
+  | 新 CLI + 新服务端 | sha256+size 全核查 | 响应头+期望哈希全核查 | 全可用 |
+  | 新 CLI + 旧服务端（4aec0ca） | 附件已落箱但响应无 sha256 → 退出码 1、`attachment_unconfirmed_legacy`，**勿盲目重发**（会重复），先升级服务端 | 无响应头则只核 `--expect-sha256`（给了才核） | 端点不存在 404，envelope 带 `httpStatus` |
+  | 旧 CLI + 新服务端 | 不核查响应 sha256，照常发送成功 | 不核响应头，照常落盘 | 旧 CLI 无此子命令/flag |
+  | 旧 CLI + 旧服务端 | 原行为 | 原行为 | 无 |
 - `context`：随消息落箱（`ref.context`），序列化 ≤500 字符——超限时**逐键
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
 - 不做：群聊/公告板、在线状态、已读回执、消息编辑删除。

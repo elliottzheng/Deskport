@@ -22,6 +22,7 @@ DEFAULT_TIMEOUT_SEC = 600
 RETENTION_SEC = 7 * 86400
 MAX_JOBS = 500
 MAX_CONCURRENT = 16
+MAX_QUEUED = 64          # 排队上限（Neon P1-2）：满返 429，不无上限起线程
 JOB_ID_RE = re.compile(r'^job_[0-9a-f]{16}$')
 LOCK = threading.RLock()
 SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT)
@@ -50,6 +51,10 @@ def registry(root):
             return reg
         reg = {}
         try:
+            os.chmod(root, 0o700)   # 存量目录/文件一并收紧（P0-2）
+        except OSError:
+            pass
+        try:
             names = os.listdir(root)
         except OSError:
             names = []
@@ -71,14 +76,33 @@ def registry(root):
                                   'message': '服务重启，未终态 job 已中断'})
                 persist(root, rec)
             reg[rec['jobId']] = rec
+            for path in paths(root, rec['jobId']):
+                try:
+                    os.chmod(path, 0o600)
+                except OSError:
+                    pass
         REGISTRIES[root] = reg
         return reg
 
 
+def _ensureRoot(root):
+    """exec_jobs 目录 0700（Neon P0-2）：命令与输出可能含敏感内容。"""
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
+
+
 def persist(root, rec):
     try:
-        os.makedirs(root, exist_ok=True)
-        state.atomicWriteJson(paths(root, rec['jobId'])[0], rec)
+        _ensureRoot(root)
+        path = paths(root, rec['jobId'])[0]
+        state.atomicWriteJson(path, rec)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     except OSError:
         pass            # 落盘失败不拦执行；内存注册表仍可查（重启才丢）
 
@@ -90,38 +114,75 @@ def public(rec):
         'timedOut', 'error', 'httpStatus', 'pid', 'stdoutBytes',
         'stderrBytes', 'stdoutTruncated', 'stderrTruncated')}
     out['id'] = rec['jobId']
+    out['cancelBestEffort'] = bool(rec.get('cancelBestEffort'))
     return out
 
 
+def ownerIdOf(agent):
+    """归属键（Neon P0-2）：智能体令牌用唯一 id，绝不用可碰撞 name。
+
+    联邦/直连票据是合成条目（id 缺失或恒为 'federation'），用
+    kind+来源名作键且空名不成立；其余 kind 无稳定 id 返回 ''，
+    只能靠同主管 lead 匹配。"""
+    agent = agent or {}
+    kind = str(agent.get('kind') or '')
+    if kind in ('', 'agent'):
+        return str(agent.get('id') or '')
+    if kind in ('federation', 'direct-ticket'):
+        name = str(agent.get('name') or '').strip()
+        return '%s:%s' % (kind, name) if name else ''
+    return ''
+
+
 def owned(agent, rec, lead=''):
-    if str(agent.get('name') or '') == str(rec.get('owner') or ''):
+    ownerId = ownerIdOf(agent)
+    if ownerId and ownerId == str(rec.get('ownerId') or ''):
         return True
-    lead = lead or str(agent.get('lead') or '')
+    lead = lead or str((agent or {}).get('lead') or '')
     return bool(lead) and lead == str(rec.get('lead') or '')
 
 
 def append(root, rec, stream, chunk):
-    """增量落日志（单流 2MiB 上限）；超限丢弃后续并打 truncated。"""
+    """增量落日志（单流 2MiB 上限）；超限丢弃后续并打 truncated。
+
+    写盘纳入同一把 LOCK 且先写后记账（Neon P1-3）：并发读日志时
+    stdoutBytes 与文件长度严格同步，不短读不错位。已终态（如先被
+    cancel）丢弃迟到输出（Neon P1-4），终态后日志不再增长。"""
     if not chunk:
         return
     sizeKey, truncKey = stream + 'Bytes', stream + 'Truncated'
+    path = paths(root, rec['jobId'])[1 if stream == 'stdout' else 2]
     with LOCK:
+        if rec.get('status') in TERMINAL:
+            return
         size = int(rec.get(sizeKey) or 0)
         if size >= MAX_OUTPUT_BYTES:
             rec[truncKey] = True
             return
         keep = chunk[:MAX_OUTPUT_BYTES - size]
-        if len(keep) < len(chunk):
+        written = 0
+        try:
+            _ensureRoot(root)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                         0o600)
+            if hasattr(os, 'fchmod'):
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    pass
+            try:
+                view = memoryview(keep)
+                while view:
+                    n = os.write(fd, view)
+                    written += n
+                    view = view[n:]
+            finally:
+                os.close(fd)
+        except OSError:
+            pass            # written 只计实际落盘字节，记账不撒谎
+        rec[sizeKey] = size + written
+        if written < len(chunk):
             rec[truncKey] = True
-        rec[sizeKey] = size + len(keep)
-    path = paths(root, rec['jobId'])[1 if stream == 'stdout' else 2]
-    try:
-        os.makedirs(root, exist_ok=True)
-        with open(path, 'ab') as f:
-            f.write(keep)
-    except OSError:
-        pass
-
 
 def finish(root, rec, status, exitCode=None, error=None, httpStatus=None):
     """终态落定；已终态（如先被 cancel）不覆盖——取消优先于回程结果。"""

@@ -80,3 +80,122 @@ def render_exit(exc):
     if isinstance(exc, CliExit):
         return exc.exit_code
     return exc.code if isinstance(exc.code, int) else 1
+
+
+# ---------------------------------------------------------------- 附件核查
+# peer-message --attach 响应核查与 inbox-attachment 下载（Neon P1-5/P1-6）：
+# 错误一律 CliExit 带 code/httpStatus，--json envelope 不丢契约。
+
+def verify_peer_attachments(expect, result):
+    """expect=[{name,size,sha256}]，result 为服务端响应；不符抛 CliExit。
+
+    区分三类：数量不符/字段不符 = attachment_unconfirmed；响应带附件
+    但无 sha256 字段（4aec0ca 旧服务端）= attachment_unconfirmed_legacy，
+    消息与附件多半已落箱，勿盲目重发（会重复），先升级服务端。"""
+    got = (result or {}).get('attachments') or []
+    if not isinstance(got, list) or any(
+            not isinstance(g, dict) for g in got):
+        got = []
+    if len(got) != len(expect):
+        raise CliExit('错误: 服务端未确认附件完整性（数量不符: 期望 %d，'
+                      '响应 %d）；消息 seq=%s 已落箱但附件未确认送达'
+                      % (len(expect), len(got), (result or {}).get('seq')),
+                      code='attachment_unconfirmed', data=result)
+    legacy = [e['name'] for e, g in zip(expect, got)
+              if not g.get('sha256')]
+    bad = [e['name'] for e, g in zip(expect, got)
+           if g.get('sha256') and (g.get('sha256') != e['sha256']
+                                   or g.get('size') != e['size'])]
+    if bad:
+        raise CliExit('错误: 服务端未确认附件完整性（sha256/size 不符: '
+                      '%s）；消息 seq=%s 已落箱但附件未确认送达'
+                      % (', '.join(bad), (result or {}).get('seq')),
+                      code='attachment_unconfirmed', data=result)
+    if legacy:
+        raise CliExit('错误: 服务端未返回附件 sha256（疑似旧版本服务端，'
+                      '附件 %s）；消息 seq=%s 与附件多半已落箱，请勿盲目'
+                      '重发，先升级服务端再核查'
+                      % (', '.join(legacy), (result or {}).get('seq')),
+                      code='attachment_unconfirmed_legacy', data=result)
+
+
+def download_attachment(base, token, seq, idx, out_path, expect_sha256=''):
+    """下载收件箱附件并核查后原子落盘，返回 {ok,out,size,sha256}。
+
+    默认强校验响应头 X-Deskport-Attachment-Sha256/-Size（存在时）；
+    --expect-sha256 须 64 位 hex；HTTP 错误保留 httpStatus 与服务端
+    code；outDir 不存在自动创建，写失败转 CliExit 不吐 traceback。"""
+    import hashlib
+    import os
+    import re
+    import tempfile
+    import urllib.error
+    import urllib.request
+    expect = str(expect_sha256 or '').strip().lower()
+    if expect and not re.fullmatch(r'[0-9a-f]{64}', expect):
+        raise CliExit('错误: --expect-sha256 须为 64 位 hex（当前 %r）'
+                      % expect_sha256, code='invalid_argument')
+    req = urllib.request.Request(
+        base.rstrip('/') + '/api/agent/leads/inbox/%d/attachments/%d'
+        % (seq, idx), headers={'X-Agent-Token': token})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+            headers = getattr(resp, 'headers', None) or {}
+    except urllib.error.HTTPError as e:
+        body = {}
+        try:
+            body = json.loads(e.read().decode('utf-8', 'replace'))
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        raise CliExit('错误: 附件下载失败 HTTP %d %s'
+                      % (e.code, body.get('error') or e.reason or ''),
+                      code=str(body.get('code') or 'http_error'),
+                      http_status=e.code, data=body or None)
+    except (urllib.error.URLError, OSError) as e:
+        raise CliExit('错误: 附件下载失败 %s' % e,
+                      code='download_failed')
+    digest = hashlib.sha256(data).hexdigest()
+    head_sha = str(headers.get('X-Deskport-Attachment-Sha256')
+                   or '').strip().lower()
+    head_size = str(headers.get('X-Deskport-Attachment-Size')
+                    or '').strip()
+    if head_sha and head_sha != digest:
+        raise CliExit('错误: 附件 sha256 与响应头不符（响应头 %s，实际 '
+                      '%s），未落盘' % (head_sha, digest),
+                      code='attachment_sha256_mismatch',
+                      data={'size': len(data), 'sha256': digest})
+    if head_size:
+        try:
+            size_ok = int(head_size) == len(data)
+        except ValueError:
+            size_ok = False
+        if not size_ok:
+            raise CliExit('错误: 附件 size 与响应头不符（响应头 %s，实际 '
+                          '%d），未落盘' % (head_size, len(data)),
+                          code='attachment_size_mismatch',
+                          data={'size': len(data), 'sha256': digest})
+    if expect and expect != digest:
+        raise CliExit('错误: 附件 sha256 不符（期望 %s，实际 %s），未落盘'
+                      % (expect, digest),
+                      code='attachment_sha256_mismatch',
+                      data={'size': len(data), 'sha256': digest})
+    out_dir = os.path.dirname(os.path.abspath(out_path))
+    tmp = None
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix='.tmp-attach-')
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        os.replace(tmp, out_path)
+        tmp = None
+    except OSError as e:
+        raise CliExit('错误: 附件落盘失败 %s' % e, code='output_error',
+                      data={'size': len(data), 'sha256': digest})
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    return {'ok': True, 'out': out_path, 'size': len(data),
+            'sha256': digest}
