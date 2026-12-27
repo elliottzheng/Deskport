@@ -51,17 +51,30 @@ Windows/Linux/macOS 通用），配置 `~/.deskport/config.json`（600）。
 Hub 下行帧全部签名，成员用钉扎公钥验签。
 
 CLI 全覆盖子命令：login/profile/nodes/status/hosts/lead/registry、
-exec（--timeout 秒，缺省 600）/task/task-list/task-status/task-wait/
+exec（--timeout 秒，缺省 600；--async 长命令 job，job-status/job-logs/
+job-cancel/job-list 跟进）/task/task-list/task-status/task-wait/
 task-message/task-close/task-cancel/task-answer/task-result/
-task-permission（--allow-once/--deny）、inbox/inbox-ack、peer-message（平级消息落对方收件箱）、webhook set/get/delete/test（外部主管 webhook 回调：https+HMAC 签名+重试，收件箱新条目主动推送免长轮询）、
+task-permission（--allow-once/--deny）、inbox/inbox-wait（原生事件长轮询，
+幂等 event_id）/inbox-ack、peer-message（平级消息落对方收件箱，附件
+sha256+size 核查）、webhook set/get/delete/test（外部主管 webhook 回调：https+HMAC 签名+重试，payload 带幂等 event_id，收件箱新条目主动推送免长轮询）、
 wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
 feedback <text>|--get <id>、sftp-list/get/put/delete/mkdir/rename、
 call METHOD PATH [JSON]、
 federation invite|join-out|update-all|update-status|remove-member|direct-ticket、
 task-watch（--auto-approve 护栏 --deny 正则，缺省只含通用危险动作；
 站点私有规则经 --deny 或环境变量 DESKPORT_TASK_WATCH_DENY 配置）。
-JSON 参数解析失败直接报位置与示例，不抛 traceback。CLI 正本是
-sdk/deskport_cli.py（分发在 sdk/deskport_cli_commands.py）；
+JSON 参数解析失败直接报位置与示例，不抛 traceback。
+统一 JSON envelope（Dot CLI 改进③）：全局 `--json` 或任一子命令
+`--json`（flags 一致）时 stdout 只输出一个 versioned envelope——成功
+`{"version":1,"ok":true,"data":...}`，失败
+`{"version":1,"ok":false,"error":{"code","message"[,"httpStatus"]}}`
+（服务端 code 原样透传；部分成功 error 旁带 data）。ok 表示 CLI/API
+操作成败，命令退出码/job 状态在 data 里；exec 同步进程退出码仍镜像
+命令退出码（超时 124）。非 --json 行为不变（摘要表格/原始 JSON/
+一行人话错误）。task-watch --json 逐事件输出 NDJSON envelope。
+CLI 正本是
+sdk/deskport_cli.py（分发在 sdk/deskport_cli_commands.py，envelope 在
+sdk/deskport_cli_envelope.py）；
 .agents/skills/deskport/deskport.py 是技能包单文件客户端，冻结为
 离线退路、不再新增子命令（driver.py/wi.py 以库方式 import 它，
 技能包只发单文件，删除它需先改技能包分发形态）。

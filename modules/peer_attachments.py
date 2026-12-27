@@ -14,6 +14,7 @@ QuotaExceeded）；收件箱截头删被截条目的批次（removeEntryBatches�
 保护）的孤儿目录删除。路径一律 realpath 根边界校验，符号链接
 逃逸根外即拒；文件 0600、目录 0700。
 """
+import hashlib
 import os
 import re
 import shutil
@@ -117,7 +118,8 @@ def leadUsage(leadId):
 def storeBatch(leadId, files):
     """先落盘：files=[(name,ctype,bytes)] → (batch, meta)。
 
-    meta 不含 downloadUrl（seq 落箱才定，端点响应时补）；任一文件写
+    meta 含 sha256+size（发送响应/收件箱条目/下载头三处同值，收发双方
+    可核查完整性）；不含 downloadUrl（seq 落箱才定，端点响应时补）；任一文件写
     失败清理整批并抛 OSError，调用方不落箱。配额超限抛 QuotaExceeded
     （落盘前查，不留半批）。0 字节附件允许（口径：照存照下）。
     """
@@ -145,7 +147,8 @@ def storeBatch(leadId, files):
                 f.write(data)
             meta.append({'name': safeName(name),
                          'contentType': cleanContentType(ctype),
-                         'size': len(data), 'batch': batch})
+                         'size': len(data), 'batch': batch,
+                         'sha256': hashlib.sha256(data).hexdigest()})
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise

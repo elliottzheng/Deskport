@@ -296,7 +296,7 @@ def test_report_down_side_and_up_filter(env):
     entry = json.loads(lines[0])
     assert entry['dir'] == 'down' and entry['kind'] == 'report'
     assert entry['text'] == 'B3 已完成，结论见任务卡'
-    assert set(entry) == {'seq', 'dir', 'kind', 'at', 'text', 'ref'}
+    assert set(entry) == {'seq', 'dir', 'kind', 'at', 'text', 'ref', 'eventId'}
     # up 过滤：主管读下属事件的端点看不到自己的汇报
     assert inboxEntries(env, L)[0] == []
     # down 侧固定 report：传别的 kind 也归一

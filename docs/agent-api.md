@@ -541,6 +541,46 @@ POST /api/agent/ssh/exec
 不重试。同一主机的建连动作按主机串行化，已建立的池化连接继续复用并支持并发
 channel；不做全局连接限流。旧客户端只发 `command` 的行为与响应不变。
 
+### 长命令 exec job（稳定 job_id，Dot CLI 改进①）
+
+同步 exec 占一条 HTTP 连接，客户端断线/等待超时就丢结果。长命令改用
+job：创建立即返回稳定 `jobId`，之后随时查状态/增量日志/取消。
+
+```text
+POST /api/agent/exec/jobs
+{"node": "local", "command": "make test", "cwd": "/path",
+ "timeoutSec": 3600, "idempotencyKey": "<可选>"}
+→ 202 {"jobId": "job_...", "id": "job_...", "status": "queued", ...}
+GET  /api/agent/exec/jobs?limit=50          本令牌/主管近期 job 列表
+GET  /api/agent/exec/jobs/<job_id>?wait=600 状态（wait 长等到终态）
+GET  /api/agent/exec/jobs/<job_id>/logs?offset=0&limit=65536[&tail=1]
+POST /api/agent/exec/jobs/<job_id>/cancel   取消（幂等）
+```
+
+- 状态机 `queued → running → succeeded | failed | timed_out | cancelled
+  | error`，字段分离不互相冒充：`exitCode` 只在命令真跑完时有值
+  （`failed` 带非零码、`error` 为 null）；`timed_out` 是被超时击杀
+  （`exitCode: null`、`timedOut: true`）；`error` 是传输/基础设施失败
+  （`error: {code, message}`、`exitCode: null`，HTTP 层失败另带
+  `httpStatus`）；`cancelled` 是取消。**等待超时不是失败**：
+  `?wait=` 到期 job 还在跑 → 200 当前状态 + `waitTimedOut: true`，
+  job 继续跑，拿 jobId 回来接着等。
+- `timeoutSec` 1–86400（缺省 600），异步不占连接可超同步 600 上限；
+  联邦成员节点经成员同步 exec 转发，有效上限仍 600，取消只标记并
+  丢弃回程结果（成员侧跑到其自身超时为止，best-effort）。本机/SSH
+  取消与超时真击杀（整树/远端进程组）。`scriptB64` 暂不支持 job，
+  显式 400，用同步 exec。
+- `idempotencyKey`（同令牌/主管内）：重试创建返回原 job
+  （200 + `deduplicated: true`），不重复执行。记录与日志落状态目录，
+  单流日志上限 2MiB（`stdoutTruncated` 标记）；服务重启后未终态 job
+  标 `error`/`interrupted`，不假装还在跑；终态保留 7 天。
+- 访问控制：只有创建令牌（同名）或同主管绑定令牌可查/取消（他人
+  403），输出可能含敏感内容不跨令牌开放。日志 `offset`/`limit` 增量
+  拉取，响应带 `nextStdoutOffset`/`nextStderrOffset` 与各流总字节。
+- CLI：`deskport exec --async [--idempotency-key K] -- <command>`、
+  `job-status <id> [--wait 秒] [--exit-code]`、`job-logs <id>
+  [--offset N] [--tail]`、`job-cancel <id>`、`job-list`。
+
 本机专用别名：`POST /api/agent/local/exec` 等价于 `/api/agent/ssh/exec` + `node: "local"`；
 `POST /api/agent/local/sftp/list`、`POST /api/agent/local/sftp/get`、`POST /api/agent/local/sftp/put`
 同理等价于 `/api/agent/sftp/*` + 本机（免填 `node`）。
@@ -1213,9 +1253,22 @@ POST /api/agent/leads/report   {"text": "...", "ref"?}
 POST /api/agent/leads/inbox/ack   {"seq": n}
 → {"ok": true, "readSeq": n}
   确认读到哪；readSeq 只增不减，条目不删
+
+GET  /api/agent/leads/inbox/wait?since=<seq>&timeout=<秒>
+→ {"events": [{event_id, eventId, seq, kind, at, text, ref, resolved}],
+   "cursor": n, "lastSeq": n, "timedOut": false, "lead": {...}, "note": "..."}
+  原生事件长轮询（Dot CLI 改进②）：since 游标（after 同义）、timeout
+  1–600 缺省 30（wait 同义，0=立即返回）。到期无新事件不是错误：
+  200 + events=[] + timedOut=true，cursor 原样返回继续等即可。
 ```
 
-没绑主管（含设备/联邦令牌）打这三个端点：
+每条条目带幂等 `event_id`（=`"<leadId>:<seq>"`，另有同值 `eventId`）：
+seq 每主管单调递增且截头不复用，同一条目长轮询重读、wait、webhook
+重试三通道 id 恒定，消费方按 `event_id` 去重即可安全重放。inbox 读
+接口的 entries 同样带 `event_id`/`eventId`。CLI：
+`deskport inbox-wait [--since N] [--timeout 秒]`。
+
+没绑主管（含设备/联邦令牌）打这几个端点：
 
 ```text
 → 400 {"error": "当前令牌未绑定主管；先用 /api/settings/leads 建主管并绑令牌"}
@@ -1381,13 +1434,17 @@ POST /api/agent/message
 - 附件：`attachments:[{name,contentType,dataBase64}]` 最多 5 个、单文件
   5MB、总 10MB、单主管总配额 100MB，超限/非法 base64 400（配额 413）
   明确拒绝；0 字节附件照存照下。先落盘后原子落箱，落盘失败不落箱。
-  响应带 `attachments:[{name,contentType,size,batch,downloadUrl}]`，
-  条目 meta 带 batch；收方本人令牌
+  响应带 `attachments:[{name,contentType,size,sha256,batch,downloadUrl}]`，
+  条目 meta 同带 `size`+`sha256`，下载响应头带
+  `X-Deskport-Attachment-Sha256`/`-Size` 三处同值可核查完整性；
+  收方本人令牌
   `GET /api/agent/leads/inbox/<int:seq>/attachments/<int:idx>` 下载（他人 404；
   高危 MIME 降级 octet-stream，attachment+nosniff）。收件箱截头/主管
   删除联动清理附件，孤儿批次由 sweeper 引用 GC 回收。
-  CLI：`peer-message --attach 文件`（数量/大小预检，旧服务端丢附件
-  明确报错）、`inbox-attachment <seq> <idx> --out 路径`（原子写）。
+  CLI：`peer-message --attach 文件`（数量/大小预检，响应逐项核查
+  sha256+size，旧服务端丢附件/不符明确报错）、
+  `inbox-attachment <seq> <idx> --out 路径 [--expect-sha256 H]`
+  （原子写，期望哈希不符不落盘，输出带 sha256+size）。
   与安卓设备收件箱是两套，不互通。
 - `context`：随消息落箱（`ref.context`），序列化 ≤500 字符——超限时**逐键
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
@@ -1400,8 +1457,11 @@ POST /api/agent/leads/webhook/test
 
 - 外部主管 webhook 回调：收件箱新条目主动推送免长轮询。仅全权智能体
   令牌（kind 空/agent）且绑定主管 active 可管理；受限/联邦/设备/票据 403。
-- 投递 POST `{id,event,leadId,seq,kind,at}`，头
+- 投递 POST `{id,event_id,eventId,event,leadId,seq,kind,at}`，头带
+  `X-Deskport-Event-Id` 与
   `X-Deskport-Signature: t=<unix>,v1=HMAC-SHA256(secret, t+'.'+body)`；
+  `event_id` 幂等（与 inbox/wait 同一 id，重试恒定，按它去重），
+  `id` 是单次投递 id；
   接收方须验签且 `|now-t|<=300s` 防重放。`includeText` 缺省 False 只推
   seq/kind，正文自己拉 inbox；开 True 会把正文散到回调端点，慎用
   （且只带前 1000 字预览，与正文 20000 字落箱口径不同，全文拉 inbox）。

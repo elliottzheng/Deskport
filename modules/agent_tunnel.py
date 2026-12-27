@@ -234,7 +234,7 @@ def _windowsWaitCommand(pid):
             '-EncodedCommand ' + encoded)
 
 
-def _killRemoteGroup(transport, pid, windows=False):
+def killRemoteGroup(transport, pid, windows=False):
     if not pid:
         return
     try:
@@ -256,6 +256,9 @@ def _killRemoteGroup(transport, pid, windows=False):
         ch.close()
     except Exception as exc:
         log.warning('ssh kill failed pid=%s windows=%s error=%s', pid, windows, exc)
+
+
+_killRemoteGroup = killRemoteGroup
 
 
 def execOnHost(hostEntry, command, timeoutSec, cwd='', client=None, windows=False):
@@ -285,7 +288,7 @@ def execOnHost(hostEntry, command, timeoutSec, cwd='', client=None, windows=Fals
         if time.monotonic() >= deadline:
             timedOut = True
             match = re.search(rb'__PID__(\d+)\r?\n', bytes(stdoutBuf))
-            _killRemoteGroup(transport, int(match.group(1)) if match else None,
+            killRemoteGroup(transport, int(match.group(1)) if match else None,
                              windows=windows)
             break
         if not got:

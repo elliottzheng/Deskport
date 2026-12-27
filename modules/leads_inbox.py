@@ -99,7 +99,10 @@ def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT, attachments=N
     with _LOCK, state.fileLock(path):
         entries = readAll(leadId)
         seq = max((int(e.get('seq') or 0) for e in entries), default=0) + 1
+        # eventId 幂等事件 id（leadId:seq，截头不复用 seq 故恒定）：
+        # 长轮询/wait/webhook 三通道同 id，消费方按它去重（inbox_events）
         entry = {'seq': seq, 'dir': direction, 'kind': kind,
+                 'eventId': '%s:%d' % (leadId, seq),
                  'at': time.time(), 'text': text, 'ref': ref}
         if attachments: entry['attachments'] = attachments
         if len(entries) < MAX_ENTRIES:
@@ -396,6 +399,8 @@ def agentInbox():
         entries, lastSeq = entriesAfter(lead['id'], after, 'up')
     for entry in entries:
         entry['resolved'] = entryResolved(lead, entry)
+        entry['event_id'] = entry['eventId'] = str(
+            entry.get('eventId') or '%s:%s' % (lead['id'], entry.get('seq')))
     return jsonify({'entries': entries, 'lastSeq': lastSeq,
                     'lead': {'id': lead.get('id') or '',
                              'name': lead.get('name') or ''},
