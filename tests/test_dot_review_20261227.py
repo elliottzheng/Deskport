@@ -166,3 +166,82 @@ def test_new_target_clears_old_health():
     row = push.record(WS, 'offline', 'b2', lastError='成员离线')
     assert row['targetBuild'] == 'b2' and row['healthOk'] is False
     assert row['doneAt'] == 0
+
+
+# 预验收 WS-1 并发重复投递: 同一预分配 id 并发建卡只建一次
+def test_concurrent_duplicate_delivery_creates_once(monkeypatch):
+    from modules import tasks_api
+    created = []
+    guard = threading.Lock()
+
+    def fake_inner(data, start=True, requested_task_id=''):
+        with guard:
+            if requested_task_id in created:
+                return {'task': {'id': requested_task_id},
+                        'idempotent': True}, 202
+        time.sleep(0.05)          # 拉开检查-落盘窗口, 无串行必双建
+        with guard:
+            created.append(requested_task_id)
+        return {'task': {'id': requested_task_id}}, 202
+
+    monkeypatch.setattr(tasks_api, '_createTaskResponseInner', fake_inner)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(
+        tasks_api.createTaskResponse({'prompt': 'hi'},
+                                     requested_task_id='b' * 12)))
+        for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert created == ['b' * 12]
+    assert sum(1 for body, _c in results if body.get('idempotent')) == 7
+    from modules import task_create_lock
+    assert task_create_lock._locks == {}     # 锁表引用计数回收
+
+
+# 预验收 WS-2 跨目标竞态: 旧目标迟到 accepted 不覆盖新目标 done
+def test_stale_target_late_accepted_not_overwrite_new_done():
+    def old_push():
+        # 旧目标 b2 推送途中, 新目标 b3 已认领并健康确认 done
+        push.recordPending([WS], 'b3', 'rev3')
+        push.reconcile(WS, {'build': 'b3', 'codeRev': 'rev3',
+                            'updateState': 'done'})
+        return {'accepted': True}, 202
+
+    _p, _c, row = push.pushWithRetry(WS, old_push, 'b2', 'rev2')
+    assert row['targetBuild'] == 'b3' and row['state'] == 'done'
+    assert row['healthOk'] is True
+
+
+def test_stale_target_retry_loop_stops_after_supersede():
+    calls = []
+
+    def old_push():
+        calls.append(1)
+        if len(calls) == 1:
+            push.recordPending([WS], 'b3', 'rev3')   # 新目标认领
+        return {'error': '忙', 'status': 'pushing', 'hubBusy': True}, 409
+
+    _p, _c, row = push.pushWithRetry(WS, old_push, 'b2', 'rev2',
+                                     delays=(0,), sleep=lambda s: None)
+    assert len(calls) == 1        # 被取代后不再重试旧包
+    assert row['targetBuild'] == 'b3' and row['state'] == 'pending'
+
+
+def test_reconcile_old_report_not_mark_new_target_done(monkeypatch):
+    push.recordPending([WS], 'b2', 'rev2')
+    real_get = push.get
+    swapped = []
+
+    def get_then_swap(mid):
+        row = real_get(mid)
+        if not swapped:           # 读到 b2 后、写回前新目标 b3 认领
+            swapped.append(1)
+            push.recordPending([WS], 'b3', 'rev3')
+        return row
+
+    monkeypatch.setattr(push, 'get', get_then_swap)
+    row = push.reconcile(WS, {'build': 'b2', 'codeRev': 'rev2',
+                              'updateState': 'done'})
+    assert row['targetBuild'] == 'b3' and row['state'] == 'pending'
