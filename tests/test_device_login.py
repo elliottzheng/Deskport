@@ -126,7 +126,7 @@ def test_bad_device_name_400_not_counted(env):
 # ---- 防爆破: 每 IP / 全局 ----
 
 def test_per_ip_lockout(env):
-    for _ in range(5):
+    for _ in range(20):
         assert login(env.client, password='wrong').status_code == 401
     limited = login(env.client, password='wrong')
     assert limited.status_code == 429

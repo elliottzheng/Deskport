@@ -13,7 +13,7 @@ import config
 from modules import events, leads_store
 from modules.client_ip import clientIp
 
-LOGIN_MAX_ATTEMPTS = 5
+LOGIN_MAX_ATTEMPTS = 20
 LOGIN_WINDOW_SECONDS = 60
 # 未登录时仍可访问: 登录页 + 登录页自身依赖的静态资源
 EXEMPT_PREFIXES = (

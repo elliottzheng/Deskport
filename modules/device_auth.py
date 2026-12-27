@@ -27,7 +27,7 @@ config.py 头注）；stateDirName 自带 dev/prod 隔离。条目:
 同一个鉴权入口/scope 白名单——upload/share 放行，exec 与 /api/tasks 照常 403。
 
 防暴力破解（接口暴露公网；内存计数，重启清零，与网页登录同档）:
-    - 每 IP: 60 秒内失败≥5 → 拒到失败滚出窗口（与 auth.py 同款）；
+    - 每 IP: 60 秒内失败≥20 → 拒到失败滚出窗口（与 auth.py 同款）；
     - 全局: 10 分钟内失败≥20 → 全局锁 10 分钟，触发写审计 device.lockout；
     - 锁定期间统一 429「尝试次数过多」；网页登录计数独立，不受影响。
 审计: device.login ok/fail/locked + device.lockout + device.logout；
@@ -56,7 +56,7 @@ MAX_DEVICES = 20
 MAX_NAME = 24
 BAD_NAME_CHARS = '<>"\'\r\n\t'
 
-IP_MAX_FAILURES = 5
+IP_MAX_FAILURES = 20
 IP_WINDOW_SECONDS = 60
 GLOBAL_MAX_FAILURES = 20
 GLOBAL_WINDOW_SECONDS = 600
