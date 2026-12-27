@@ -133,9 +133,9 @@ def pushWithRetry(remote, doPush, targetBuild='', targetCodeRev='',
                      keepDone=True, claim=True,
                      attempts=0, lastError='', deferred=False)
     seq = int(claimed.get('targetSeq') or 0)
-    payload, code, state = {}, 0, 'failed'
-    attempt = 0
-    while True:
+    payload, code, state, attempt = {}, 0, 'failed', 0
+    # Dot 复验 P1: backoff 期间新目标认领后, 旧代次不得再 doPush
+    while int((get(remote.get('id')) or {}).get('targetSeq') or 0) == seq:
         attempt += 1
         try:
             payload, code = doPush()

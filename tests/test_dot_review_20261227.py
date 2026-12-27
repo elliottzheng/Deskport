@@ -229,6 +229,26 @@ def test_stale_target_retry_loop_stops_after_supersede():
     assert row['targetBuild'] == 'b3' and row['state'] == 'pending'
 
 
+# Dot 复验 P1: backoff sleep 期间新目标认领, 醒来不得再 doPush 旧包
+def test_stale_target_no_push_after_backoff_supersede():
+    calls, sleeps = [], []
+
+    def old_push():
+        calls.append(1)
+        return {'error': '成员不可达'}, 502     # 可重试, 进退避
+
+    def sleep_then_supersede(delay):
+        sleeps.append(delay)
+        push.recordPending([WS], 'b3', 'rev3')   # 退避期间新目标认领
+
+    _p, _c, row = push.pushWithRetry(
+        WS, old_push, 'b2', 'rev2', delays=(5,),
+        sleep=sleep_then_supersede)
+    assert sleeps == [5]
+    assert len(calls) == 1        # backoff 后旧代次不再推送
+    assert row['targetBuild'] == 'b3' and row['state'] == 'pending'
+
+
 def test_reconcile_old_report_not_mark_new_target_done(monkeypatch):
     push.recordPending([WS], 'b2', 'rev2')
     real_get = push.get
