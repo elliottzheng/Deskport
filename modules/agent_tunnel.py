@@ -192,7 +192,7 @@ def buildPowershellInvocation(path, args):
             % (_psQuote(path), argsText))
 
 
-def buildWindowsExecScript(command, cwd):
+def buildWindowsExecScript(command, cwd, exe='powershell.exe'):
     """Windows PowerShell 外壳；只编码调用行，不把脚本正文拼进命令行。"""
     lines = ['$ErrorActionPreference="Continue"',
              '[Console]::OutputEncoding=[Text.UTF8Encoding]::new()',
@@ -201,7 +201,7 @@ def buildWindowsExecScript(command, cwd):
         lines.append('Set-Location -LiteralPath ' + _psQuote(cwd))
     lines.append(command)
     encoded = base64.b64encode('\n'.join(lines).encode('utf-16-le')).decode('ascii')
-    return ('powershell.exe -NoLogo -NoProfile -NonInteractive '
+    return (exe + ' -NoLogo -NoProfile -NonInteractive '
             '-ExecutionPolicy Bypass -EncodedCommand ' + encoded)
 
 

@@ -82,6 +82,8 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('agent_exec_jobs', 'agent_local'), # 本机 shell 解析/开关与同步 exec 同口径
     ('inbox_events', 'leads_inbox'),    # inbox 事件长轮询：同一存储/游标/落定判定
     ('inbox_events', 'leads_store'),    # 令牌绑定主管解析
+    ('inbox_events', 'agent_api'),      # 全权 scope 守卫（Neon P0-1 三重门）
+    ('agent_exec_jobs', 'leads_store'), # 绑定主管 active 校验（Neon P0-2）
     ('agent_exec_jobs', 'task_node'),   # 复合节点名解析（成员/子节点判定）
     ('agent_nodes', 'task_node'),     # task_node 是执行点(node/cwd)语义的唯一出处, 各特性只读消费
     ('agent_nodes', 'tasks_runner'),  # 本地/联邦引擎的会话线程委托 tasks_runner 跑 ACP

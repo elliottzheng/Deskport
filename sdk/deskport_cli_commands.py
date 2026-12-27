@@ -2,7 +2,7 @@
 """Deskport CLI 子命令分发 (从 deskport_cli 拆出守 400 行预算):
 task-*/sftp-*/wi-*/federation/call/inbox/feedback 与 task-watch。
 call_fn 由 deskport_cli.call 注入 (profile/token 已绑定在调用方)。"""
-import base64, hashlib, json, mimetypes, os, re, sys, tempfile, time
+import base64, hashlib, json, mimetypes, os, re, sys, time
 import urllib.parse, urllib.request, uuid
 import deskport_cli_envelope as envelope
 CliExit = envelope.CliExit
@@ -258,49 +258,13 @@ def dispatch(args, base, token, prof, call_fn):
                     'contentType': mimetypes.guess_type(path)[0] or 'application/octet-stream',
                     'dataBase64': base64.b64encode(data).decode()})
         result = call_fn(base, '/api/agent/message', token, body)
-        if args.attach:
-            got = (result or {}).get('attachments') or []
-            bad = [e['name'] for e, g in zip(expect, got)
-                   if g.get('sha256') != e['sha256']
-                   or g.get('size') != e['size']]
-            if len(got) != len(args.attach) or bad:
-                # 旧服务端静默丢附件仍返 202 / sha256+size 对不上：明确报警
-                # （消息已落箱、附件未确认送达；data 带已完成部分）
-                raise CliExit('错误: 服务端未确认附件完整性（疑似旧版本丢弃'
-                              '附件或 sha256/size 不符: %s）；消息 seq=%s '
-                              '已落箱但附件未确认送达'
-                              % (', '.join(bad) or '数量不符',
-                                 (result or {}).get('seq')),
-                              code='attachment_unconfirmed', data=result)
+        if args.attach:     # 核查细节见 envelope.verify_peer_attachments
+            envelope.verify_peer_attachments(expect, result)
         return _out(result)
     if cmd == 'inbox-attachment':
-        req = urllib.request.Request(
-            base.rstrip('/') + '/api/agent/leads/inbox/%d/attachments/%d' % (args.seq, args.idx),
-            headers={'X-Agent-Token': token})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = resp.read()
-        except Exception as e:
-            sys.exit('错误: 附件下载失败 %s' % e)
-        digest = hashlib.sha256(data).hexdigest()
-        expect = str(getattr(args, 'expect_sha256', '') or '').lower()
-        if expect and expect != digest:
-            raise CliExit('错误: 附件 sha256 不符（期望 %s，实际 %s），'
-                          '未落盘' % (expect, digest),
-                          code='attachment_sha256_mismatch',
-                          data={'size': len(data), 'sha256': digest})
-        # 原子写（Neon P1-4）：同目录临时文件 + replace，失败不留半截
-        outDir = os.path.dirname(os.path.abspath(args.out))
-        fd, tmp = tempfile.mkstemp(dir=outDir, prefix='.tmp-attach-')
-        try:
-            with os.fdopen(fd, 'wb') as f:
-                f.write(data)
-            os.replace(tmp, args.out)
-        except BaseException:
-            if os.path.exists(tmp): os.unlink(tmp)
-            raise
-        return _out({'ok': True, 'out': args.out, 'size': len(data),
-                     'sha256': digest})
+        return _out(envelope.download_attachment(
+            base, token, args.seq, args.idx, args.out,
+            getattr(args, 'expect_sha256', '')))
     if cmd == 'webhook':
         if args.action == 'get':
             return _out(call_fn(base, '/api/agent/leads/webhook', token))

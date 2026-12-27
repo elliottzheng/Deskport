@@ -10,12 +10,29 @@
 """
 import json
 import os
+import threading
 import time
 
 from modules import task_activity
 from modules import tasks_store as store
 
 WAIT_ENDERS = ('waiting', 'failed', 'closed', 'cancelled')
+
+# 长轮询并发上限（Neon P1-2）：job status?wait / inbox/wait 共用一把
+# 信号量，满则 503 long_wait_busy，不许少量并发打满 Flask 线程池。
+MAX_LONG_WAIT = 32
+LONG_WAIT_SEMAPHORE = threading.BoundedSemaphore(MAX_LONG_WAIT)
+
+
+def tryAcquireLongWait():
+    return LONG_WAIT_SEMAPHORE.acquire(blocking=False)
+
+
+def releaseLongWait():
+    try:
+        LONG_WAIT_SEMAPHORE.release()
+    except ValueError:
+        pass
 
 
 def parseWaitSeconds(value, cap=600):

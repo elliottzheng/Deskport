@@ -186,7 +186,8 @@ def test_job_interrupted_after_restart(env):
     root = exec_job_store.root()
     os.makedirs(root, exist_ok=True)
     rec = {'jobId': 'job_0123456789abcdef', 'status': 'running',
-           'node': 'local', 'owner': '甲', 'lead': '', 'createdAt': 1,
+           'node': 'local', 'owner': '甲', 'lead': env['leadA']['id'],
+           'createdAt': 1,
            'exitCode': None, 'error': None}
     with open(os.path.join(root, rec['jobId'] + '.json'), 'w') as f:
         json.dump(rec, f)

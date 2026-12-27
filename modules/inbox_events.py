@@ -20,7 +20,7 @@ import time
 
 from flask import Blueprint, g, jsonify, request
 
-from modules import leads_inbox, leads_store
+from modules import agent_api, events, leads_inbox, leads_store
 
 blueprint = Blueprint('inbox_events', __name__)
 POLL_SEC = 0.5
@@ -42,12 +42,27 @@ def eventOf(leadId, entry, lead=None):
 
 
 def _boundLead():
-    leadId = str(getattr(g, 'agentLead', '') or '')
+    """全权 + kind 白名单 + 主管 active 三重门（Neon P0-1，对齐
+    agent_peer._guard / lead_webhook._boundLead）：受限令牌（upload/
+    share 带 lead）/设备/联邦/票据一律 403，paused/retired 主管 403，
+    未绑定 400。"""
+    agent, err = agent_api.requireAgentScope(agent_api.SCOPE_FULL)
+    if err:
+        return None, err
+    if str(agent.get('kind') or '') not in ('', 'agent'):
+        events.log('inbox.wait.deny', str(agent.get('name') or ''), 'deny',
+                   'kind=%s' % agent.get('kind'), request.remote_addr)
+        return None, (jsonify({'error': '只有智能体令牌能读收件箱事件',
+                               'code': 'kind_forbidden'}), 403)
+    leadId = str(agent.get('lead') or getattr(g, 'agentLead', '') or '')
     lead = leads_store.get(leadId) if leadId else None
     if not isinstance(lead, dict):
         return None, (jsonify({'error': '当前令牌未绑定主管；先用 '
                                          '/api/settings/leads 建主管并绑令牌',
                                'code': 'lead_not_bound'}), 400)
+    if (lead.get('status') or '') != 'active':
+        return None, (jsonify({'error': '绑定主管非 active 状态',
+                               'code': 'lead_not_active'}), 403)
     return lead, None
 
 
@@ -78,14 +93,23 @@ def agentInboxWait():
         timeoutSec = parseWaitSeconds(rawTimeout) or 0
     deadline = time.monotonic() + timeoutSec if timeoutSec else None
     entries, lastSeq = leads_inbox.entriesAfter(lead['id'], since, 'up')
-    while not entries and deadline is not None \
+    if not entries and deadline is not None \
             and time.monotonic() < deadline:
-        time.sleep(POLL_SEC)
-        entries, lastSeq = leads_inbox.entriesAfter(lead['id'], since, 'up')
-    events = [eventOf(lead['id'], e, lead) for e in entries]
+        from modules.task_wait import releaseLongWait, tryAcquireLongWait
+        if not tryAcquireLongWait():    # 长等并发满（Neon P1-2）
+            return jsonify({'error': '长轮询并发已满，稍后重试',
+                            'code': 'long_wait_busy'}), 503
+        try:
+            while not entries and time.monotonic() < deadline:
+                time.sleep(POLL_SEC)
+                entries, lastSeq = leads_inbox.entriesAfter(
+                    lead['id'], since, 'up')
+        finally:
+            releaseLongWait()
+    evts = [eventOf(lead['id'], e, lead) for e in entries]
     cursor = max((int(e.get('seq') or 0) for e in entries), default=since)
-    return jsonify({'events': events, 'cursor': cursor, 'lastSeq': lastSeq,
-                    'timedOut': not events and bool(timeoutSec),
+    return jsonify({'events': evts, 'cursor': cursor, 'lastSeq': lastSeq,
+                    'timedOut': not evts and bool(timeoutSec),
                     'lead': {'id': lead.get('id') or '',
                              'name': lead.get('name') or ''},
                     'note': leads_inbox.QUOTE_NOTE})
