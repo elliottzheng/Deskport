@@ -293,3 +293,53 @@ def test_non_urgent_still_merges(env, monkeypatch):
     leads_inbox._wakeHosted(leads_store.get(env['leadB']['id']),
                             time.time() + 1)
     assert delivered == []
+
+
+def test_peer_full_text_no_truncation(env):
+    client = env['app'].test_client(); tokA, tokB = env['tokA'], env['tokB']
+    leadA, leadB = env['leadA'], env['leadB']
+    for n in (300, 301, 1000):
+        text = '汉' * n
+        r = client.post('/api/agent/message', json={'to': leadB['id'], 'text': text},
+                        headers={'X-Agent-Token': tokA})
+        assert r.status_code == 202, r.get_json()
+        inbox = client.get('/api/agent/leads/inbox',
+                           headers={'X-Agent-Token': tokB}).get_json()
+        entry = [e for e in inbox['entries'] if e['seq'] == r.get_json()['seq']][0]
+        assert entry['text'].endswith(text) and len(entry['text']) >= n
+    r = client.post('/api/agent/message',
+                    json={'to': leadB['id'], 'text': '汉' * 20001},
+                    headers={'X-Agent-Token': tokA})
+    assert r.status_code == 400 and '上限' in r.get_json()['error']
+
+
+def test_peer_attachments(env):
+    import base64 as b64
+    client = env['app'].test_client(); tokA, tokB = env['tokA'], env['tokB']
+    leadA, leadB = env['leadA'], env['leadB']
+    payload = b'hello-attachment'
+    r = client.post('/api/agent/message', json={
+        'to': leadB['id'], 'text': '见附件',
+        'attachments': [{'name': 'a.txt', 'contentType': 'text/plain',
+                         'dataBase64': b64.b64encode(payload).decode()}]},
+        headers={'X-Agent-Token': tokA})
+    assert r.status_code == 202, r.get_json()
+    seq = r.get_json()['seq']
+    assert r.get_json()['attachments'][0]['size'] == len(payload)
+    inbox = client.get('/api/agent/leads/inbox',
+                       headers={'X-Agent-Token': tokB}).get_json()
+    entry = [e for e in inbox['entries'] if e['seq'] == seq][0]
+    assert entry['attachments'][0]['name'] == 'a.txt'
+    dl = client.get('/api/agent/leads/inbox/%d/attachments/0' % seq,
+                    headers={'X-Agent-Token': tokB})
+    assert dl.status_code == 200 and dl.data == payload
+    # 别人不能下载
+    dl2 = client.get('/api/agent/leads/inbox/%d/attachments/0' % seq,
+                     headers={'X-Agent-Token': tokA})
+    assert dl2.status_code == 404
+    # 超限明确拒绝
+    r = client.post('/api/agent/message', json={
+        'to': leadB['id'], 'text': 'x',
+        'attachments': [{'name': 'a', 'dataBase64': '!!!'}]},
+        headers={'X-Agent-Token': tokA})
+    assert r.status_code == 400

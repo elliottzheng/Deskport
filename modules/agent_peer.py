@@ -19,17 +19,24 @@ POST /api/agent/message 问对方（text 说清要什么、要多久）。
 低频动作，10 条/分足够正常协商，堵死刷屏）。反馈提交面的频控已撤销，见
 modules/feedback.py 提交端点注释。
 """
+import base64
+import binascii
 import json
+import os
+import re
 import threading
 import time
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 from modules import agent_api, leads_inbox, leads_store, tasks_store
 
 blueprint = Blueprint('agent_peer', __name__)
 
-MAX_TEXT = 1000            # 与 lead inbox 的 MAX_TEXT 对齐
+MAX_TEXT = 20000           # 平级消息正文上限：超限明确拒绝，绝不静默截断
+MAX_ATTACHMENTS = 5
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+MAX_ATTACHMENTS_TOTAL = 10 * 1024 * 1024
 MAX_CONTEXT = 500          # context 序列化上限
 RATE_PER_MIN = 10          # 每令牌每分钟平级消息条数
 _LOCK = threading.Lock()
@@ -118,6 +125,65 @@ def _resolveLead(to):
     return matches[0] if len(matches) == 1 else None
 
 
+
+def _safeName(name):
+    name = os.path.basename(str(name or '').replace('\\', '/')).strip()
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', name)[:120]
+    return name or 'attachment'
+
+
+def _decodeAttachments(raw):
+    """校验附件 [{name,contentType,dataBase64}]，返回 ([(name,ctype,bytes)], err)。"""
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list) or len(raw) > MAX_ATTACHMENTS:
+        return None, 'attachments 必须是数组且最多 %d 个' % MAX_ATTACHMENTS
+    out, total = [], 0
+    for item in raw:
+        if not isinstance(item, dict):
+            return None, 'attachment 必须是对象'
+        try:
+            data = base64.b64decode(str(item.get('dataBase64') or ''), validate=True)
+        except (binascii.Error, ValueError):
+            return None, 'attachment dataBase64 非法: %s' % _safeName(item.get('name'))
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            return None, 'attachment 超过单文件上限 %d 字节: %s' % (MAX_ATTACHMENT_BYTES, _safeName(item.get('name')))
+        total += len(data)
+        if total > MAX_ATTACHMENTS_TOTAL:
+            return None, 'attachments 总大小超过上限 %d 字节' % MAX_ATTACHMENTS_TOTAL
+        ctype = re.sub(r'[^\w.+-/]', '', str(item.get('contentType') or 'application/octet-stream'))[:100]
+        out.append((_safeName(item.get('name')), ctype or 'application/octet-stream', data))
+    return out, None
+
+
+def _attachmentDir(leadId, seq):
+    import config
+    return config.statePath('peer_attachments/%s/%d' % (leadId, seq))
+
+
+
+def _setAttachments(leadId, seq, attachments):
+    from modules import state
+    from modules.lead_inbox_store import inboxPath, readAll, writeAll
+    path = inboxPath(leadId)
+    with leads_inbox._LOCK, state.fileLock(path):
+        entries = readAll(leadId)
+        for entry in entries:
+            if int(entry.get('seq') or 0) == int(seq):
+                entry['attachments'] = attachments
+        writeAll(path, entries)
+
+def _storeAttachments(leadId, seq, files):
+    meta = []
+    folder = _attachmentDir(leadId, seq)
+    os.makedirs(folder, exist_ok=True)
+    for idx, (name, ctype, data) in enumerate(files):
+        with open(os.path.join(folder, '%d-%s' % (idx, name)), 'wb') as f:
+            f.write(data)
+        meta.append({'name': name, 'contentType': ctype, 'size': len(data),
+                     'downloadUrl': '/api/agent/leads/inbox/%d/attachments/%d' % (seq, idx)})
+    return meta
+
 @blueprint.route('/api/agent/registry')
 def agentRegistry():
     """登记薄（批次 PM）：已注册智能体 + 所在执行点。
@@ -152,6 +218,12 @@ def agentMessage():
     text = str(body.get('text') or '').strip()
     if not to or not text:
         return jsonify({'error': 'to 与 text 必填'}), 400
+    if len(text) > MAX_TEXT:
+        return jsonify({'error': 'text 超过上限 %d 字（当前 %d 字），请拆分或用附件'
+                        % (MAX_TEXT, len(text))}), 400
+    files, aerr = _decodeAttachments(body.get('attachments'))
+    if aerr:
+        return jsonify({'error': aerr}), 400
     ok, retryAfter = _rateOk(str(agent.get('name') or ''))
     if not ok:
         return jsonify({'error': '平级消息太频繁（每令牌每分钟 %d 条），%d 秒后重试'
@@ -175,13 +247,44 @@ def agentMessage():
         if context:
             ref['context'] = _clipContext(context)
     fromName = str(agent.get('name') or 'unknown')
-    seq = leads_inbox.append(str(lead.get('id') or ''), 'up', 'peer',
-                             '【%s】%s' % (fromName, text[:MAX_TEXT - 32]),
-                             ref)
+    leadId = str(lead.get('id') or '')
+    seq = leads_inbox.append(leadId, 'up', 'peer',
+                             '【%s】%s' % (fromName, text), ref,
+                             maxLen=MAX_TEXT + 64)
     if not seq:
         return jsonify({'error': '消息落箱失败（lead id 为空或方向非法）'}), 400
+    attachments = []
+    if files:
+        try:
+            attachments = _storeAttachments(leadId, seq, files)
+            _setAttachments(leadId, seq, attachments)
+        except OSError as e:
+            return jsonify({'error': '附件保存失败: %s' % type(e).__name__,
+                            'seq': seq}), 500
     # 立即唤醒旁路（验收 FB：wakeNow 对 hosted 生效，external 自然跳过——
     # 条目落箱，对方下次长轮询看到；peer 在 URGENT_KINDS，不等合并窗口）
     leads_inbox.wakeNow(str(lead.get('id') or ''))
     return jsonify({'ok': True, 'to': str(lead.get('name') or ''),
-                    'leadId': str(lead.get('id') or ''), 'seq': seq}), 202
+                    'leadId': leadId, 'seq': seq,
+                    'attachments': attachments}), 202
+
+
+@blueprint.route('/api/agent/leads/inbox/<int:seq>/attachments/<int:idx>')
+def agentInboxAttachment(seq, idx):
+    """下载自己收件箱条目的附件（令牌绑定主管本人）。"""
+    agent = agent_api.agentFromRequest()
+    if agent is None:
+        return jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401
+    leadId = str(agent.get('lead') or '')
+    entries, _last = leads_inbox.entriesAfter(leadId, seq - 1, 'up')
+    entry = next((e for e in entries if int(e.get('seq') or 0) == seq), None)
+    atts = (entry or {}).get('attachments') or []
+    if entry is None or idx < 0 or idx >= len(atts):
+        return jsonify({'error': '附件不存在'}), 404
+    meta = atts[idx]
+    path = os.path.join(_attachmentDir(leadId, seq),
+                        '%d-%s' % (idx, _safeName(meta.get('name'))))
+    if not os.path.isfile(path):
+        return jsonify({'error': '附件文件已丢失'}), 404
+    return send_file(path, mimetype=meta.get('contentType') or 'application/octet-stream',
+                     as_attachment=True, download_name=_safeName(meta.get('name')))

@@ -38,10 +38,7 @@ N1（一事一条 / 条件解除即收回）：读接口 entriesAfter 的 down �
 瘦身（lead_notices.liveDownEntries：同族只留最新、条件解除即收回）；bindApp
 时跑一次历史 escalation 补标（leads_escalation.backfillResolved）。
 """
-import json
-import logging
-import threading
-import time
+import json, logging, threading, time
 
 from flask import Blueprint, g, jsonify, request
 
@@ -81,7 +78,7 @@ def _int0(value):
     except (TypeError, ValueError):
         return 0
 
-def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT):
+def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT, attachments=None):
     """追加一条，返回 seq（0 = 没写：leadId 空或方向非法）。
 
     append 与「超 500 条截头重写」在同一把锁里（线程锁 + 跨进程文件锁，照
@@ -104,6 +101,7 @@ def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT):
         seq = max((int(e.get('seq') or 0) for e in entries), default=0) + 1
         entry = {'seq': seq, 'dir': direction, 'kind': kind,
                  'at': time.time(), 'text': text, 'ref': ref}
+        if attachments: entry['attachments'] = attachments
         if len(entries) < MAX_ENTRIES:
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')

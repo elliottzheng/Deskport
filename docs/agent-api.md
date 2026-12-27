@@ -1371,6 +1371,14 @@ POST /api/agent/message
 - 唤醒：`kind='peer'` 进 URGENT_KINDS，立即唤醒不等合并窗口；
   对方无托管任务时条目落箱，下次读取可见。
 - 频控：每令牌每分钟 10 条，429 带 `retryAfter`。
+- 正文：上限 20000 字，超限 400 明确拒绝，绝不静默截断；原文完整落箱，
+  `GET /api/agent/leads/inbox` 读全文（300/301/1000 字逐字一致已测）。
+- 附件：`attachments:[{name,contentType,dataBase64}]` 最多 5 个、单文件
+  5MB、总 10MB，超限/非法 base64 400 明确拒绝；条目带
+  `attachments:[{name,contentType,size,downloadUrl}]`，收方本人令牌
+  `GET /api/agent/leads/inbox/<seq>/attachments/<idx>` 下载（他人 404）。
+  CLI：`peer-message --attach 文件`、`inbox-attachment <seq> <idx> --out 路径`。
+  与安卓设备收件箱是两套，不互通。
 - `context`：随消息落箱（`ref.context`），序列化 ≤500 字符——超限时**逐键
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
 - 不做：群聊/公告板、在线状态、已读回执、消息编辑删除。

@@ -8,7 +8,10 @@ import json
 import re
 import sys
 import time
+import mimetypes
+import os
 import urllib.parse
+import urllib.request
 import uuid
 
 
@@ -246,7 +249,28 @@ def dispatch(args, base, token, prof, call_fn):
             if not isinstance(ctx, dict):
                 sys.exit('--context 必须是 JSON 对象')
             body['context'] = ctx
+        if args.attach:
+            body['attachments'] = []
+            for path in args.attach:
+                with open(path, 'rb') as f:
+                    data = f.read()
+                body['attachments'].append({
+                    'name': os.path.basename(path),
+                    'contentType': mimetypes.guess_type(path)[0] or 'application/octet-stream',
+                    'dataBase64': base64.b64encode(data).decode()})
         return _out(call_fn(base, '/api/agent/message', token, body))
+    if cmd == 'inbox-attachment':
+        req = urllib.request.Request(
+            base.rstrip('/') + '/api/agent/leads/inbox/%d/attachments/%d' % (args.seq, args.idx),
+            headers={'X-Agent-Token': token})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read()
+        except Exception as e:
+            sys.exit('错误: 附件下载失败 %s' % e)
+        with open(args.out, 'wb') as f:
+            f.write(data)
+        return _out({'ok': True, 'out': args.out, 'size': len(data)})
     if cmd == 'webhook':
         if args.action == 'get':
             return _out(call_fn(base, '/api/agent/leads/webhook', token))
