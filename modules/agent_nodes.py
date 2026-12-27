@@ -349,7 +349,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         # 批次 G1：mcp_servers 透传到 node；新版 front 改写 deskport 条目为
         # 127.0.0.1 按会话端点（提交面下沉，2026-11-30）
         payload = {'cwd': self.cwd, 'mode': self.mode, 'sessionId': session_id or '',
-                   'model': self.model, 'expects': self.expects,
+                   'model': self.model, 'expects': self.expects, 'wakeSource': getattr(self, 'wake_source', '') or '',
                    'mcpServers': getattr(self, 'mcp_servers', None) or []}
         if self.kimi_session_id:
             # 续接（有 sessionId）只 load：fork 显式 False；首次接手才按 self.fork

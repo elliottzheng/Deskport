@@ -1536,3 +1536,14 @@ detail 带 `[令牌名]` 前缀，`agent.task.*` / `agent.upload` 的 target 即
 `deskport.py`（单文件客户端）、`driver.py`（驱动模板）、
 `driver.example.json`（`driver.json` 最小样例）。整包自举见上一节，
 用法见 `agent-kit.md`。
+
+---
+
+## 台账分页、归档与磁盘卫生（P1）
+
+- `GET /api/tasks`：支持分页与过滤参数 `limit`（默认 50，范围 1–500）、`offset`（默认 0）、`status`（逗号分隔）、`waitingReason`（`delivered` / `awaiting_answer` / `needs_review` / `idle`）、`node`、`q`、`includeArchive=1`。响应保留既有 `tasks`/`running`/`queued`/`limit`/`nodes` 兼容字段，并补充全量口径的 `total`、`activeTotal`、`returned`、`offset`、`pageLimit`、`truncated`、`truncationNotice`、`statusCounts`、`waitingReasonCounts`。
+- `GET /api/tasks/archive`：按分页与过滤参数（`limit`/`offset`/`status`/`waitingReason`/`node`/`q`）查询已迁入 `archive/agent_tasks-YYYYMM.json` 的终态冷归档任务。
+- `POST /api/tasks/archive/run`：手动触发自动归档巡检与终态冷归档；请求体 `{"dryRun": true, "autoArchive": true, "coldArchive": true}`（`dryRun` 默认 `true`；后台定时巡检默认关闭，需配置 `taskAutoArchiveEnabled: true`）。
+- `POST /api/tasks/bulk-close`：按筛选条件批量关闭非活跃任务；请求体支持 `ids`/`status`/`waitingReason`/`olderThanDays`/`node`/`lead`/`dryRun`（默认 `true`）/`force`（默认 `false`）。无任何筛选条件时返回 `400` 拒绝全量误关；`running`/`queued` 任务一律跳过不关闭。
+- `GET /api/tasks/disk-usage` / `GET /api/system/disk-usage`：查看状态目录各区域（`fed-update`/`agent_logs`/`thumbs`/`workitem_logs` 等）磁盘占用与手动保留清单（`plugins/`、`.pre-migration-*.bak`）。
+- `POST /api/tasks/disk-hygiene` / `POST /api/system/disk-hygiene`：触发磁盘卫生巡检；请求体 `{"dryRun": true}`（默认 `true`），永不自动删除 `plugins/` 与 `.pre-migration-*.bak`。

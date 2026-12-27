@@ -228,3 +228,10 @@ driver.py inbox [--wait 秒]    收件箱模式（外部主管）：长轮询，
 接口逐条对照见 [agent-api.md](agent-api.md)，网络层的角色、韧性与设计原则见
 [agent-network.md](agent-network.md)，协作规矩见
 [../.agents/skills/deskport/COLLABORATION.md](../.agents/skills/deskport/COLLABORATION.md)。
+
+## 台账清理与磁盘卫生（SDK CLI）
+
+- `deskport task-list [--limit N] [--offset N] [--status S] [--waiting-reason R] [--node N] [--q KW] [--include-archive] [--json]`：支持分页、过滤与 `waitingReason` 子态展示，底部打印全量 `total` 与 `statusCounts`，截断时输出强提示。
+- `deskport task-bulk-close [--ids ...] [--status S] [--waiting-reason R] [--older-than-days D] [--node N] [--apply] [--force]`：批量关闭非活跃任务（默认 `dryRun=true`，加 `--apply` 才落盘；无筛选条件拒绝，`running`/`queued` 自动跳过）。
+- `deskport task-archive [list|run] [--limit N] [--offset N] [--status S] [--q KW] [--apply] [--json]`：查询冷归档台账或触发归档巡检（`run` 默认 `dryRun=true`）。
+- `deskport disk-usage [--json]` / `deskport disk-hygiene [--apply] [--json]`：查看状态目录占用或执行磁盘卫生巡检（默认 `dryRun=true`，永不自动删除 `plugins/` 与 `.pre-migration-*.bak`）。

@@ -403,3 +403,9 @@ POST /api/agent/message
 - 审计全留痕（agent.exec / agent.sftp.* / agent.session.* / agent.task.*），部署者可在控制台回看。
 - 本技能由中枢分发，可自举更新：整包 `/api/agent/skill.zip` 与单个文件走同一套 URL（见上节），升级后重拉即同步；`X-Skill-Sha256` 用来判断要不要更新本地副本。
 - 完整接口参考：仓库内 `docs/agent-api.md`；agent node 侧接口见 `agent_node/README.md`。
+
+## 台账归档与磁盘卫生（P1 新增接口与 CLI）
+
+- 任务列表分页与统计：`GET /api/tasks` 支持 `limit`/`offset`/`status`/`waitingReason`/`node`/`q`/`includeArchive=1`，返回全量 `total`、`statusCounts`、`waitingReasonCounts` 与 `truncationNotice`；SDK CLI 对应 `task-list --limit/--offset/--status/--waiting-reason/--include-archive`。
+- 冷归档与批量关闭：`GET /api/tasks/archive`、`POST /api/tasks/archive/run`（默认 `dryRun=true`）、`POST /api/tasks/bulk-close`（默认 `dryRun=true`，无筛选条件拒收，`running`/`queued` 永不误关）；SDK CLI 对应 `task-archive [list|run]`、`task-bulk-close --apply`。
+- 磁盘占用与巡检：`GET /api/tasks/disk-usage`、`POST /api/tasks/disk-hygiene`（默认 `dryRun=true`，受保护的 `plugins/` 与 `.pre-migration-*.bak` 仅汇报不删）；SDK CLI 对应 `disk-usage`、`disk-hygiene --apply`。

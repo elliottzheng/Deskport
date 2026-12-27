@@ -77,6 +77,10 @@ def main():
     parser.add_argument('--kimi', default=os.environ.get('KIMI_BIN') or shutil.which('kimi'))
     parser.add_argument('--data', default=os.path.join(os.path.expanduser('~'),
                                                        '.deskport-agent-node'))
+    parser.add_argument('--log-file', default=os.environ.get('AGENT_NODE_LOG_FILE', ''),
+                        help='启用按大小+天数轮转的日志文件（默认不接管 stdout/stderr）')
+    parser.add_argument('--log-max-mb', type=int, default=10)
+    parser.add_argument('--log-days', type=int, default=14)
     # 以下为内部使用（front 拉起 worker），help 隐藏
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--sid', default='', help=argparse.SUPPRESS)
@@ -92,6 +96,11 @@ def main():
         worker_main.run(args.sid, args.spec, args.kimi, args.data)
         return
 
+    if args.log_file:
+        import node_logging
+        node_logging.setupRotatingLog(
+            args.log_file, max_bytes=max(1, args.log_max_mb) * 1024 * 1024,
+            max_days=max(1, args.log_days), redirect_stdio=True)
     import node_front
     from model_probe import ModelProber
     token = _resolveToken(args)

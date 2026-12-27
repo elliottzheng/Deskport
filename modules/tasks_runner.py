@@ -364,6 +364,7 @@ def _promptOnce(task, client, text, first=False):
     store.repo.append_event(task, 'status', text='开始执行')
     with store.repo.lock:
         task_state.transition(task, task_state.TaskState.RUNNING)
+        task['waitingReason'], task['autoArchiveWarnedAt'] = '', 0
         task['lastActiveAt'] = store._now()
         store.repo.save()
     result = client.prompt(text)
@@ -383,6 +384,7 @@ def _promptOnce(task, client, text, first=False):
         if not task.get('closedByUser'):
             task_state.transition(task, task_state.TaskState.WAITING)
             task['awaitingAnswer'] = store._detectQuestion(store._lastAssistantText(task))
+            task['waitingReason'] = task_state.deriveWaitingReason(task)
         store.repo.save()
     if not task.get('closedByUser'):
         # 批次 P3 触发点（2026-11-14）：轮次正常结束 → 主管收件箱 report
@@ -494,13 +496,18 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
              'ready': not resume}
     client = None
     try:
+        readonlyGuard = (task.get('_resumeGuard') == 'readonly'
+                         or (task.get('policy') or {}).get('resumeGuard') == 'readonly')
+        effectiveMode = 'default' if readonlyGuard else (task.get('mode') or 'auto')
+        wakeSource = task.pop('_wakeSource', '') or ('auto-resume' if readonlyGuard else 'user')
         client = clientFactory(
             cwd=task_node.cwdOf(task) or task['workspace'],
             on_update=lambda update: (_handleAcpUpdate(task, update)
                                       if agent.get('ready') else None),
             on_permission=lambda params, rid: _handleAcpPermission(task, agent, params, rid),
-            mode=task.get('mode') or 'auto',
+            mode=effectiveMode,
             prompt_timeout=0)
+        client.wake_source = wakeSource
         agent['client'] = client
         with store.repo.lock:
             store.repo.setRunning(taskId, client)
@@ -550,14 +557,24 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
             # pending 只认这条水位线之后产生的 permission_request
             task['liveFrom'] = task.get('seq', 0)
             store.repo.touch()   # 批 PS2：非关键字段等 1 秒 flush
+        skipInitialDrain = bool(task.get('_resumeSkipDrain'))
         if resume:
+            if readonlyGuard and hasattr(client, 'set_mode'):
+                try:
+                    client.set_mode('default')
+                except Exception as e:
+                    log.warning('readonly resume set_mode(default) failed: %s', e)
             _flushAssistant(task)   # 上次中断未落卡的缓冲先补一条
             if firstMessage:
                 agent['ready'] = True
-                # 重启前排队未投的消息先投（入队时间比本次续聊更早）；
-                # 唤醒兜底（M7）在 task_wake：残留回合清场 + busy 失败回队
-                task_wake.wakeSession(task, client, firstMessage,
-                                      _promptOnce, _drainQueuedMessages)
+                try:
+                    task_wake.wakeSession(task, client, firstMessage,
+                                          _promptOnce, _drainQueuedMessages)
+                finally:
+                    if task.get('_resumeGuard') == 'readonly' or task.get('_resumeSkipDrain'):
+                        with store.repo.lock:
+                            task['_resumeGuard'] = ''
+                            task['_resumeSkipDrain'] = False
         else:
             firstText = store._promptFor(task, manifest,
                                          task.get('worklineBlock') or '')
@@ -568,7 +585,8 @@ def _sessionThread(task, manifest, resume=False, firstMessage=None, clientFactor
                 else (task.get('prompt') or ''))
             if _promptOnce(task, client, firstText, first=True):
                 store.repo.append_event(task, 'status', text='这轮结束，等你继续')
-        _drainQueuedMessages(task, client)   # 轮中排队的消息，轮一结束就投
+        if not skipInitialDrain:
+            _drainQueuedMessages(task, client)   # 轮中排队的消息，轮一结束就投
         while True:
             item = agent['queue'].get()
             if item is None or item.get('type') == 'close':

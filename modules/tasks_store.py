@@ -251,20 +251,18 @@ class TaskRepository:
                 if task.get('resuming'):
                     task['resuming'] = False
                     dirty = True
-                if task.get('status') in ('queued', 'running', 'waiting'):
+                prevStatus = task.get('status')
+                if prevStatus in ('closed', 'failed', 'cancelled', 'interrupted') and task.get('pausedBy'):
+                    task['pausedBy'] = ''
+                    dirty = True
+                elif prevStatus in ('queued', 'running', 'waiting'):
                     canResume = bool(task.get('sessionId'))
-                    task_state.transition(
-                        task,
-                        task_state.TaskState.PAUSED if canResume else task_state.TaskState.INTERRUPTED,
-                        'service restart')
-                    task['resume'] = canResume
+                    task_state.transition(task, task_state.TaskState.PAUSED if canResume else task_state.TaskState.INTERRUPTED, 'service restart')
+                    task['resume'], task['restartPrevStatus'] = canResume, prevStatus
                     if not canResume:
-                        task['error'] = '服务重启，任务中断'
-                        task['endedAt'] = _now()
+                        task['error'], task['endedAt'] = '服务重启，任务中断', _now()
                     else:
-                        # L3：只有启动恢复路径设这个标记——重启 60s 后的自动
-                        # 续接认它，用户主动暂停/线程猝停都不设（不续）
-                        task['pausedBy'] = 'restart'
+                        task['pausedBy'] = 'restart' if prevStatus in ('queued', 'running') else ''
                     dirty = True
             if dirty and state_owner.writable():
                 # 只读进程（L6）：状态迁移只活在内存，不落盘也不抛——读要能用
@@ -426,7 +424,7 @@ class TaskRepository:
         lastText = task.get('lastText') or ''
         return {
             'id': task['id'], 'title': task_title.titleFor(task),
-            'status': task.get('status', ''),
+            'status': task.get('status', ''), 'waitingReason': task_state.deriveWaitingReason(task),
             'owner': task.get('owner') or '',
             'lead': task.get('lead') or '',   # 批次 Q：派活的主管（老任务没有这个键时为 ''）
             'node': task_node.of(task),
@@ -452,7 +450,7 @@ class TaskRepository:
         cwd = task_node.cwdOf(task)
         return {
             'id': task['id'], 'title': task_title.titleFor(task), 'prompt': task.get('prompt', ''),
-            'status': status, 'createdAt': task.get('createdAt', 0),
+            'status': status, 'waitingReason': task_state.deriveWaitingReason(task), 'createdAt': task.get('createdAt', 0),
             'owner': task.get('owner') or '',
             'lead': task.get('lead') or '',   # 批次 Q：派活的主管（老任务没有这个键时为 ''）
             'createdLabel': _iso(task.get('createdAt', 0)),

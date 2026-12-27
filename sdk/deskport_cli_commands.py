@@ -28,8 +28,11 @@ def _summary(cmd, result):
     tables = {
         'nodes': ('nodes', '%-18s %-8s %-8s %s', ('节点', '在线', '系统', '默认目录'),
                   lambda n: (n.get('name'), n.get('online'), n.get('os') or '', n.get('defaultCwd') or '')),
-        'task-list': ('tasks', '%-14s %-10s %-14s %s', ('任务', '状态', '节点', '标题'),
-                      lambda t: (t.get('id'), t.get('status'), t.get('node') or '', t.get('title') or '')),
+        'task-list': ('tasks', '%-14s %-22s %-14s %s', ('任务', '状态', '节点', '标题'),
+                      lambda t: (t.get('id'),
+                                 '%s(%s)' % (t.get('status'), t.get('waitingReason'))
+                                 if t.get('waitingReason') else t.get('status'),
+                                 t.get('node') or '', t.get('title') or '')),
         'wi-list': ('workItems', '%-14s %-12s %s', ('工作项', '状态', '标题'),
                     lambda w: (w.get('id'), w.get('state') or w.get('status'), w.get('title') or ''))}
     try:
@@ -37,6 +40,17 @@ def _summary(cmd, result):
         print(fmt % head)
         for item in result.get(key) or []:
             print(fmt % row(item))
+        if cmd == 'task-list' and isinstance(result, dict):
+            total = result.get('total')
+            if total is not None:
+                sc = result.get('statusCounts') or {}
+                counts = ', '.join('%s=%d' % (k, v) for k, v in sorted(sc.items()))
+                print('--- 共 %d 条（本页 %d 条，offset=%d）%s'
+                      % (total, len(result.get('tasks') or []), int(result.get('offset') or 0),
+                         (' [%s]' % counts) if counts else ''))
+            if result.get('truncated'):
+                print(result.get('truncationNotice')
+                      or '警告: 列表已截断，请使用 --limit/--offset 或 --status/--waiting-reason 过滤')
     except Exception:
         _out(result)
 def task_watch(args, base, token, call_fn):
@@ -86,9 +100,46 @@ def task_watch(args, base, token, call_fn):
 def dispatch(args, base, token, prof, call_fn):
     """全覆盖子命令分发; 返回 None 表示已处理。"""
     cmd = args.cmd
+    if cmd == 'task-list':
+        q = {}
+        if getattr(args, 'limit', None) is not None: q['limit'] = args.limit
+        if getattr(args, 'offset', None) is not None: q['offset'] = args.offset
+        if getattr(args, 'status', ''): q['status'] = args.status
+        if getattr(args, 'waiting_reason', ''): q['waitingReason'] = args.waiting_reason
+        if getattr(args, 'node', ''): q['node'] = args.node
+        if getattr(args, 'q', ''): q['q'] = args.q
+        if getattr(args, 'include_archive', False): q['includeArchive'] = '1'
+        path = '/api/tasks' + (('?' + urllib.parse.urlencode(q)) if q else '')
+        result = call_fn(base, path, token)
+        return _out(result) if args.json else _summary('task-list', result)
+    if cmd == 'task-bulk-close':
+        body = {'dryRun': not bool(getattr(args, 'apply', False)),
+                'force': bool(getattr(args, 'force', False))}
+        if getattr(args, 'ids', None): body['ids'] = args.ids
+        if getattr(args, 'status', ''): body['status'] = args.status
+        if getattr(args, 'waiting_reason', ''): body['waitingReason'] = args.waiting_reason
+        if getattr(args, 'older_than_days', None) is not None: body['olderThanDays'] = args.older_than_days
+        if getattr(args, 'node', ''): body['node'] = args.node
+        return _out(call_fn(base, '/api/tasks/bulk-close', token, body))
+    if cmd == 'task-archive':
+        if getattr(args, 'action', 'list') == 'run':
+            body = {'dryRun': not bool(getattr(args, 'apply', False))}
+            return _out(call_fn(base, '/api/tasks/archive/run', token, body))
+        q = {}
+        if getattr(args, 'limit', None) is not None: q['limit'] = args.limit
+        if getattr(args, 'offset', None) is not None: q['offset'] = args.offset
+        if getattr(args, 'status', ''): q['status'] = args.status
+        if getattr(args, 'q', ''): q['q'] = args.q
+        path = '/api/tasks/archive' + (('?' + urllib.parse.urlencode(q)) if q else '')
+        res = call_fn(base, path, token)
+        return _out(res) if args.json else _summary('task-list', res)
+    if cmd == 'disk-usage':
+        return _out(call_fn(base, '/api/tasks/disk-usage', token))
+    if cmd == 'disk-hygiene':
+        body = {'dryRun': not bool(getattr(args, 'apply', False))}
+        return _out(call_fn(base, '/api/tasks/disk-hygiene', token, body))
     simple = {'hosts': '/api/agent/hosts', 'lead': '/api/agent/lead',
-              'registry': '/api/agent/registry', 'task-list': '/api/tasks',
-              'wi-list': '/api/workitems'}
+              'registry': '/api/agent/registry', 'wi-list': '/api/workitems'}
     if cmd in simple:
         result = call_fn(base, simple[cmd], token)
         if cmd in ('task-list', 'wi-list') and not args.json:

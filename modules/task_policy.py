@@ -330,15 +330,15 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
     auto_denied 事件与审计追溯。ask 永远是安全侧——拿不到参数、解析失败、
     命中 deny 都导向 ask。
     """
+    cmd = _commandText(args)
+    if policy.get('resumeGuard') == 'readonly':
+        from modules import task_resume_guard
+        return task_resume_guard.evaluateReadonly(kind, name, cmd)
     explicitPaths = [str(p).strip() for p in (paths or []) if str(p).strip()]
-    # 后台执行（R5-7）：allowBackground 缺省 false 时直接拒绝，不产生审批
     if not policy.get('allowBackground') and _wantsBackground(args):
         return 'deny', 'background'
-    allowPaths = policy.get('allowPaths') or []
-    allowRes = [re.compile(p) for p in policy.get('allowCommands') or []]
-    denyRes = [re.compile(p) for p in policy.get('denyCommands') or []]
-    default = policy.get('default') or 'ask'
-    cmd = _commandText(args)
+    allowPaths, default = policy.get('allowPaths') or [], policy.get('default') or 'ask'
+    allowRes, denyRes = [re.compile(p) for p in policy.get('allowCommands') or []], [re.compile(p) for p in policy.get('denyCommands') or []]
 
     segments = None
     if cmd.strip():

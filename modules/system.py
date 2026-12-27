@@ -59,3 +59,19 @@ def register(app):
         if 'error' in report:
             return jsonify(report), 409
         return jsonify(report)
+
+    @app.route('/api/system/disk-usage', methods=['GET'])
+    def systemDiskUsage():
+        from modules import disk_hygiene
+        return jsonify(disk_hygiene.diskUsage())
+
+    @app.route('/api/system/disk-hygiene', methods=['POST'])
+    def systemDiskHygiene():
+        from modules import disk_hygiene, meta
+        from modules import tasks_store as store
+        store.repo.load()
+        data = request.get_json(force=True, silent=True) or {}
+        dry_run = bool(data.get('dryRun', True))
+        tasks = {t['id']: t for t in store.repo.list() if t.get('id')}
+        return jsonify(disk_hygiene.runOnce(
+            tasks_by_id=tasks, current_build=meta.BUILD, dry_run=dry_run))

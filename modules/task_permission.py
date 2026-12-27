@@ -74,15 +74,20 @@ def handleAcpPermission(task, agent, params, requestId):
     run_in_background 见 task_policy）；联邦代理任务跳过本端 policy 判定
     ——对端中枢已用同一份 policy 判过。
     """
-    from modules import task_policy
+    from modules import task_policy, task_resume_guard
     tool = params.get('toolCall') or {}
     title = tool.get('title') or '工具调用'
     callId = tool.get('toolCallId') or ''
     kind = tool.get('kind') or ''
     rawInput = tool.get('rawInput')
-    # 平台注入的 submit_result（批次 G1）：执行方的交付动作，自动放行——
-    # 不过问 policy、不挂起、不进主管上交链路
+    readonlyGuard = task_resume_guard.isReadonlyGuard(task, task.get('policy'))
+    # 平台注入的 submit_result（批次 G1）：只读续接轮次必须硬拒绝，其余自动放行
     if title == SUBMIT_TOOL_TITLE:
+        if readonlyGuard:
+            store.repo.append_event(task, 'auto_denied', callId=callId,
+                                    rule='resume-guard:readonly', name=title,
+                                    text=task_resume_guard.READONLY_DENY_TEXT)
+            return None
         optionId = next((o['optionId'] for o in params.get('options') or []
                          if o.get('kind') in ('allow_once', 'allow_always')), '')
         if optionId:
@@ -195,9 +200,11 @@ def handleAcpPermission(task, agent, params, requestId):
     # 漏斗是否生效（反馈 3dff6e42）
     rule = 'default'
 
-    policy = task.get('policy') or {}
+    policy = dict(task.get('policy') or {})
+    if readonlyGuard:
+        policy['resumeGuard'] = 'readonly'
     peerJudged = False
-    if policy and not task_node.isLocal(task_node.of(task)):
+    if policy and not readonlyGuard and not task_node.isLocal(task_node.of(task)):
         from modules import agent_nodes
         peerJudged = agent_nodes.executionKind(task_node.of(task)) == 'federation'
     if policy and options and not peerJudged:
@@ -216,9 +223,9 @@ def handleAcpPermission(task, agent, params, requestId):
                 return optionId
             decision, rule = 'ask', 'no-allow-option'
         elif decision == 'deny':
-            # 拒绝原因（R5-7）：ACP permission 响应只有 selected/cancelled
-            # 两种 outcome、带不了原因文字，原因落 auto_denied 事件给主控看
-            extra = {'text': BACKGROUND_DENY_TEXT} if rule == 'background' else {}
+            extra = {'text': BACKGROUND_DENY_TEXT} if rule == 'background' else (
+                {'text': task_resume_guard.READONLY_DENY_TEXT}
+                if rule == 'resume-guard:readonly' else {})
             store.repo.append_event(task, 'auto_denied', callId=callId,
                                     rule=rule, name=title, **extra)
             return None

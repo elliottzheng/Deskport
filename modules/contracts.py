@@ -30,6 +30,7 @@ class TaskSummary(TypedDict):
     title: str
     prompt: str
     status: str
+    waitingReason: str
     createdAt: float
     owner: str
     lead: str

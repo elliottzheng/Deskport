@@ -116,8 +116,23 @@ def main(argv=None):
     p.add_argument('name', nargs='?', default='')
     for name in ('status', 'hosts', 'lead', 'registry'):
         sub.add_parser(name)
-    for name in ('nodes', 'task-list', 'wi-list'):
+    for name in ('nodes', 'wi-list', 'disk-usage'):
         p = sub.add_parser(name); p.add_argument('--json', action='store_true')
+    p = sub.add_parser('task-list'); p.add_argument('--json', action='store_true')
+    p.add_argument('--limit', type=int); p.add_argument('--offset', type=int)
+    p.add_argument('--status', default=''); p.add_argument('--waiting-reason', default='')
+    p.add_argument('--node', default=''); p.add_argument('--q', default='')
+    p.add_argument('--include-archive', action='store_true')
+    p = sub.add_parser('task-bulk-close'); p.add_argument('--ids', nargs='*')
+    p.add_argument('--status', default=''); p.add_argument('--waiting-reason', default='')
+    p.add_argument('--older-than-days', type=float); p.add_argument('--node', default='')
+    p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true')
+    p = sub.add_parser('task-archive'); p.add_argument('action', choices=['list', 'run'], default='list', nargs='?')
+    p.add_argument('--limit', type=int); p.add_argument('--offset', type=int)
+    p.add_argument('--status', default=''); p.add_argument('--q', default='')
+    p.add_argument('--apply', action='store_true'); p.add_argument('--json', action='store_true')
+    p = sub.add_parser('disk-hygiene'); p.add_argument('--apply', action='store_true')
+    p.add_argument('--json', action='store_true')
     p = sub.add_parser('exec'); p.add_argument('--node', default='')
     p.add_argument('--cwd', default=''); p.add_argument('--shell', default='')
     p.add_argument('--timeout', type=int, default=600, metavar='秒',

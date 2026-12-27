@@ -72,7 +72,8 @@ def wakeSession(task, client, firstMessage, promptOnce, drain):
     （私有函数以参数传入，不构成跨模块私有接缝）。
     """
     prelude(task, client)
-    drain(task, client)
+    if not task.get('_resumeSkipDrain'):
+        drain(task, client)
     store.repo.append_event(task, 'user', text=firstMessage)
     try:
         ok = promptOnce(task, client, firstMessage)

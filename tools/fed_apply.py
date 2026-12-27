@@ -166,6 +166,36 @@ def restoreFiles(root, backupDir):
     return len(saved)
 
 
+def pruneOldDirs(updDir, keep=STAGING_KEEP, active=()):
+    """清理 fed-update 下过期 backup-*/staging-*（保留最近 keep 份，跳过 active）。"""
+    removed = []
+    if not os.path.isdir(updDir):
+        return removed
+    activeNorm = {os.path.abspath(p) for p in active if p}
+    for prefix in ('backup-', 'staging-'):
+        items = []
+        for name in os.listdir(updDir):
+            full = os.path.join(updDir, name)
+            if name.startswith(prefix) and os.path.isdir(full):
+                try:
+                    mt = os.path.getmtime(full)
+                except OSError:
+                    mt = 0
+                items.append((mt, name, os.path.abspath(full)))
+        items.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        kept = 0
+        for _mt, name, full in items:
+            if full in activeNorm:
+                kept += 1
+                continue
+            if kept < max(0, int(keep)):
+                kept += 1
+                continue
+            shutil.rmtree(full, ignore_errors=True)
+            removed.append(name)
+    return removed
+
+
 def applyBundle(zpath, root, staging):
     """解到 staging 再逐个覆盖: 半路失败不会留半新半旧的 modules/。"""
     if os.path.isdir(staging):
@@ -280,6 +310,7 @@ def main(argv=None):
         dirty=metadata['dirty'], step='applied', files=len(written))
 
     if args.no_restart or not args.health_url:
+        pruneOldDirs(updDir, keep=STAGING_KEEP, active=(backupDir,))
         log(status, state='applied', build=args.build,
             message='已落盘，未重启（--no-restart）', files=len(written))
         return 0
@@ -293,6 +324,8 @@ def main(argv=None):
         return 0
     ok = healthy(args.health_url, time.time() + HEALTH_TIMEOUT)
     if ok:
+        shutil.rmtree(staging, ignore_errors=True)
+        pruneOldDirs(updDir, keep=STAGING_KEEP, active=(backupDir,))
         log(status, state='done', build=args.build, restart=how,
             files=len(written), health='ok', ok=True)
         return 0

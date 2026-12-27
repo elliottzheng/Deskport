@@ -27,7 +27,8 @@ import threading
 import time
 
 import config
-from modules import leads_inbox, task_result, task_state
+import modules.meta as meta
+from modules import disk_hygiene, leads_inbox, task_result, task_resume_guard, task_state
 from modules import tasks_runner as runner
 from modules import tasks_store as store
 
@@ -65,6 +66,8 @@ def tick(now=None):
     _toolStall(now)
     _unsettledTools(now)
     _wedgedSessions(now)
+    _autoArchive(now)
+    _diskHygiene(now)
 
 
 # ---------------------------------------------------------------- L3
@@ -75,9 +78,25 @@ AUTO_RESUME_TEXT = ('Deskport 服务重启过，本任务已自动续接。先�
                     '实况（别凭记忆假设上一步成败），再接着跑。')
 
 
+def _autoArchive(now):
+    try:
+        from modules import task_archive
+        task_archive.tick(now=now)
+    except Exception as e:
+        log.warning('auto archive hook failed: %s', e)
+
+
+def _diskHygiene(now):
+    try:
+        tasks = {t['id']: t for t in store.repo.list() if t.get('id')}
+        disk_hygiene.tick(now=now, tasks_by_id=tasks, current_build=meta.BUILD)
+    except Exception as e:
+        log.warning('disk hygiene hook failed: %s', e)
+
+
 def _autoResume(now):
-    """重启打断的任务：启动 60s 后自动续一条（只一次，发前清标记）。"""
-    if not config.getAutoResumeAfterRestart():
+    """重启打断的任务（P0-A）：waiting 不续；真打断按闲置分级(<2h/2-24h/>24h)。"""
+    if not task_resume_guard.enabled():
         return
     if now - _startedAt < AUTO_RESUME_DELAY_SEC:
         return
@@ -90,37 +109,79 @@ def _autoResume(now):
             if task.get('pausedBy') != 'restart':     # 锁内复查：只续一次
                 continue
             task['pausedBy'] = ''
-            task['autoResumedAt'] = now
             store.repo.save()
-        # 已交付的任务不自动续接（2026-11-18 拔尖人才反馈 a1d035aa：续接后
-        # 执行方在待命态乱跑、去探平台内部件）。交付过的等验收就好。
+        if task.get('restartPrevStatus') == 'waiting':
+            task_resume_guard.auditAutoResume(task, 'skipped', 'waiting', 0.0)
+            log.info('skip auto resume (was waiting): %s', task['id'])
+            continue
         if int(task.get('resultCount') or 0) > 0:   # 已交付过结果 = 等验收
+            task_resume_guard.auditAutoResume(task, 'skipped', 'delivered', 0.0)
             leads_inbox.emit(task, 'notice',
                              '任务 %s 已交付，重启后不自动续接（等待验收；'
                              '需要返工请手动派活）' % task['id'][:8])
             log.info('skip auto resume (delivered): %s', task['id'])
             continue
-        # 续接文案带上任务边界（2026-11-18 反馈 a1d035aa：执行方漂移，
-        # 续接时要把边界和交付方式说清楚）
-        resumeText = AUTO_RESUME_TEXT
-        bounds = []
-        if task.get('footprint'):
-            bounds.append('只动声明过的足迹 %s' % ', '.join(
-                str(x) for x in task.get('footprint')[:4]))
-        if task.get('expects'):
-            bounds.append('完成后用 submit_result 提交（%s）后待命'
-                          % task.get('expects'))
-        if bounds:
-            resumeText += '任务边界提醒：' + '；'.join(bounds) + '。'
-        log.info('auto resume after restart: %s', task['id'])
+        tier, idle_h = task_resume_guard.classify(task, now)
+        if tier == 'pending':
+            with store.repo.lock:
+                task['resumePendingConfirm'] = True
+                task['resumePendingAt'] = now
+                task['resumePendingIdleHours'] = round(idle_h, 2)
+                store.repo.save()
+            task_resume_guard.auditAutoResume(task, 'pending', tier, idle_h)
+            store.repo.append_event(
+                task, 'status', source='auto-resume', originTask=task['id'],
+                idleHours=round(idle_h, 2), tier=tier,
+                text='任务闲置 %.1f 小时超过自动续接上限，已转待确认队列（不自动续接）' % idle_h)
+            leads_inbox.emit(task, 'notice',
+                             '任务 %s 闲置 %.1fh 超限，重启后未自动续接，请人工确认续接或关闭'
+                             % (task['id'][:8], idle_h))
+            log.info('skip auto resume (stale %.1fh -> pending): %s', idle_h, task['id'])
+            continue
+        isReadonly = (tier == 'readonly')
+        effectiveMode = 'default' if isReadonly else (task.get('mode') or 'auto')
+        guardName = 'readonly' if isReadonly else ''
+        with store.repo.lock:
+            task['autoResumedAt'] = now
+            task['_wakeSource'] = 'auto-resume'
+            if isReadonly:
+                task['_resumeGuard'] = 'readonly'
+                task['_resumeSkipDrain'] = True
+            store.repo.save()
+        if isReadonly:
+            resumeText = task_resume_guard.READONLY_RESUME_TEXT
+        else:
+            resumeText = AUTO_RESUME_TEXT
+            bounds = []
+            if task.get('footprint'):
+                bounds.append('只动声明过的足迹 %s' % ', '.join(
+                    str(x) for x in task.get('footprint')[:4]))
+            if task.get('expects'):
+                bounds.append('完成后用 submit_result 提交（%s）后待命'
+                              % task.get('expects'))
+            if bounds:
+                resumeText += '任务边界提醒：' + '；'.join(bounds) + '。'
+        task_resume_guard.auditAutoResume(
+            task, 'readonly' if isReadonly else 'ok', tier, idle_h,
+            effectiveMode=effectiveMode, guard=guardName)
+        store.repo.append_event(
+            task, 'status', source='auto-resume', originTask=task['id'],
+            idleHours=round(idle_h, 2), tier=tier, resumeGuard=guardName,
+            text=('重启自动续接（只读汇报轮，已强制降级 default 禁写/禁 exec）'
+                  if isReadonly else '重启自动续接（闲置 %.1fh）' % idle_h))
+        log.info('auto resume after restart (%s, %.1fh): %s', tier, idle_h, task['id'])
         try:
             runner._resumeWithMessage(task, resumeText)
         except Exception as e:
-            # 发起失败也只算一次（标记已清）：任务回 paused 由唤醒看门狗兜底
+            with store.repo.lock:
+                task['_resumeGuard'] = ''
+                task['_resumeSkipDrain'] = False
             log.warning('auto resume %s failed: %s', task['id'], e)
             continue
-        leads_inbox.emit(task, 'notice', '任务 %s 因重启被打断，已自动续接'
-                         % task['id'][:8])
+        leads_inbox.emit(task, 'notice',
+                         ('任务 %s 重启后进入只读汇报轮（闲置 %.1fh），请确认后再执行修改'
+                          % (task['id'][:8], idle_h)) if isReadonly
+                         else ('任务 %s 因重启被打断，已自动续接' % task['id'][:8]))
 
 
 # ---------------------------------------------------------------- L4

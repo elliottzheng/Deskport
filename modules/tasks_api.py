@@ -65,27 +65,10 @@ def _remoteAddr():
 
 @blueprint.route('/api/tasks', methods=['GET'])
 def listTasks():
-    store.repo.load()
-    full = request.args.get('full') == '1'
-    leadArg = (request.args.get('lead') or '').strip()
-    if leadArg == 'me':
-        # 按调用令牌绑定的主管筛；没绑（含网页会话）→ 400，不静默回全量
-        leadArg = str(getattr(g, 'agentLead', '') or '')
-        if not leadArg:
-            return jsonify({'error': 'lead=me 需要当前令牌先绑定主管；'
-                                     '没绑就传 lead=<主管id> 或不带 lead'}), 400
-    with store.repo.lock:
-        items = sorted(store.repo.list(), key=lambda x: -x.get('createdAt', 0))
-    running = sum(1 for t in items if t.get('status') == 'running')
-    queued = sum(1 for t in items if t.get('status') == 'queued')
-    if leadArg:
-        # 先筛再截前 50 条（truncated 告知截断了、还有更多）；running/queued 仍是全局口径（与不带 lead 一致）
-        items = [t for t in items if (t.get('lead') or '') == leadArg]
-    tasks = [store.repo.summary(t) if full else store.repo.summaryBrief(t)
-             for t in items[:50]]
-    return jsonify({'tasks': tasks, 'running': running, 'queued': queued,
-                    'limit': runner.maxRunning(), 'truncated': len(items) > 50,
-                    'nodes': _nodeLoads(items), 'countScope': 'per-node：并发上限按执行点各自计数，nodes[] 为实况，limit 为缺省上限'})
+    from modules import task_archive_api
+    payload, code = task_archive_api.buildTaskListResponse(
+        request.args, getattr(g, 'agentLead', ''), _nodeLoads, runner.maxRunning)
+    return jsonify(payload), code
 
 
 def _nodeLoads(items):
@@ -677,6 +660,8 @@ def deliverMessage(task, text, mode='queue', waitSec=None, by='', steer=False):
     taskId = task.get('id') or ''
     status = task.get('status')
     with store.repo.lock:
+        if task.get('autoArchiveWarnedAt'):
+            task['autoArchiveWarnedAt'] = 0
         agent = store.repo.agentOf(taskId)
     # live 挂起审批：reject 保持 409 带 pending（R4-3c #3 原行为）；
     # queue/steer 照常入队——投递时机由 runner 的审批闸门兜住（审批不落定
@@ -876,7 +861,7 @@ def closeTaskCore(task):
     wasEnded = (task.get('status') or '') in ('closed', 'cancelled')
     with store.repo.lock:
         agent = store.repo.agentOf(taskId)
-        task['closedByUser'] = True
+        task['closedByUser'], task['pausedBy'], task['resumePendingConfirm'], task['waitingReason'] = True, '', False, ''
         # 批次 G1：submit_result 会话令牌随任务关闭作废（runner 线程退出
         # 时也会吊销；双路径幂等）
         task_result_mcp.revokeTask(taskId)

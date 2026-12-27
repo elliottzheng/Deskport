@@ -324,6 +324,8 @@ def _storeResult(task, clean, expects, via):
     with store.repo.lock:
         task['result'] = brief
         task['resultCount'] = int(task.get('resultCount') or 0) + 1
+        if task.get('status') == 'waiting' and not task.get('awaitingAnswer'):
+            task['waitingReason'] = 'delivered'
         count = task['resultCount']
         store.repo.save()
     store.repo.append_event(task, 'result', text=resultText(clean, expects),

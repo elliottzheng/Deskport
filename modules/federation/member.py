@@ -118,10 +118,11 @@ def _task_call(payload, actor, app=None):
         body = resp.get_json() or {}
     except Exception:
         body = {'raw': resp.get_data(as_text=True)[:500]}
-    events.log('federation.ws.task', actor,
-               'ok' if resp.status_code < 300 else 'fail',
-               'task.call %s %s -> %s' % (method, path.split('?')[0],
-                                          resp.status_code), '')
+    if method != 'GET' or resp.status_code >= 400:
+        events.log('federation.ws.task', actor,
+                   'ok' if resp.status_code < 300 else 'fail',
+                   'task.call %s %s -> %s' % (method, path.split('?')[0],
+                                              resp.status_code), '')
     return {'status': resp.status_code, 'body': body}
 
 
