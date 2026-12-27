@@ -10,12 +10,7 @@ report.build == 目标, 或 pull 成员 info 轮询), 不认 accepted。
 成员侧健康自检与自动回滚在 tools/fed_apply.py (备份/健康探测/回滚旧包),
 结果写成员 status.json, 随下次 hello report 回报 Hub 对账。
 """
-import io
-import json
-import logging
-import os
-import threading
-import time
+import io, json, logging, os, threading, time
 from flask import Blueprint, jsonify
 import config
 import modules.meta as meta
