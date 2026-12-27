@@ -139,7 +139,9 @@ CLI 全部子命令（`python deskport.py <命令> -h` 看各自动态帮助）�
 | `approve <任务id> <requestId> [--deny]` | 审批下属的 escalation（只批 allow_once；拒绝加 `--deny`） |
 | `answer <任务id> <requestId> "<答复>"` | 答复下属任务的提问（审批按"允许"放行，答复立即投递） |
 | `registry` | 平级登记薄：谁（id/名/kind/状态）、在哪台执行点（任何有效令牌可读） |
-| `message --to <id\|名字> "<正文>"` | 给另一个智能体发平级消息（落对方收件箱，立即唤醒；每令牌 10 条/分） |
+| `message --to <id\|名字> "<正文>"` | 给另一个智能体发平级消息（落对方收件箱，立即唤醒；每令牌 10 条/分；正文上限 20000 字、超限明确拒绝不截断；仅全权智能体令牌、绑定主管须 active） |
+| `peer-message <id\|名字> "<正文>" [--attach 文件]...` | SDK CLI 同款平级消息，`--attach` 可重复带附件（最多 5 个、单文件 5MB、总 10MB，发送前预检；旧服务端丢附件会明确报错） |
+| `inbox-attachment <seq> <idx> --out 路径` | 下载自己收件箱条目的附件（原子写落盘；仅绑定主管本人的全权令牌、主管须 active） |
 | `webhook set <https-url> [--kinds a,b] [--include-text]` / `webhook get/delete/test` | 外部主管 webhook 回调（全权令牌+active 主管；HMAC 验签、时间窗 300s；includeText 慎用） |
 | `wi new --project <id> --spec <文件> --impl <模型> --verify <模型> --footprint <GLOB>... [--title 标题] [--force-parallel]` | 建工作项派开发活（平台建 worktree→实施→验收→返工→集成）；`--verify` 必须≠`--impl`；`--footprint` 必填（防冲突调度） |
 | `wi ls` / `wi show <工作项id>` | 列工作项（阶段/attempt/verdict/在等谁）/ 看详情（名下任务+集成日志尾部） |

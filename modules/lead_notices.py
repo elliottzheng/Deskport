@@ -41,9 +41,37 @@ from modules.lead_inbox_store import readAll
 # 否则会和 P3 的 idle 提示互相刷屏。question 是 L2 新增：提问正是最等不得
 # 的一类（规格 L2 的事故原型是互等 20 分钟）
 RESPONSE_KINDS = ('report', 'failure', 'escalation', 'human', 'question')
-# 收件箱唤醒摘要里的条目范围（_summaryText 生成：「seq X–Y」）——托管未
+# 收件箱唤醒摘要里的条目范围（summaryText 生成：「seq X–Y」）——托管未
 # 反应分支据此算出"这次唤醒送过去的几条"
 _WAKE_RANGE_RE = re.compile(r'seq (\d+)[–-](\d+)')
+SUMMARY_ENTRY_MAX = 500    # 唤醒摘要单条上限（Neon P1-1）
+SUMMARY_MAX = 6000         # 唤醒摘要总量上限
+
+
+def summaryText(entries, prevCursor):
+    """一条合并摘要（窗口内全部条目）+ 取全文指针 + 引用红线（§4）。
+
+    摘要上限（Neon P1-1）：单条截 SUMMARY_ENTRY_MAX、总量截
+    SUMMARY_MAX——20000 字正文不全量灌托管上下文，全文走 inbox。
+    自 leads_inbox 移入（与解析它的 _WAKE_RANGE_RE 同模块）。
+    """
+    lines = ['【收件箱】%d 条新消息（seq %d–%d）：'
+             % (len(entries), int(entries[0].get('seq') or 0),
+                int(entries[-1].get('seq') or 0))]
+    budget = SUMMARY_MAX
+    for i, entry in enumerate(entries, 1):
+        text = str(entry.get('text') or '')
+        if len(text) > SUMMARY_ENTRY_MAX:
+            text = text[:SUMMARY_ENTRY_MAX] + '…（全文见收件箱）'
+        line = '%d. [%s] %s' % (i, entry.get('kind') or '', text)
+        if i > 1 and budget - len(line) < 0:
+            lines.append('…其余 %d 条见收件箱全文' % (len(entries) - i + 1))
+            break
+        budget -= len(line)
+        lines.append(line)
+    lines.append('要全文：GET /api/agent/leads/inbox?after=%d。%s。'
+                 % (prevCursor, leads_inbox.QUOTE_NOTE))
+    return '\n'.join(lines)
 
 
 def _int0(value):

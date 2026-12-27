@@ -107,6 +107,10 @@ def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT, attachments=N
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')
         else:
             writeAll(path, (entries + [entry])[-MAX_ENTRIES:])
+            # 截头联动（Neon P0-4）：被截条目的附件批次一并删，不留孤儿
+            from modules import peer_attachments
+            peer_attachments.removeEntryBatches(
+                leadId, entries[:len(entries) + 1 - MAX_ENTRIES])
     if direction == 'up':
         from modules import lead_webhook; lead_webhook.dispatch(leadId, entry)
     return seq
@@ -281,8 +285,7 @@ def sweepOnce(now=None):
         return
     now = now if now is not None else time.time()
     with app.app_context():
-        from modules import lead_notices   # 延迟导入：lead_notices 模块级
-        # import 本模块（收件箱存储），反向依赖只能放在函数内
+        from modules import lead_notices, peer_attachments   # 延迟导入防环
         for lead in leads_store.list():
             leadId = str(lead.get('id') or '')
             if not leadId:
@@ -294,6 +297,7 @@ def sweepOnce(now=None):
                 lead_notices.responseNotice(lead, now)
                 # N1：条件解除即收回——每轮复算，不再成立的 notice 族收回
                 lead_notices.retractNotices(lead, now)
+                peer_attachments.gcLead(leadId, now=now)   # 附件孤儿引用 GC（内含节流）
             except Exception as e:
                 log.warning('lead inbox sweep lead=%s failed: %s', leadId, e)
 
@@ -323,27 +327,15 @@ def _wakeHosted(lead, now):
             oldest = min(float(e.get('at') or 0) for e in entries)
             if now - oldest < mergeSec:
                 return      # 合并窗口内：等下一跳，别每个下属结束都唤醒一次
-        from modules import tasks_api    # 延迟导入：tasks_api 模块级 import 本模块
-        payload, status = tasks_api.deliverMessage(task, _summaryText(entries, cursor),
-                                                   'queue', by=INBOX_BY)
+        from modules import lead_notices, tasks_api   # 延迟导入防环（同上）
+        payload, status = tasks_api.deliverMessage(
+            task, lead_notices.summaryText(entries, cursor), 'queue', by=INBOX_BY)
         if status >= 400:
             # 409 等：任务状态不允许投递（如还没起会话的 queued）——条目留着，下一跳重试
             log.info('lead inbox wake skipped task=%s status=%s: %s',
                      taskId, status, (payload or {}).get('error'))
             return
         leads_store.setCursor(leadId, inboxSeq=int(entries[-1].get('seq') or 0))
-
-def _summaryText(entries, prevCursor):
-    """一条合并摘要（窗口内全部条目）+ 取全文指针 + 引用红线（§4）。"""
-    lines = ['【收件箱】%d 条新消息（seq %d–%d）：'
-             % (len(entries), int(entries[0].get('seq') or 0),
-                int(entries[-1].get('seq') or 0))]
-    for i, entry in enumerate(entries, 1):
-        lines.append('%d. [%s] %s' % (i, entry.get('kind') or '',
-                                      entry.get('text') or ''))
-    lines.append('要全文：GET /api/agent/leads/inbox?after=%d。%s。'
-                 % (prevCursor, QUOTE_NOTE))
-    return '\n'.join(lines)
 
 def wakeNow(leadId):
     """human / escalation / question 条目的立即唤醒旁路（P3-6 + 批次 A + L2）：
