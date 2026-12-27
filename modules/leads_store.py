@@ -215,7 +215,14 @@ def remove(leadId):
             return False
         del data[leadId]
         _save(data)
-        return True
+    # 主管删除联动（Neon P0-4）：平级附件整目录清理，不留孤儿；
+    # 清理失败不拦删除（引用 GC 只扫现存主管，残留靠人工/配额兜底）
+    try:
+        from modules import peer_attachments
+        peer_attachments.removeLead(leadId)
+    except Exception:
+        pass
+    return True
 
 def touch(leadId):
     """令牌通道鉴权时刷新主管 lastSeenAt（Q7）；60 秒内最多写盘一次。

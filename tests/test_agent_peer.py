@@ -192,7 +192,9 @@ def test_peer_message_wakes_hosted_recipient(env, monkeypatch):
     lead = leads_store.get(env['leadB']['id'])
     lead['taskId'] = 'tk-hosted-wake'
     lead['kind'] = 'hosted'      # wakeNow 只唤醒 hosted（external 自然跳过）
-    leads_store._save({lead['id']: lead})
+    data = leads_store._load()   # 保留发送方主管（守卫查绑定主管 active）
+    data[lead['id']] = lead
+    leads_store._save(data)
 
     class Repo:
         def load(self):

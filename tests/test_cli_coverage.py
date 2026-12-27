@@ -191,3 +191,33 @@ def test_federation_invite_update_all_body_passthrough(monkeypatch, tmp_path):
     assert c[0][3] == {}
     c = run(monkeypatch, tmp_path, ['federation', 'update-status'])
     assert c[0][0] == 'GET' and c[0][3] is None
+
+
+def test_peer_attach_precheck_and_old_server(monkeypatch, tmp_path):
+    """Neon P1-4：--attach 数量预检先于请求；旧服务端丢附件明确报错。"""
+    import pytest
+    f = tmp_path / 'a.txt'
+    f.write_text('hello')
+    with pytest.raises(SystemExit):      # 6 个附件：预检拦下，不发请求
+        run(monkeypatch, tmp_path,
+            ['peer-message', 'Dot-2', 'hi'] + ['--attach', str(f)] * 6)
+    with pytest.raises(SystemExit):      # 旧服务端响应无 attachments
+        run(monkeypatch, tmp_path,
+            ['peer-message', 'Dot-2', 'hi', '--attach', str(f)],
+            payload={'ok': True, 'seq': 7})
+    c = run(monkeypatch, tmp_path,
+            ['peer-message', 'Dot-2', 'hi', '--attach', str(f)],
+            payload={'ok': True, 'seq': 7, 'attachments': [{'name': 'a.txt'}]})
+    assert c[0][3]['attachments'][0]['name'] == 'a.txt'
+
+
+def test_inbox_attachment_atomic_write(monkeypatch, tmp_path):
+    """Neon P1-4：下载原子落盘，目录不留临时文件。"""
+    out = tmp_path / 'dl.bin'
+    out.write_bytes(b'old')
+    run(monkeypatch, tmp_path, ['inbox-attachment', '3', '0',
+                                '--out', str(out)],
+        payload={'not': 'bytes'})        # run 的 fake 回 JSON 字节
+    assert out.read_bytes() == b'{"not": "bytes"}'
+    assert [p.name for p in tmp_path.iterdir()
+            if p.name.startswith('.tmp-attach-')] == []

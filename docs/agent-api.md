@@ -1370,14 +1370,24 @@ POST /api/agent/message
   自报不采信。
 - 唤醒：`kind='peer'` 进 URGENT_KINDS，立即唤醒不等合并窗口；
   对方无托管任务时条目落箱，下次读取可见。
-- 频控：每令牌每分钟 10 条，429 带 `retryAfter`。
-- 正文：上限 20000 字，超限 400 明确拒绝，绝不静默截断；原文完整落箱，
-  `GET /api/agent/leads/inbox` 读全文（300/301/1000 字逐字一致已测）。
+- 鉴权：仅全权智能体令牌（kind 空/agent）；受限（upload/share）/设备/
+  联邦/票据 403。令牌绑定主管时该主管须 active（停用即停发）；下载须
+  绑定主管本人且 active。
+- 频控：每令牌每分钟 10 条，429 带 `retryAfter`；频控在解码前计数，
+  超限/非法请求同样计入。请求体 >16MB 返 413。
+- 正文：上限 20000 字，超限 400 明确拒绝，绝不静默截断（发送方名前缀
+  不占正文额度）；原文完整落箱，`GET /api/agent/leads/inbox` 读全文。
+  托管唤醒摘要只带截断预览（单条 500 字/总量 6000 字），全文拉 inbox。
 - 附件：`attachments:[{name,contentType,dataBase64}]` 最多 5 个、单文件
-  5MB、总 10MB，超限/非法 base64 400 明确拒绝；条目带
-  `attachments:[{name,contentType,size,downloadUrl}]`，收方本人令牌
-  `GET /api/agent/leads/inbox/<seq>/attachments/<idx>` 下载（他人 404）。
-  CLI：`peer-message --attach 文件`、`inbox-attachment <seq> <idx> --out 路径`。
+  5MB、总 10MB、单主管总配额 100MB，超限/非法 base64 400（配额 413）
+  明确拒绝；0 字节附件照存照下。先落盘后原子落箱，落盘失败不落箱。
+  响应带 `attachments:[{name,contentType,size,batch,downloadUrl}]`，
+  条目 meta 带 batch；收方本人令牌
+  `GET /api/agent/leads/inbox/<int:seq>/attachments/<int:idx>` 下载（他人 404；
+  高危 MIME 降级 octet-stream，attachment+nosniff）。收件箱截头/主管
+  删除联动清理附件，孤儿批次由 sweeper 引用 GC 回收。
+  CLI：`peer-message --attach 文件`（数量/大小预检，旧服务端丢附件
+  明确报错）、`inbox-attachment <seq> <idx> --out 路径`（原子写）。
   与安卓设备收件箱是两套，不互通。
 - `context`：随消息落箱（`ref.context`），序列化 ≤500 字符——超限时**逐键
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
@@ -1393,7 +1403,8 @@ POST /api/agent/leads/webhook/test
 - 投递 POST `{id,event,leadId,seq,kind,at}`，头
   `X-Deskport-Signature: t=<unix>,v1=HMAC-SHA256(secret, t+'.'+body)`；
   接收方须验签且 `|now-t|<=300s` 防重放。`includeText` 缺省 False 只推
-  seq/kind，正文自己拉 inbox；开 True 会把正文散到回调端点，慎用。
+  seq/kind，正文自己拉 inbox；开 True 会把正文散到回调端点，慎用
+  （且只带前 1000 字预览，与正文 20000 字落箱口径不同，全文拉 inbox）。
 - 仅 https/443 公网主机（防 SSRF，注册与投递都解析校验）；重试 3 次
   退避 1/5/25s，test 单次绕 kinds。best-effort：队列满/熔断/重启丢
   在飞投递，以 inbox 游标为准。CLI：`deskport webhook set/get/delete/test`。

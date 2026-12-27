@@ -10,6 +10,7 @@ import sys
 import time
 import mimetypes
 import os
+import tempfile
 import urllib.parse
 import urllib.request
 import uuid
@@ -250,6 +251,16 @@ def dispatch(args, base, token, prof, call_fn):
                 sys.exit('--context 必须是 JSON 对象')
             body['context'] = ctx
         if args.attach:
+            # 预检（Neon P1-4）：数量/单文件/总量与服务端同口径，先于读文件
+            if len(args.attach) > 5:
+                sys.exit('错误: --attach 最多 5 个（当前 %d 个）' % len(args.attach))
+            sizes = []
+            for path in args.attach:
+                if not os.path.isfile(path):
+                    sys.exit('错误: 附件不存在或不是文件: %s' % path)
+                sizes.append(os.path.getsize(path))
+            if max(sizes) > 5 * 1024 * 1024 or sum(sizes) > 10 * 1024 * 1024:
+                sys.exit('错误: 附件超限（单文件≤5MB、总大小≤10MB）')
             body['attachments'] = []
             for path in args.attach:
                 with open(path, 'rb') as f:
@@ -258,7 +269,14 @@ def dispatch(args, base, token, prof, call_fn):
                     'name': os.path.basename(path),
                     'contentType': mimetypes.guess_type(path)[0] or 'application/octet-stream',
                     'dataBase64': base64.b64encode(data).decode()})
-        return _out(call_fn(base, '/api/agent/message', token, body))
+        result = call_fn(base, '/api/agent/message', token, body)
+        if args.attach and len((result or {}).get('attachments') or []) \
+                != len(args.attach):
+            # 旧服务端静默丢附件仍返 202：明确报警（消息已落箱、附件未达）
+            _out(result)
+            sys.exit('错误: 服务端未确认附件（疑似旧版本静默丢弃附件）；'
+                     '消息 seq=%s 已落箱但附件未送达' % (result or {}).get('seq'))
+        return _out(result)
     if cmd == 'inbox-attachment':
         req = urllib.request.Request(
             base.rstrip('/') + '/api/agent/leads/inbox/%d/attachments/%d' % (args.seq, args.idx),
@@ -268,8 +286,16 @@ def dispatch(args, base, token, prof, call_fn):
                 data = resp.read()
         except Exception as e:
             sys.exit('错误: 附件下载失败 %s' % e)
-        with open(args.out, 'wb') as f:
-            f.write(data)
+        # 原子写（Neon P1-4）：同目录临时文件 + replace，失败不留半截
+        outDir = os.path.dirname(os.path.abspath(args.out))
+        fd, tmp = tempfile.mkstemp(dir=outDir, prefix='.tmp-attach-')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+            os.replace(tmp, args.out)
+        except BaseException:
+            if os.path.exists(tmp): os.unlink(tmp)
+            raise
         return _out({'ok': True, 'out': args.out, 'size': len(data)})
     if cmd == 'webhook':
         if args.action == 'get':
