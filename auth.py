@@ -306,6 +306,7 @@ def register(app):
         if path.startswith('/api/agent/') or path.startswith('/api/tasks') \
                 or path.startswith('/api/worklines') \
                 or path.startswith('/api/workitems') \
+                or path.startswith('/api/device/') \
                 or path.startswith('/api/capability/'):
             # 智能体令牌通道: 无 Cookie 登录时, 长效令牌可放行。
             # /api/tasks、/api/worklines 放行后外部智能体可建任务/收事件/回权限
@@ -332,7 +333,9 @@ def register(app):
                     # 主管最近活跃（Q7）：同一主管 60 秒内最多写盘一次
                     leads_store.touch(g.agentLead)
                 return None
-            if path.startswith('/api/agent/'):
+            if path.startswith('/api/agent/') or path.startswith('/api/device/'):
+                # /api/device/* 设备收件箱/更新清单: 令牌通道同 agent 面,
+                # 会话/全权/设备三档的逐端点判定在 modules/device_inbox.py
                 return jsonify({'error': 'unauthorized (需要 X-Agent-Token)'}), 401
             # /api/tasks 未命中令牌 → 落到下方统一 401
         # 执行点设置面：规格允许网页会话/全权令牌；受限令牌仍 403。

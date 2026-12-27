@@ -265,6 +265,48 @@ POST /api/agent/device/logout   （X-Agent-Token: 设备令牌自吊销）
   `POST /api/settings/devices/revoke {"id": "..."}`、
   `POST /api/settings/devices/pair-code`（生成扫码配对二维码，会话 Cookie 态）。
 
+## 设备收件箱 + APK 自动更新（服务端推文件给手机）
+
+主管/主人把文件（新版 APK、文档）或消息推给已配对设备，App 轮询拉取、
+下载、确认；不再靠人手动传文件。更新清单是同一通道的特例。
+
+```text
+POST /api/device/inbox            （会话 Cookie 或全权令牌）
+  multipart: file 0..10 + deviceId?/title?/body?/shareId?
+  或 JSON:   {"deviceId": "<设备id>", "title": "...", "body": "...", "shareId": "..."}
+  deviceId 缺省/空 = 广播全部设备；给了必须是已配对设备 id（设置页
+  GET /api/settings/devices 可查），未知 id → 400。title 缺省取第一个
+  文件名（JSON 必填）；shareId 是不透明引用（关联分享/任务标识），只存回显。
+→ 200 {"ok": true, "item": {"id", "deviceId", "title", "body", "shareId",
+       "createdAt": <epoch秒>, "downloadUrl": <首个文件相对路径或 null>,
+       "files": [{"name", "size", "sha256", "downloadUrl"}]}}
+  文件落 share 暂存区、不限大小；设备令牌推送 → 403 {"need": "full"}
+
+GET  /api/device/inbox?deviceId=<设备id>   （设备令牌；只能拉自己的，
+  deviceId 缺省取令牌绑定设备，与令牌不一致 → 403；全权令牌也不能冒充）
+→ 200 {"deviceId": "...", "items": [<未确认条目, 旧→新, 形状同上>]}
+
+POST /api/device/inbox/<id>/ack   （设备令牌；幂等，重复确认不改首次时间；
+  广播条目按设备分别确认；非本机条目 → 404）
+→ 200 {"ok": true, "id": "...", "ackedAt": <epoch秒>}
+
+GET  /api/device/inbox/<id>/download/<n>   （设备令牌/会话/全权令牌）
+  条目 files[n].downloadUrl 即此相对路径，客户端拼 base 并带
+  X-Agent-Token 请求；支持 Range 断点续传；下载后按 sha256 校验。
+
+GET  /api/device/app-update       （设备令牌/会话/全权令牌）
+→ 200 {"versionName", "versionCode", "downloadUrl", "sha256", "notes"}
+  未发布过清单回空值（versionCode=0），App 比对 versionCode 决定是否更新。
+POST /api/device/app-update       （仅全权令牌，主管发布；会话单独 403）
+  {"versionName": "1.2.0", "versionCode": 12,
+   "downloadUrl": "https://.../app.apk", "sha256": "<64位hex>", "notes": "..."}
+→ 200 同 GET 形状；清单持久化在 stateDir/app_update.json。
+```
+
+- 条目持久化在 `stateDir/device_inbox.json`，上限 500 条，超出先清已确认
+  最旧条目并删其暂存文件；审计 `device.inbox.push` / `device.inbox.ack` /
+  `device.app_update.set`（拉取轮询不写审计）。
+
 ## CLI 登录（链接确认换令牌）
 
 `deskport login <url>` 的三步：CLI 发起 → 主人在已登录浏览器核对短码确认 →

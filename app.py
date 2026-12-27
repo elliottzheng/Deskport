@@ -55,6 +55,7 @@ from modules import agent_tools as agentToolsModule  # noqa: E402  路由注册
 from modules import feedback as feedbackModule  # noqa: E402
 from modules import device_auth as deviceAuthModule  # noqa: E402  路由注册
 from modules import device_pair as devicePairModule  # noqa: E402  扫码配对路由注册
+from modules import device_inbox as deviceInboxModule  # noqa: E402  设备收件箱+APK更新清单路由注册
 from modules import agent_nodes as agentNodesModule  # noqa: E402
 from modules import command_view as commandViewModule  # noqa: E402  指挥台聚合视图（批次 U）
 from modules import tasks_federation as tasksFederationModule  # noqa: E402  路由注册
