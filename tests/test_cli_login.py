@@ -2,6 +2,7 @@
 """CLI 登录链接: 发起->主人确认->轮询换 token 用后即焚。"""
 import json
 import os
+import re
 
 import pytest
 
@@ -19,6 +20,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'getAgentTokens', lambda: list(tokens))
     monkeypatch.setattr(config, 'setAgentTokens',
                         lambda rows: tokens.__setitem__(slice(None), rows))
+    monkeypatch.setattr(config, 'appendAgentToken',
+                        lambda row: tokens.append(dict(row)) or row)
     from app import create_app
     app, _ = create_app()
     app.config.update(TESTING=True)
@@ -30,24 +33,36 @@ def test_cli_login_flow(env):
     r = client.post('/api/agent/cli/login/start', json={'name': 'muse-cli'})
     assert r.status_code == 200
     code, short = r.get_json()['code'], r.get_json()['shortCode']
+    secret = r.get_json()['pollSecret']
     assert len(short) == 4
     # 未确认轮询 pending; 未登录确认页 401
     assert client.post('/api/agent/cli/login/poll',
-                       json={'code': code}).get_json()['status'] == 'pending'
+                       json={'code': code, 'pollSecret': secret}
+                       ).get_json()['status'] == 'pending'
+    # 仅凭 code 不能截胡 (pollSecret 强校验)
+    assert client.post('/api/agent/cli/login/poll',
+                       json={'code': code}).status_code == 403
     assert client.get('/cli/login?code=' + code).status_code == 401
     with client.session_transaction() as sess:
         sess['authenticated'] = True
     page = client.get('/cli/login?code=' + code)
     assert page.status_code == 200 and short.encode() in page.data
+    form = dict(re.findall(r'name="(\w+)" value="([^"]*)"',
+                           page.data.decode()))
     assert client.post('/api/agent/cli/login/confirm',
-                       data={'code': code}).status_code == 200
-    got = client.post('/api/agent/cli/login/poll', json={'code': code}).get_json()
+                       data=form).status_code == 200
+    # 明文 token 不落盘
+    with open(cli_login._path(), encoding='utf-8') as f:
+        assert 'dk_' not in f.read()
+    got = client.post('/api/agent/cli/login/poll',
+                      json={'code': code, 'pollSecret': secret}).get_json()
     assert got['status'] == 'confirmed' and got['token'].startswith('dk_')
     assert got['lead'] and got['instanceId']
     assert tokens and tokens[0]['lead'] == got['lead']
     # 用后即焚
     assert client.post('/api/agent/cli/login/poll',
-                       json={'code': code}).status_code == 404
+                       json={'code': code, 'pollSecret': secret}
+                       ).status_code == 404
 
 
 def _start(client, ip):
@@ -83,3 +98,101 @@ def test_cli_login_save_without_fchmod(env, monkeypatch):
     cli_login._save({'probe': {'status': 'pending'}})
     with open(cli_login._path(), encoding='utf-8') as f:
         assert json.load(f)['probe']['status'] == 'pending'
+
+
+def _start_full(client, name='doubao', headers=None):
+    r = client.post('/api/agent/cli/login/start', json={'name': name},
+                    headers=headers or {})
+    assert r.status_code == 200
+    return r.get_json()
+
+
+def _confirm(client, start, token, short=None):
+    return client.post('/api/agent/cli/login/confirm',
+                       json={'code': start['code'],
+                             'shortCode': short or start['shortCode']},
+                       headers={'X-Agent-Token': token})
+
+
+def test_full_token_approves_cli_login_and_no_self_approve(env):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    tokens.append({'id': 'approver1', 'name': 'muse', 'lead': 'ld_root',
+                   'tokenHash': tokenHash('dk_full')})
+    tokens.append({'id': 'limited1', 'name': 'lim', 'tokenHash': tokenHash('dk_lim'),
+                   'scopes': ['upload']})
+    start = _start_full(client)
+    # 非全权 403; 短码错 403
+    assert _confirm(client, start, 'dk_lim').status_code == 403
+    assert _confirm(client, start, 'dk_full', short='0000'
+                    if start['shortCode'] != '0000' else '1111').status_code == 403
+    # 全权 CLI 可批, JSON 响应 (CLI 不崩), 新 token 不可再批 (阻断繁殖)
+    r = _confirm(client, start, 'dk_full')
+    assert r.status_code == 200 and r.get_json()['ok'] is True
+    got = client.post('/api/agent/cli/login/poll',
+                      json={'code': start['code'],
+                            'pollSecret': start['pollSecret']}).get_json()
+    assert got['status'] == 'confirmed'
+    issued = [t for t in tokens if t['id'] == r.get_json()['issuedTokenId']][0]
+    assert issued['scopes'] == ['full']
+    assert issued['canApproveCliLogin'] is False
+    start2 = _start_full(client, 'grandchild')
+    assert _confirm(client, start2, got['token']).status_code == 403
+    # 自批: 同 token / 同 lead 换 token 均拒
+    start3 = _start_full(client, 'self', {'X-Agent-Token': 'dk_full'})
+    assert _confirm(client, start3, 'dk_full').status_code == 403
+    tokens.append({'id': 'approver2', 'name': 'muse2', 'lead': 'ld_root',
+                   'tokenHash': tokenHash('dk_full2')})
+    assert _confirm(client, start3, 'dk_full2').status_code == 403
+
+
+def test_federation_device_ticket_cannot_approve(env, monkeypatch):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    monkeypatch.setattr(config, 'getFederationToken', lambda: 'fed-secret')
+    tokens.append({'id': 'dev1', 'name': 'phone', 'kind': 'device',
+                   'scopes': ['full'], 'tokenHash': tokenHash('dk_dev')})
+    start = _start_full(client)
+    assert _confirm(client, start, 'fed-secret').status_code == 403
+    assert _confirm(client, start, 'dk_dev').status_code == 403
+    r = client.post('/api/agent/cli/login/confirm',
+                    json={'code': start['code'], 'shortCode': start['shortCode']},
+                    headers={'X-Deskport-Token': 'fed-secret'})
+    assert r.status_code == 403
+    r = client.post('/api/agent/cli/login/confirm',
+                    json={'code': start['code'], 'shortCode': start['shortCode']},
+                    headers={'X-Deskport-Ticket': 'x.y'})
+    assert r.status_code == 403
+
+
+def test_scope_inheritance_strict_and_deep_copy(env):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    caps = [{'action': '*', 'resource': '*'}]
+    tokens.append({'id': 'root', 'name': 'root', 'scopes': ['full'],
+                   'capabilities': caps, 'onBehalfOf': 'zheng',
+                   'tokenHash': tokenHash('dk_root')})
+    start = _start_full(client)
+    r = _confirm(client, start, 'dk_root')
+    assert r.status_code == 200
+    issued = [t for t in tokens if t['id'] == r.get_json()['issuedTokenId']][0]
+    assert issued['capabilities'] == caps
+    assert issued['capabilities'] is not caps
+    assert issued['onBehalfOf'] == 'zheng'
+    # 畸形 scopes (字符串/空/未知) 一律 403 不回退全权
+    for i, bad in enumerate(['full', [], ['bogus'], [123]]):
+        tokens.append({'id': 'bad%d' % i, 'name': 'bad', 'scopes': bad,
+                       'capabilities': caps,
+                       'tokenHash': tokenHash('dk_bad%d' % i)})
+        s = _start_full(client, 'x%d' % i)
+        assert _confirm(client, s, 'dk_bad%d' % i).status_code == 403
+
+
+def test_approve_quota(env, monkeypatch):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    monkeypatch.setattr(cli_login, 'APPROVE_MAX_PER_TOKEN', 1)
+    tokens.append({'id': 'root', 'name': 'root',
+                   'tokenHash': tokenHash('dk_root')})
+    assert _confirm(client, _start_full(client, 'a'), 'dk_root').status_code == 200
+    assert _confirm(client, _start_full(client, 'b'), 'dk_root').status_code == 429

@@ -84,7 +84,7 @@ def cmd_login(args):
         result = None
         while time.time() < deadline:
             time.sleep(2)
-            poll = call(base, '/api/agent/cli/login/poll', body={'code': start['code']})
+            poll = call(base, '/api/agent/cli/login/poll', body={'code': start['code'], 'pollSecret': start.get('pollSecret') or ''})
             if poll.get('status') == 'confirmed':
                 result = poll
                 break
@@ -112,6 +112,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('login'); p.add_argument('url')
     p.add_argument('--name', default='cli-agent'); p.add_argument('--token', default=''); p.add_argument('--profile', default='')
+    p = sub.add_parser('login-approve'); p.add_argument('code'); p.add_argument('short_code')
     p = sub.add_parser('profile'); p.add_argument('action', choices=['list', 'use'])
     p.add_argument('name', nargs='?', default='')
     for name in ('status', 'hosts', 'lead', 'registry'):
@@ -210,6 +211,13 @@ def main(argv=None):
     cfg = load_config()
     if args.cmd == 'login':
         return cmd_login(args)
+    if args.cmd == 'login-approve':
+        _n, prof = profile(cfg, args.profile)
+        call(prof.get('url') or prof.get('base') or '',
+             '/api/agent/cli/login/confirm', token=prof['token'],
+             body={'code': args.code, 'shortCode': args.short_code})
+        print('已审批 CLI 登录申请')
+        return
     if args.cmd == 'profile':
         if args.action == 'use':
             if args.name not in cfg.get('profiles', {}):
