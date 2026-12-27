@@ -278,6 +278,8 @@ def test_append_truncation_offset_tail_and_terminal_drop(env):
     assert beyond['stdoutOffset'] == rec['stdoutBytes']
 
 
+@pytest.mark.skipif(os.name == 'nt',
+                    reason='Windows 无 os.killpg，走 killTree 分支')
 def test_kill_local_poll_guards(monkeypatch):
     calls = []
     monkeypatch.setattr(exec_job_runner.os, 'killpg',
