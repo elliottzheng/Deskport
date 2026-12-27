@@ -320,7 +320,7 @@ POST /api/agent/cli/login/start     （无需令牌, 免 Cookie）
        "loginPath": "/cli/login?code=<一次性码>", "expiresInSec": 300}
 → 429 {"error": "待确认登录过多, 稍后再试"}   ← 待确认 ≥20 个时
 
-POST /api/agent/cli/login/confirm   （主人网页会话 Cookie, 非令牌通道）
+POST /api/agent/cli/login/confirm   （主人网页会话 Cookie 或已接入全权 CLI token 审批另一个 CLI; 非全权拒绝, 自批拒绝, 新 token scope 不超过审批者, 审计记 approver; CLI: deskport login-approve <code>）
 {"code": "<一次性码>"}              ← 也接受表单字段 code（确认页表单）
 → 200 HTML「已确认」; 同时建 external 主管 + 签发绑定该主管的全权令牌
 → 401 {"error": "请先登录"}          ← 无网页会话

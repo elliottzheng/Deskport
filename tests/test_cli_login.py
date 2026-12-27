@@ -83,3 +83,26 @@ def test_cli_login_save_without_fchmod(env, monkeypatch):
     cli_login._save({'probe': {'status': 'pending'}})
     with open(cli_login._path(), encoding='utf-8') as f:
         assert json.load(f)['probe']['status'] == 'pending'
+
+
+def test_full_token_approves_cli_login_and_no_self_approve(env):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    tokens.append({'id': 'approver1', 'name': 'muse', 'tokenHash': tokenHash('dk_full')})
+    tokens.append({'id': 'limited1', 'name': 'lim', 'tokenHash': tokenHash('dk_lim'),
+                   'scopes': ['upload']})
+    code = client.post('/api/agent/cli/login/start',
+                       json={'name': 'doubao'}).get_json()['code']
+    # 非全权不能批
+    assert client.post('/api/agent/cli/login/confirm', json={'code': code},
+                       headers={'X-Agent-Token': 'dk_lim'}).status_code == 401
+    # 全权 CLI 可批另一个 CLI
+    assert client.post('/api/agent/cli/login/confirm', json={'code': code},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code == 200
+    got = client.post('/api/agent/cli/login/poll', json={'code': code}).get_json()
+    assert got['status'] == 'confirmed'
+    # 自批拒绝: 申请时带同一 token, 再用它批
+    code2 = client.post('/api/agent/cli/login/start', json={'name': 'self'},
+                        headers={'X-Agent-Token': 'dk_full'}).get_json()['code']
+    assert client.post('/api/agent/cli/login/confirm', json={'code': code2},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code == 403

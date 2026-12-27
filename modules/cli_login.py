@@ -15,7 +15,7 @@ from flask import Blueprint, jsonify, request, session
 
 import config
 from modules import events, leads_store
-from modules.agent_api import tokenHash
+from modules.agent_api import agentFromRequest, scopeDenied, tokenHash, SCOPE_FULL
 from modules.client_ip import clientIp
 
 blueprint = Blueprint('cli_login', __name__)
@@ -123,10 +123,12 @@ def login_start():
                 1 for v in store.values()
                 if v.get('from') == ip) >= START_MAX_PENDING_PER_IP:
             return jsonify({'error': '待确认登录过多, 稍后再试'}), 429
+        req = agentFromRequest()
         store[_hash(code)] = {'name': name, 'shortCode': short,
                               'status': 'pending',
                               'expiresAt': time.time() + TTL_SEC,
-                              'from': ip}
+                              'from': ip,
+                              'requesterTokenId': (req or {}).get('id') or ''}
         _save(store)
     events.log('cli.login', name, 'ok', '登录链接已生成', ip)
     return jsonify({'code': code, 'shortCode': short,
@@ -156,8 +158,13 @@ def login_page():
 
 @blueprint.route('/api/agent/cli/login/confirm', methods=['POST'])
 def login_confirm():
+    # 主人网页会话 OR 已接入的全权 CLI token 均可审批 (Zheng 2026-12-27);
+    # 非全权/设备/票据不行, scope 不扩大, 自批拒绝, 审计记审批者。
+    approver = None
     if not session.get('authenticated'):
-        return jsonify({'error': '请先登录'}), 401
+        approver = agentFromRequest()
+        if approver is None or scopeDenied(approver, SCOPE_FULL) is not None:
+            return jsonify({'error': '请先登录或用全权 CLI token 审批'}), 401
     code = (request.form.get('code') or
             (request.get_json(silent=True) or {}).get('code') or '')
     with _lock:
@@ -165,15 +172,21 @@ def login_confirm():
         entry = store.get(_hash(code))
         if not entry or entry['status'] != 'pending':
             return jsonify({'error': '链接无效、已过期或已确认'}), 404
+        if approver and entry.get('requesterTokenId') and \
+                entry['requesterTokenId'] == approver.get('id'):
+            return jsonify({'error': '不能自批自己的 CLI 登录申请'}), 403
         name = entry['name']
         lead, lead_err = leads_store.create(name, kind='external')
         if lead_err:
             return jsonify({'error': lead_err}), 400
         token = 'dk_' + secrets.token_urlsafe(32)
         tokens = config.getAgentTokens()
-        tokens.append({'id': secrets.token_hex(8), 'name': name,
-                       'tokenHash': tokenHash(token),
-                       'lead': (lead or {}).get('id') or ''})
+        row = {'id': secrets.token_hex(8), 'name': name,
+               'tokenHash': tokenHash(token),
+               'lead': (lead or {}).get('id') or ''}
+        if approver and approver.get('scopes'):
+            row['scopes'] = list(approver['scopes'])  # 不扩大审批者 scope
+        tokens.append(row)
         config.setAgentTokens(tokens)
         from modules.federation.ws import load_identity
         entry.update({'status': 'confirmed', 'token': token,
@@ -182,7 +195,7 @@ def login_confirm():
                       'instanceName': config.getBrandName()})
         store[_hash(code)] = entry
         _save(store)
-    events.log('cli.login', name, 'ok', '主人已确认', request.remote_addr)
+    events.log('cli.login', name, 'ok', '已确认 approver=%s' % ((approver or {}).get('name') or 'owner-session'), request.remote_addr)
     return '<h1>已确认</h1><p>回到 CLI, 登录会自动完成。</p>'
 
 
