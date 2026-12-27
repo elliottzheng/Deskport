@@ -1,23 +1,19 @@
 {
   "build": "",
-  "title": "主管恢复、联邦 exec 与反馈闭环修复",
-  "urgency": "normal",
-  "restart": "full",
-  "summary": "修复主管悬空绑定自助恢复（含无 id 老令牌），新增联邦成员内 agent node 的直接 exec 代理；统一执行点模型/在线字段与 exec 响应归属，补充智能体反馈自查、wait 审批空转修复、手册口径与技能内容哈希版本。上线需重启 Hub、XMU 成员与 codexmu agent node。",
   "changes": [
-    "主管悬空绑定时 GET 返回 danglingLead，POST 自动清理失效绑定并注册；兼容无 id 老令牌",
-    "agent node 新增令牌保护 /api/exec，成员新增节点 exec 代理，Hub 支持 成员/节点 复合执行点直接 exec",
-    "nodes 合并 /health 模型清单并返回 online/lastSeen；exec 保留请求 node 并返回 via/member",
-    "federation-agent 的 sftp/kimi-sessions 返回可操作 403/404 与 supportedActions",
-    "新增 GET /api/agent/feedback/<id>，智能体可查询自己的反馈状态、说明、评论与 history",
-    "/wait 在 after 已覆盖 pending 时阻塞到变化或超时，超时保留当前 pending",
-    "技能版本改为构建号+内容哈希，技能清单返回 version/contentHash/changelog",
-    "统一 title、mode、反馈频控与联邦能力矩阵文档"
+    "exec --async 创建后台 job，job-status/job-logs/job-wait/job-cancel 查询增量日志与取消，idempotencyKey 同键异命令返回 409",
+    "inbox-wait 事件长轮询（全权 active 主管），inbox 附件下载 sha256/size 强校验",
+    "CLI --json 统一 envelope（ok/data/error 与 exit code 对齐），旧服务端附件未确认单独报错不盲目重发",
+    "exec job 归属按令牌 id 判定，状态目录 0700/文件 0600，排队上限 64、长等并发上限 32",
+    "Windows 日志落盘 O_BINARY，stdoutBytes 与磁盘字节严格一致"
   ],
   "commits": [
-    "0e054c1",
-    "e4cdc66",
-    "b6b4b73",
-    "6ce0a26"
-  ]
+    "e84a8c5",
+    "bbe2253",
+    "c3b2795"
+  ],
+  "restart": "full",
+  "summary": "exec 支持 --async 后台 job（增量日志/等待/取消/幂等键），inbox 新增 inbox-wait 事件长轮询，CLI 新增 --json 统一 envelope；含 Neon 两轮审阅整改（权限门、job 归属 ownerId、Windows 击杀与 O_BINARY 日志字节同步、幂等冲突 409、排队/长等上限、附件 sha256 核查）。部署顺序先服务端后 CLI，旧 CLI 可继续用同步 exec。",
+  "title": "Dot CLI 改进三点：exec job、inbox 事件、JSON envelope",
+  "urgency": "normal"
 }
