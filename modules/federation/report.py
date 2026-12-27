@@ -224,9 +224,14 @@ def ws_status_rows(connections, now=None):
     rows = []
     for conn in list(connections):
         report = report_of(conn)
+        lm = getattr(conn, 'lease_meta', None) or {}
         rows.append({'id': conn.member_id, 'name': conn.name,
                      'online': now - conn.last_seen <= _OFFLINE_AFTER_SEC,
                      'lastSeen': int(conn.last_seen), 'scope': conn.scope,
                      'summary': report['summary'], 'nodes': report['nodes'],
-                     'reportedAt': report['reportedAt']})
+                     'reportedAt': report['reportedAt'],
+                     'leaseId': getattr(conn, 'lease_id', '') or lm.get('leaseId', ''),
+                     'replaceCount': int(lm.get('replaceCount') or 0),
+                     'lastReplaceReason': lm.get('lastReplaceReason') or '',
+                     'lastReplacedAt': int(lm.get('lastReplacedAt') or 0)})
     return rows

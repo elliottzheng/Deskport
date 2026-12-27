@@ -409,3 +409,9 @@ POST /api/agent/message
 - 任务列表分页与统计：`GET /api/tasks` 支持 `limit`/`offset`/`status`/`waitingReason`/`node`/`q`/`includeArchive=1`，返回全量 `total`、`statusCounts`、`waitingReasonCounts` 与 `truncationNotice`；SDK CLI 对应 `task-list --limit/--offset/--status/--waiting-reason/--include-archive`。
 - 冷归档与批量关闭：`GET /api/tasks/archive`、`POST /api/tasks/archive/run`（默认 `dryRun=true`）、`POST /api/tasks/bulk-close`（默认 `dryRun=true`，无筛选条件拒收，`running`/`queued` 永不误关）；SDK CLI 对应 `task-archive [list|run]`、`task-bulk-close --apply`。
 - 磁盘占用与巡检：`GET /api/tasks/disk-usage`、`POST /api/tasks/disk-hygiene`（默认 `dryRun=true`，受保护的 `plugins/` 与 `.pre-migration-*.bak` 仅汇报不删）；SDK CLI 对应 `disk-usage`、`disk-hygiene --apply`。
+
+## 外部智能体减负、安全白名单与分层自检（P2 新增）
+
+- 待确认续接队列与过期筛选：`GET /api/tasks/resume-pending`、`POST /api/tasks/<taskId>/resume-pending/action`（一键 `resume`/`close`）；`GET /api/tasks` 新增 `stale=1`/`staleDays`/`resumePending=1`；SDK CLI 对应 `task-resume-queue`、`task-list --stale/--resume-pending`、`task-bulk-close --stale`（默认 dry-run）。
+- `default` + 安全白名单模板：`GET /api/tasks/policy-presets`；新任务默认 `mode=default` 叠加 `safe-default` 项目安全白名单（项目内读写与常见只读/测试命令自动放行，越界仍审批，`hardDenyCommands` 与只读续接轮硬 `deny` 不可覆盖）；SDK CLI 对应 `policy-presets` 与 `task --policy-preset`。
+- 一站式运维摘要与分层链路自检：`GET /api/agent/ops/summary`（可选 `?probe=1`）一次返回节点、任务、磁盘、Hub/EasyTier/FRP/WS 分层连通性（单路径故障明确提示 Deskport 未断连）与 WS 租约/登录统计；SDK CLI 对应 `ops-summary [--probe]`。

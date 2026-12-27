@@ -41,10 +41,6 @@
        diff 块实测只有 path、args 里没有 + 参数里的路径）全部落在 allowPaths
        下 → allow；
     6. 其余按 default（ask/allow/deny）。
-
-启发式边界（文档已声明）：引号剥离不做转义嵌套；命令重定向写（`echo x > f`）
-属于命令维度，需命令段全匹配 allowCommands；路径判定前 normpath 归一
-（折叠 `..` 与混合斜杠），命令文本里的 `..` 不做处理（走 allowCommands）。
 """
 import json
 import os
@@ -145,10 +141,13 @@ def validatePolicy(policy):
         except re.error as e:
             raise ValueError('denyCommands 含非法正则 %r: %s' % (pattern, e))
         denyCommands.append(pattern)
-    return {'allowPaths': allowPaths, 'allowCommands': allowCommands,
-            'denyCommands': denyCommands, 'default': default,
-            'timeoutSec': timeoutSec,
-            'allowBackground': bool(policy.get('allowBackground'))}
+    hardDeny = [p for p in _strList(policy.get('hardDenyCommands'), 30, 300, 'hardDenyCommands') if re.compile(p)]
+    out = {'allowPaths': allowPaths, 'allowCommands': allowCommands, 'denyCommands': denyCommands,
+           'hardDenyCommands': hardDeny, 'default': default, 'timeoutSec': timeoutSec,
+           'allowBackground': bool(policy.get('allowBackground'))}
+    if isinstance(policy.get('readonlyRoots'), list):
+        out['readonlyRoots'] = _strList(policy.get('readonlyRoots'), 20, 500, 'readonlyRoots')
+    return out
 
 
 def _pathsInArgs(args):
@@ -338,7 +337,8 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
     if not policy.get('allowBackground') and _wantsBackground(args):
         return 'deny', 'background'
     allowPaths, default = policy.get('allowPaths') or [], policy.get('default') or 'ask'
-    allowRes, denyRes = [re.compile(p) for p in policy.get('allowCommands') or []], [re.compile(p) for p in policy.get('denyCommands') or []]
+    allowRes = [re.compile(p) for p in policy.get('allowCommands') or []]
+    denyRes, hardDenyRes = [re.compile(p) for p in policy.get('denyCommands') or []], [re.compile(p) for p in policy.get('hardDenyCommands') or []]
 
     segments = None
     if cmd.strip():
@@ -397,8 +397,8 @@ def evaluate(policy, kind='', name='', args=None, cwd=None, paths=None):
                     consumer = _firstWord(segments[idx + 1])
             if consumer not in READONLY_XARGS:
                 return 'ask', 'danger:xargs'
-        if any(r.search(seg) for seg in segments for r in denyRes):
-            return 'ask', 'deny:command'
+        if any(r.search(seg) for seg in segments for r in hardDenyRes): return 'deny', 'hard-deny:command'
+        if any(r.search(seg) for seg in segments for r in denyRes): return 'ask', 'deny:command'
     else:
         # 非命令工具（Read/Edit/Grep 等）：路径参数命中敏感文件同样 ask
         argsText = args if isinstance(args, str) \

@@ -235,3 +235,12 @@ driver.py inbox [--wait 秒]    收件箱模式（外部主管）：长轮询，
 - `deskport task-bulk-close [--ids ...] [--status S] [--waiting-reason R] [--older-than-days D] [--node N] [--apply] [--force]`：批量关闭非活跃任务（默认 `dryRun=true`，加 `--apply` 才落盘；无筛选条件拒绝，`running`/`queued` 自动跳过）。
 - `deskport task-archive [list|run] [--limit N] [--offset N] [--status S] [--q KW] [--apply] [--json]`：查询冷归档台账或触发归档巡检（`run` 默认 `dryRun=true`）。
 - `deskport disk-usage [--json]` / `deskport disk-hygiene [--apply] [--json]`：查看状态目录占用或执行磁盘卫生巡检（默认 `dryRun=true`，永不自动删除 `plugins/` 与 `.pre-migration-*.bak`）。
+
+## 外部智能体减负与一站式观测（P2 SDK CLI）
+
+- `deskport task-list [--stale] [--stale-days D] [--resume-pending] ...`：支持按闲置过期（默认 7 天）或 >24h 待确认续接队列过滤任务。
+- `deskport task-bulk-close [--stale] [--older-than-days D] [--apply] ...`：`--stale` 快捷按 7 天过期筛选批量关闭（仍默认 `dryRun=true`，保留 `running`/`queued` 活跃态保护与无筛选条件拒绝）。
+- `deskport task-resume-queue [--include-stale-paused] [--resume ID [--mode default|readonly|auto] [--text T]] [--close ID] [--json]`：查看 >24h 待确认续接队列，或对指定任务一键确认续接/关闭。
+- `deskport policy-presets [--json]`：查看当前默认模式（`default`）与项目级安全白名单模板。
+- `deskport task ... [--policy-preset safe-default|none] [--project ID]`：新建任务默认走 `default` + 安全白名单模板（只读/项目内写自动放行，越界仍审批）。
+- `deskport ops-summary [--probe] [--json]`：一站式查看节点、任务、磁盘、分层链路自检（Hub / EasyTier / FRP / WS）与认证/WS 租约状态，替代手工 `exec` 探测。

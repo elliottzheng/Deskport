@@ -109,6 +109,9 @@ def dispatch(args, base, token, prof, call_fn):
         if getattr(args, 'node', ''): q['node'] = args.node
         if getattr(args, 'q', ''): q['q'] = args.q
         if getattr(args, 'include_archive', False): q['includeArchive'] = '1'
+        if getattr(args, 'stale', False): q['stale'] = '1'
+        if getattr(args, 'stale_days', None) is not None: q['staleDays'] = args.stale_days
+        if getattr(args, 'resume_pending', False): q['resumePending'] = '1'
         path = '/api/tasks' + (('?' + urllib.parse.urlencode(q)) if q else '')
         result = call_fn(base, path, token)
         return _out(result) if args.json else _summary('task-list', result)
@@ -119,8 +122,36 @@ def dispatch(args, base, token, prof, call_fn):
         if getattr(args, 'status', ''): body['status'] = args.status
         if getattr(args, 'waiting_reason', ''): body['waitingReason'] = args.waiting_reason
         if getattr(args, 'older_than_days', None) is not None: body['olderThanDays'] = args.older_than_days
+        elif getattr(args, 'stale', False): body['olderThanDays'] = 7.0
         if getattr(args, 'node', ''): body['node'] = args.node
         return _out(call_fn(base, '/api/tasks/bulk-close', token, body))
+    if cmd == 'task-resume-queue':
+        if getattr(args, 'resume', ''):
+            body = {'action': 'resume', 'mode': getattr(args, 'mode', 'default') or 'default'}
+            if getattr(args, 'text', ''): body['text'] = args.text
+            return _out(call_fn(base, '/api/tasks/%s/resume-pending/action' % args.resume, token, body))
+        if getattr(args, 'close', ''):
+            return _out(call_fn(base, '/api/tasks/%s/resume-pending/action' % args.close, token, {'action': 'close'}))
+        q = {'includeStalePaused': '1'} if getattr(args, 'include_stale_paused', False) else {}
+        path = '/api/tasks/resume-pending' + (('?' + urllib.parse.urlencode(q)) if q else '')
+        res = call_fn(base, path, token)
+        return _out(res) if getattr(args, 'json', False) else _summary('task-list', res)
+    if cmd == 'policy-presets':
+        return _out(call_fn(base, '/api/tasks/policy-presets', token))
+    if cmd == 'ops-summary':
+        path = '/api/agent/ops/summary' + ('?probe=1' if getattr(args, 'probe', False) else '')
+        res = call_fn(base, path, token)
+        if getattr(args, 'json', False): return _out(res)
+        links = res.get('links') or {}
+        tasks = res.get('tasks') or {}
+        print('Deskport Ops Summary | build=%s | links=%s (reachable=%s)' % (
+            res.get('build', ''), links.get('overallStatus', ''), links.get('deskportReachable')))
+        print('  %s' % (links.get('message') or ''))
+        print('  tasks: active=%s running=%s queued=%s waiting=%s paused=%s resumePending=%s stale=%s' % (
+            tasks.get('activeTotal', 0), tasks.get('running', 0), tasks.get('queued', 0),
+            tasks.get('waiting', 0), tasks.get('paused', 0), tasks.get('resumePendingCount', 0), tasks.get('staleCount', 0)))
+        print('  nodes: %d | diskTotalBytes: %s' % (len(res.get('nodes') or []), (res.get('disk') or {}).get('totalBytes', 0)))
+        return None
     if cmd == 'task-archive':
         if getattr(args, 'action', 'list') == 'run':
             body = {'dryRun': not bool(getattr(args, 'apply', False))}

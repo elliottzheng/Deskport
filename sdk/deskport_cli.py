@@ -123,10 +123,20 @@ def main(argv=None):
     p.add_argument('--status', default=''); p.add_argument('--waiting-reason', default='')
     p.add_argument('--node', default=''); p.add_argument('--q', default='')
     p.add_argument('--include-archive', action='store_true')
+    p.add_argument('--stale', action='store_true'); p.add_argument('--stale-days', type=float)
+    p.add_argument('--resume-pending', action='store_true')
     p = sub.add_parser('task-bulk-close'); p.add_argument('--ids', nargs='*')
     p.add_argument('--status', default=''); p.add_argument('--waiting-reason', default='')
-    p.add_argument('--older-than-days', type=float); p.add_argument('--node', default='')
-    p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true')
+    p.add_argument('--older-than-days', type=float); p.add_argument('--stale', action='store_true')
+    p.add_argument('--node', default=''); p.add_argument('--apply', action='store_true')
+    p.add_argument('--force', action='store_true')
+    p = sub.add_parser('task-resume-queue'); p.add_argument('--json', action='store_true')
+    p.add_argument('--include-stale-paused', action='store_true')
+    p.add_argument('--resume', default=''); p.add_argument('--close', default='')
+    p.add_argument('--mode', default='default'); p.add_argument('--text', default='')
+    p = sub.add_parser('policy-presets'); p.add_argument('--json', action='store_true')
+    p = sub.add_parser('ops-summary'); p.add_argument('--probe', action='store_true')
+    p.add_argument('--json', action='store_true')
     p = sub.add_parser('task-archive'); p.add_argument('action', choices=['list', 'run'], default='list', nargs='?')
     p.add_argument('--limit', type=int); p.add_argument('--offset', type=int)
     p.add_argument('--status', default=''); p.add_argument('--q', default='')
@@ -140,7 +150,7 @@ def main(argv=None):
     p.add_argument('command', nargs=argparse.REMAINDER)
     p = sub.add_parser('task'); p.add_argument('--node', default='')
     p.add_argument('--cwd', default=''); p.add_argument('--title', default=''); p.add_argument('--mode', default=''); p.add_argument('--model', default='')
-    p.add_argument('--effort', default=''); p.add_argument('prompt')
+    p.add_argument('--effort', default=''); p.add_argument('--policy-preset', default=''); p.add_argument('--project', default=''); p.add_argument('prompt')
     p = sub.add_parser('call'); p.add_argument('method'); p.add_argument('path')
     p.add_argument('json_body', nargs='?'); p.add_argument('--timeout', type=int, default=120)
     for name in ('task-status', 'task-close', 'task-cancel'):
@@ -251,6 +261,8 @@ def main(argv=None):
         for key in ('mode', 'model', 'effort'):
             if getattr(args, key):
                 body[key] = getattr(args, key)
+        if getattr(args, 'policy_preset', ''): body['policyPreset'] = args.policy_preset
+        if getattr(args, 'project', ''): body['projectId'] = args.project
         return _out(call(base, '/api/tasks', token, body, timeout=180))
     if _commands.dispatch(args, base, token, prof, call) is False:
         sys.exit('未知命令 %s' % args.cmd)

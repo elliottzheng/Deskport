@@ -11,6 +11,7 @@ from modules import events
 from modules.federation import crypto as fc, report as federation_report
 from modules.federation.challenge import ChallengePool
 from modules.federation.queue import OfflineQueue
+from modules.federation.ws_lease import LeaseTracker
 from modules.federation.ws import (DEFAULT_SCOPE, HEARTBEAT_SEC, OFFLINE_AFTER_SEC,
                                    issue_direct_ticket,
                                    PROTOCOL_VERSION,
@@ -30,6 +31,7 @@ class MemberConnection:
         self.queue = []             # 离线排队指令 [(expire, frame)]
         self.closed = False         # 被踢/被顶替后帧不再处理
         self.close = None           # WS 层注入的 close()，踢人时真断 socket
+        self.lease_id = ''; self.instance_id = ''; self.lease_meta = {}
 
 
 class HubRegistry:
@@ -46,6 +48,7 @@ class HubRegistry:
         self.handlers = {}          # type -> callable(member, frame) -> payload
         self.on_connect = []        # callable(conn, report) hello 后触发 (补推等)
         self._challenges = ChallengePool()  # 一次性+按IP限速+LRU (P2-2)
+        self._leases = LeaseTracker()
 
     def issue_challenge(self, ip=''):
         """签发一次性 challenge; ip 超限 (未用数/速率) 返回 ''。"""
@@ -80,17 +83,22 @@ class HubRegistry:
                                 normalize_scope(payload.get('scope')), send)
         self._queue.remember_scope(member_id, conn.scope)
         conn.queue = self._queue.items(member_id)
+        conn.instance_id = str(payload.get('instanceId') or '')[:64]
         with self._lock:
             old = self.connections.get(member_id)
+            conn.lease_id, rep = self._leases.register(member_id, conn.instance_id, old)
+            conn.lease_meta = self._leases.info(member_id)
             self.connections[member_id] = conn
         if old is not None:
+            reason = (rep or {}).get('reason') or 'replaced'
+            retry_sec = (rep or {}).get('retryAfterSec') or 5.0
             events.log('federation.ws', member_id, 'warn',
-                       '新连接顶替旧连接', '')
-            self._kick(old, 'replaced', code=502)
+                       '新连接顶替旧连接 reason=%s prev=%s new=%s retryAfter=%.1fs'
+                       % (reason, (rep or {}).get('prevLeaseId', ''), conn.lease_id, retry_sec), '')
+            self._kick(old, 'replaced', code=502, extra={'replaceReason': reason, 'retryAfterSec': retry_sec})
         welcome = {'type': 'welcome', 'replyTo': frame.get('id'),
-                   'payload': {'protocol': PROTOCOL_VERSION,
-                               'heartbeatSec': HEARTBEAT_SEC,
-                               'hubTime': int(time.time()),
+                   'payload': {'protocol': PROTOCOL_VERSION, 'heartbeatSec': HEARTBEAT_SEC,
+                               'hubTime': int(time.time()), 'leaseId': conn.lease_id,
                                'revocations': hub_revocations().snapshot()}}
         send(sign_frame(welcome))
         self._flush_queue(conn)
@@ -126,17 +134,13 @@ class HubRegistry:
         作离线队列持有者 (task.create 排队等重连 hello 转移队列)。"""
         self._fail_pending(conn, 502)
 
-    def _kick(self, conn, reason, code=403, clear_queue=False):
-        """断开一条成员连接：标记关闭、清离线队列、唤醒等待中的 call
-        （否则调用方要等满超时）、发 bye 并关 socket（成员重连时 hello
-        会因登记已删被拒）。顶替时 code=502 (可重试), 删成员 403。"""
+    def _kick(self, conn, reason, code=403, clear_queue=False, extra=None):
+        """断开成员连接并发送 bye（顶替带 replaceReason/retryAfterSec）。"""
         self._fail_pending(conn, code)
-        if clear_queue:     # 删成员清队列; 顶替保留等新连接 ACK
-            conn.queue = []
-            self._queue.clear(conn.member_id)
+        if clear_queue: conn.queue = []; self._queue.clear(conn.member_id)
+        bye_payload = dict(extra or {}, reason=reason)
         try:
-            conn.send(sign_frame({'type': 'bye',
-                                  'payload': {'reason': reason}}))
+            conn.send(sign_frame({'type': 'bye', 'payload': bye_payload}))
         except Exception:
             pass
         if conn.close is not None:

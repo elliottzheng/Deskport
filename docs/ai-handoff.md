@@ -76,3 +76,9 @@ Deskport 联邦已从 pull 拉取演进为成员主动出站的 WS 反向通道 
 
 2026-12-25 的主管悬空绑定自助恢复交接已被本文件取代，细节见
 git 历史与 `docs/agent-api.md`。
+
+## 2026-12-27 Neon 三批整改收口（分支 `neon-fix-20261227`）
+
+- **第一批（P0-A + P0-B，commit `8c14549`）**：僵尸自动续接分级护栏（`<2h` 正常 / `2-24h` 只读强降 `default` 硬 `deny` / `>24h` 待确认）、`waiting` 不再打 `pausedBy='restart'`、`wakeSource` 跨端透传与 `agent.task.auto_resume` 审计；`fed_apply` `STAGING_KEEP=2` 落地、`agent_node` 日志轮转（10MB×3）、联邦成员停审 `GET 200` 读轮询。
+- **第二批及复审修复（P1，commit `5f58c43` + `2a26af1`）**：`waitingReason` 子态、终态冷归档至 `archive/agent_tasks-YYYYMM.json`（冷归档事件日志 A/B 口径待 Zheng 拍板，暂维持元数据归档现状）、自动归档默认关闭（`taskAutoArchiveEnabled=False`）+ 24h 预告与活动清零 + 豁免 fail-closed、跨分页全量 `statusCounts`、`bulkClose` 保护 `running`/`queued` 与无筛选拒绝、`disk_hygiene` 统一清理（`plugins/` 与 `.pre-migration-*.bak` 永不自动删）。
+- **第三批（P2，当前提交）**：`>24h` 待确认续接队列 API/CLI（`task-resume-queue`、`task-list --stale`、`task-bulk-close --stale`）；`default` + 项目级安全白名单模板（`task_policy_preset.py`、`policy-presets`，新任务默认 `default` 压降 `auto`，硬 `deny` 与只读续接轮不可绕过）；一站式运维摘要与分层链路自检（`ops_summary.py`、`/api/agent/ops/summary`、`ops-summary`，不把单路径断误报为 Deskport 断连）；`events/stream` 409 客户端退避与上限（`stream_backoff.py`）、WS 单活租约与顶替退避（`ws_lease.py`）、`auth.login` 持久化会话周期与同 IP 无 Cookie 复用告警；同步更新 `docs/agent-api.md`、`docs/agent-kit.md`、`.agents/skills/deskport/SKILL.md` 与本交接文档。

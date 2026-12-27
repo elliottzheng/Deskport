@@ -87,6 +87,9 @@ class FederationClient:
             federation_report.collect_report
         self.report_every = 3
         self._heartbeat_ticks = 0
+        self.instance_id = 'inst-' + secrets.token_hex(4)
+        self._last_bye_reason = ''
+        self._last_bye_retry_after = 0.0
 
     def _observation(self):
         try:
@@ -100,6 +103,7 @@ class FederationClient:
         ident = load_identity()
         payload = {'protocol': PROTOCOL_VERSION, 'memberId': self.member_id,
                    'name': self.name, 'challenge': challenge,
+                   'instanceId': self.instance_id,
                    'ts': int(time.time()), 'scope': self.scope,
                    # summary/nodes 在既有 report 内: 签名材料兼容旧成员/
                    # 旧 Hub (report 已纳入签名, 未知键忽略)
@@ -154,6 +158,15 @@ class FederationClient:
             self._ping_sent_at = 0.0    # 心跳确认: 连接活着
             return None
         if ftype == 'bye':
+            bp = frame.get('payload') or {}
+            self._last_bye_reason = str(bp.get('reason') or '')
+            try:
+                self._last_bye_retry_after = max(0.0, float(bp.get('retryAfterSec') or 0.0))
+            except (TypeError, ValueError):
+                self._last_bye_retry_after = 0.0
+            events.log('federation.ws', self.hub_base, 'warn',
+                       '收到 Hub bye reason=%s replaceReason=%s retryAfter=%.1fs'
+                       % (self._last_bye_reason, bp.get('replaceReason') or '', self._last_bye_retry_after), '')
             return None
         actor = frame.get('actor') or ''
         if not actor or self.revocations.is_revoked({'actor': actor}):
@@ -222,14 +235,19 @@ class FederationClient:
         backoff = 1.0
         while not self._stop.is_set():
             started = time.time()
+            self._last_bye_reason, self._last_bye_retry_after = '', 0.0
             try:
                 self._session()
-                if time.time() - started > 30:   # 稳定连接过才重置退避
+                if time.time() - started > 30 and self._last_bye_reason != 'replaced':
                     backoff = 1.0
             except Exception as exc:  # noqa: BLE001 断线自愈
                 events.log('federation.ws', self.hub_base, 'warn',
                            '连接中断: %s' % exc, '')
-            delay = min(backoff, 60.0) * (0.5 + random.random())
+            if self._last_bye_reason == 'replaced' or self._last_bye_retry_after > 0:
+                base_wait = max(5.0, self._last_bye_retry_after, min(backoff, 60.0))
+                delay = min(base_wait, 60.0) * (0.8 + 0.4 * random.random())
+            else:
+                delay = min(backoff, 60.0) * (0.5 + random.random())
             self._stop.wait(delay)
             backoff = min(backoff * 2, 60.0)
 

@@ -1547,3 +1547,12 @@ detail 带 `[令牌名]` 前缀，`agent.task.*` / `agent.upload` 的 target 即
 - `POST /api/tasks/bulk-close`：按筛选条件批量关闭非活跃任务；请求体支持 `ids`/`status`/`waitingReason`/`olderThanDays`/`node`/`lead`/`dryRun`（默认 `true`）/`force`（默认 `false`）。无任何筛选条件时返回 `400` 拒绝全量误关；`running`/`queued` 任务一律跳过不关闭。
 - `GET /api/tasks/disk-usage` / `GET /api/system/disk-usage`：查看状态目录各区域（`fed-update`/`agent_logs`/`thumbs`/`workitem_logs` 等）磁盘占用与手动保留清单（`plugins/`、`.pre-migration-*.bak`）。
 - `POST /api/tasks/disk-hygiene` / `POST /api/system/disk-hygiene`：触发磁盘卫生巡检；请求体 `{"dryRun": true}`（默认 `true`），永不自动删除 `plugins/` 与 `.pre-migration-*.bak`。
+
+## 外部智能体减负、白名单模板与一站式运维摘要（P2）
+
+- `GET /api/tasks` 新增过滤参数：`stale=1`（默认 7 天未活跃非终态）、`staleDays=<天数>`、`resumePending=1`（仅列 >24h 待确认续接任务）。
+- `GET /api/tasks/resume-pending`：显式列出 >24h 待确认续接队列（支持 `includeStalePaused=1` 一并列出超限 `paused` 任务），返回 `tasks`、`total`、`maxIdleHours`、`readonlyHours`。
+- `POST /api/tasks/<taskId>/resume-pending/action`：对单个待确认续接任务一键处理；请求体 `{"action": "resume" | "close", "mode": "default" | "readonly" | "auto", "text": "..."}`（默认 `mode="default"`）。
+- `GET /api/tasks/policy-presets`：查看当前 `defaultMode`（默认 `default`）、`safeWhitelistEnabled`、`safe-default` 安全白名单预设及项目级覆盖配置（`taskPolicyPresets`/`projectPolicies`）。新建任务 `POST /api/tasks` 未传 `mode` 时默认采用 `default` + 安全白名单模板（项目内读写与常见只读/测试命令自动放行，越界仍审批，硬拒绝 `hardDenyCommands` 与只读续接轮 `resumeGuard=readonly` 永不被白名单覆盖）；可传 `policyPreset: "none"` 关闭预设或显式传 `mode: "auto"`。
+- `GET /api/agent/ops/summary`（Web 会话别名 `GET /api/system/ops-summary`）：一站式返回节点、任务台账统计、磁盘卫生明细、分层链路自检（Hub / EasyTier / FRP / WS 联邦，明确区分单路径故障与 Deskport 整体断连，传 `?probe=1` 实测连通性）、WS 单活租约/顶替统计与认证统计，替代主管频繁 `exec` 探测。
+- 稳定性与可观测加固：`events/stream` HTTP 409 客户端归档立停、瞬态指数退避封顶（最多 3 次）；联邦 WS 服务端单活租约（`leaseId`）与顶替原因（`duplicate_instance_conflict`/`same_instance_reconnect`）+ `retryAfterSec` 退避下发；Web 登录启用持久化会话周期（`PERMANENT_SESSION_LIFETIME`，默认 7 天，防重启重复登录）与同 IP 短时无 Cookie 复用告警（保留每 IP 失败限速不削弱安全）。

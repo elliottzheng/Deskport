@@ -171,8 +171,9 @@ def createTaskResponse(data, start=True):
             return error, 400 if code == 404 else code
         node = task_node.federationNodeName(member['name'], info['name'])
         agent_nodes.cacheNodeInfo(node, info)
-    # 不传 mode 时自动批准；要逐项审批显式传 default
-    mode = (data.get('mode') or 'auto').lower()
+    from modules import task_policy_preset
+    mode = (data.get('mode') or task_policy_preset.defaultMode(
+        project_id=str(data.get('projectId') or ''), cwd=str(data.get('cwd') or ''))).lower()
     if mode not in ('auto', 'default', 'plan', 'yolo'):
         return ({'error': 'mode 只能是 auto / default / plan / yolo'}), 400
     model = str(data.get('model') or '').strip()
@@ -237,6 +238,10 @@ def createTaskResponse(data, start=True):
             return ({'error': '工作线暂不支持联邦执行点（R5-1b 再做），'
                               '请改用 agent node'}), 400
         # 非本机的 paths/attachments 不丢弃：下面经 task_inputs 投到执行点机器
+    policy = task_policy_preset.resolvePolicy(
+        policy, mode, cwd=taskCwd or remoteCwd,
+        project_id=str(data.get('projectId') or ''),
+        preset_name=data.get('policyPreset'))
     # 接手已有 Kimi CLI 会话（第二轮反馈 §2）：默认先 fork 复制一次（只首次），
     # 避免与用户开着的终端并发写；fork:false 未被占用才直接接管；续接按 sessionId load
     kimiSessionId = str(data.get('kimiSessionId') or '').strip()   # 用户传的原会话

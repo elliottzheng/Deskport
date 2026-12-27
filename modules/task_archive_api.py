@@ -50,6 +50,21 @@ def buildTaskListResponse(args, agent_lead, node_loads_fn, max_running_fn):
         node=args.get('node') or '',
         q=args.get('q') or '',
     )
+    if args.get('resumePending') == '1':
+        items = [t for t in items if t.get('resumePendingConfirm')]
+    stale_raw = args.get('staleDays')
+    if (stale_raw not in (None, '')) or args.get('stale') == '1':
+        try:
+            stale_days = float(stale_raw) if stale_raw not in (None, '') else 7.0
+        except (TypeError, ValueError):
+            stale_days = 7.0
+        import time as _t
+        cutoff = _t.time() - max(0.0, stale_days) * 86400.0
+        items = [
+            t for t in items
+            if (t.get('status') or '') not in ('closed', 'failed', 'cancelled')
+            and float(t.get('lastActiveAt') or t.get('startedAt') or t.get('createdAt') or 0) <= cutoff
+        ]
     # 全量口径统计（在分页切片前完成，sum(statusCounts.values()) == total）
     statusCounts = {}
     waitingReasonCounts = {}

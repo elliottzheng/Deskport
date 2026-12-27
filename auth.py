@@ -4,6 +4,7 @@ import hmac
 import html
 import secrets
 import threading
+from datetime import timedelta
 import time
 from urllib.parse import quote
 
@@ -15,6 +16,8 @@ from modules.client_ip import clientIp
 
 LOGIN_MAX_ATTEMPTS = 20
 LOGIN_WINDOW_SECONDS = 60
+LOGIN_OK_BURST_THRESHOLD = 5
+LOGIN_OK_BURST_WINDOW = 60
 # 未登录时仍可访问: 登录页 + 登录页自身依赖的静态资源
 EXEMPT_PREFIXES = (
     '/login',
@@ -38,6 +41,8 @@ EXEMPT_PREFIXES = (
 )
 
 loginAttempts = {}
+loginOkHits = {}
+loginStatsCounter = {'ok': 0, 'fail': 0, 'locked': 0, 'repeatedBurst': 0}
 loginAttemptsLock = threading.Lock()
 
 # 受控内部联邦身份 (Gemini P0-1): WS 成员 task.call 在本进程内 dispatch
@@ -48,17 +53,14 @@ loginAttemptsLock = threading.Lock()
 INTERNAL_FEDERATION_HEADER = 'X-Deskport-Internal-Federation'
 _INTERNAL_FEDERATION_SECRET = secrets.token_hex(32)
 
-
 def internalFederationHeaders(actor):
     """进程内 dispatch 专用头: 内部密钥 + actor 来源 (审计留痕)。"""
     who = str(actor or 'hub').strip()[:120] or 'hub'
     return {INTERNAL_FEDERATION_HEADER: _INTERNAL_FEDERATION_SECRET,
             'X-Deskport-From': quote('ws:' + who, safe='')}
 
-
 def isAuthenticated():
     return bool(session.get('authenticated'))
-
 
 def isRateLimited(client_ip):
     now = time.time()
@@ -68,17 +70,27 @@ def isRateLimited(client_ip):
         loginAttempts[client_ip] = attempts
         return len(attempts) >= LOGIN_MAX_ATTEMPTS
 
-
 def recordLoginFailure(client_ip):
     with loginAttemptsLock:
         loginAttempts.setdefault(client_ip, []).append(time.time())
+        loginStatsCounter['fail'] += 1
 
+def recordLoginSuccess(client_ip):
+    """记录成功登录并检测同 IP 短时无 Cookie 复用高频重复登录。"""
+    now = time.time()
+    with loginAttemptsLock:
+        hits = [t for t in loginOkHits.get(client_ip, []) if now - t < LOGIN_OK_BURST_WINDOW] + [now]
+        loginOkHits[client_ip] = hits; loginStatsCounter['ok'] += 1
+        burst = len(hits) > LOGIN_OK_BURST_THRESHOLD
+        if burst: loginStatsCounter['repeatedBurst'] += 1
+        return burst, len(hits)
+def loginStats():
+    with loginAttemptsLock: return dict(loginStatsCounter)
 
 def safeNextTarget(nextTarget):
     if nextTarget and nextTarget.startswith('/') and not nextTarget.startswith('//'):
         return nextTarget
     return '/'
-
 
 def _feedbackTokenAllowed(path, method):
     """智能体令牌在反馈系统里的边界（批次 F1，规格 §7.1）。
@@ -105,7 +117,6 @@ def _feedbackTokenAllowed(path, method):
         return len(rest) == 1 and rest[0] not in ('mine', 'attachments', 'stats', 'pending')
     return False
 
-
 def renderLoginPage(errorMessage, nextTarget):
     errorHtml = '<p class="login-error">%s</p>' % errorMessage if errorMessage else ''
     with open('frontend/login.html', 'r', encoding='utf-8') as f:
@@ -115,8 +126,6 @@ def renderLoginPage(errorMessage, nextTarget):
     return (page.replace('<!--ERROR-->', errorHtml)
                 .replace('<!--NEXT-->', nextTarget)
                 .replace('__BUILD__', metaModule.BUILD))
-
-
 
 def _ticketGuard(ticket):
     """成员侧直连验票: 钉扎 Hub 公钥验签+member绑定+iss/exp+吊销,
@@ -150,13 +159,15 @@ def _ticketGuard(ticket):
     g.directTicketTier = tier
     return None
 
-
 def register(app):
     app.secret_key = hmac.new(
         (config.getPassword() or 'web-platform').encode(),
         b'session-key-v1', 'sha256').hexdigest()
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+    try: days = max(1, min(30, int(config.load().get('sessionLifetimeDays', 7))))
+    except (TypeError, ValueError): days = 7
+    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=days)
 
     @app.route('/login', methods=['GET', 'POST'])
     def login():
@@ -169,15 +180,19 @@ def register(app):
             clientIpAddr = clientIp(request)   # 反代后真实 IP 限速
             if isRateLimited(clientIpAddr):
                 errorMessage = '尝试次数过多, 请稍后再试'
+                with loginAttemptsLock: loginStatsCounter['locked'] += 1
                 events.log('auth.login', clientIpAddr, 'locked', 'rate limited', clientIpAddr)
             else:
                 password = request.form.get('password') or ''
                 expect = config.getPassword()
                 if expect and hmac.compare_digest(expect.encode(), password.encode()):
-                    session.clear()
-                    session['authenticated'] = True
-                    events.log('auth.login', clientIpAddr, 'ok', '', clientIpAddr)
-                    return redirect(nextTarget)
+                    session.clear(); session['authenticated'] = True; session.permanent = True
+                    burst, cnt = recordLoginSuccess(clientIpAddr)
+                    events.log('auth.login', clientIpAddr, 'warn' if burst else 'ok',
+                               ('repeated_login_no_cookie count=%d' % cnt) if burst else '', clientIpAddr)
+                    resp = redirect(nextTarget); resp.headers['Cache-Control'] = 'no-store'
+                    if burst: resp.headers['X-Deskport-Session-Hint'] = 'reuse-cookie'
+                    return resp
                 recordLoginFailure(clientIpAddr)
                 events.log('auth.login', clientIpAddr, 'fail', 'bad password', clientIpAddr)
                 errorMessage = '密码错误'

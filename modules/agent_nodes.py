@@ -367,8 +367,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         # 换手补救：旧 worker 落盘没送到的结果，走同一回调（rid 去重在任务层）
         for record in (data.get('pendingResults') or []):
             self.on_result(record)
-        # R4-5a：attachSeq = 接手时刻 ring 的水位——进程复用（live）时 ring
-        # 里是完整旧历史，事件流从水位之后取，旧事件不得涌入任务卡
+        # R4-5a：attachSeq = 接手时刻 ring 水位，旧历史不重放
         self.attachSeq = int(data.get('attachSeq') or 0)
         self.replayCount = int(data.get('replayCount') or 0)
         threading.Thread(target=self._streamLoop, daemon=True).start()
@@ -386,13 +385,13 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
 
     def _streamLoop(self):
         """SSE 长连接：事件到达即回调；断开自动重连（since 补差）。"""
-        since = getattr(self, 'attachSeq', 0)
-        fails = 0
+        from modules import stream_backoff
+        since, fails, c409 = getattr(self, 'attachSeq', 0), 0, 0
         while not self._closed:
             sessionEnded = False
             try:
                 resp = self._openStream(self._node(), since)
-                fails = 0
+                fails = c409 = 0
                 for raw in resp:
                     line = raw.decode('utf-8', 'replace').strip()
                     if not line or line.startswith(':'):
@@ -410,13 +409,15 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
                 if sessionEnded:
                     return   # 进程已退出且事件推完，无需再连
             except urllib.error.HTTPError as e:
-                if e.code in (404, 409):
-                    # 会话已删除/归档：旧 client 不再重连，续接会创建新 client。
-                    return
+                if e.code == 404: return
+                if e.code == 409:
+                    if stream_backoff.classify_409(stream_backoff.read_http_error_text(e)) == 'archived': return
+                    c409 += 1; wait = stream_backoff.next_409_delay(c409)
+                    if wait is None: return
+                    time.sleep(wait); continue
             except Exception:
                 pass
-            # 断连（NAT 掐断/隧道死）是暂时的：重建隧道、放慢节奏重连，
-            # 事件从 since 补差，不会丢失
+            # 断连（NAT/隧道）暂态重试，事件从 since 补差
             try:
                 dropTunnelsFor(self._node())
             except Exception:
@@ -429,8 +430,7 @@ class RemoteAcpClient(agent_busy.BusyPromptMixin):
         if kind == 'ready':
             self.agent_info = event.get('agentInfo') or {}
         elif kind == 'result':
-            # session/load 的历史结果属于来源任务，不能补交成新任务结果；
-            # 真正的换手补救走 create 响应里的 pendingResults（按 rid 去重）。
+            # session/load 历史结果不补交；换手走 create.pendingResults
             if event.get('replay'):
                 return
             try:
