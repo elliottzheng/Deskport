@@ -53,7 +53,7 @@ Hub 下行帧全部签名，成员用钉扎公钥验签。
 CLI 全覆盖子命令：login/profile/nodes/status/hosts/lead/registry、
 exec（--timeout 秒，缺省 600）/task/task-list/task-status/task-wait/
 task-message/task-close/task-cancel/task-answer/task-result/
-task-permission（--allow-once/--deny）、inbox/inbox-ack、
+task-permission（--allow-once/--deny）、inbox/inbox-ack、peer-message（平级消息落对方收件箱）、
 wi-list/wi-show/wi-new <JSON>/wi-decide/wi-cancel、
 feedback <text>|--get <id>、sftp-list/get/put/delete/mkdir/rename、
 call METHOD PATH [JSON]、
