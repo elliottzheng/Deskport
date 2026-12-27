@@ -41,6 +41,23 @@ def _exec_run(payload, actor):
         timeout = min(max(int(payload.get('timeoutSec') or 60), 1), 3600)
     except (TypeError, ValueError):
         return {'error': 'timeoutSec 必须是数字', 'code': 400}
+    node_name = str(payload.get('node') or 'local')
+    if node_name != 'local':  # 复合子节点(如 codexmu): 转成员内 agent node
+        import config
+        from modules.agent_nodes import nodeRequest
+        node = next((n for n in config.getAgentNodes()
+                     if n.get('name') == node_name), None)
+        if node is None:
+            return {'error': '节点不存在: %s' % node_name, 'code': 404}
+        try:
+            status, body = nodeRequest(
+                node, 'POST', '/api/exec',
+                {'command': command, 'cwd': str(payload.get('cwd') or ''),
+                 'timeoutSec': timeout}, timeout=timeout + 5, retry=False)
+        except Exception as exc:
+            return {'error': '节点 %s 请求失败: %s' % (node_name, exc),
+                    'code': 502}
+        return dict(body or {}, status=status)
     try:
         proc = subprocess.run(command, shell=True, capture_output=True,
                               timeout=timeout, cwd=payload.get('cwd') or None)

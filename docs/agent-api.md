@@ -320,7 +320,7 @@ POST /api/agent/cli/login/start     （无需令牌, 免 Cookie）
        "loginPath": "/cli/login?code=<一次性码>", "expiresInSec": 300}
 → 429 {"error": "待确认登录过多, 稍后再试"}   ← 待确认 ≥20 个时
 
-POST /api/agent/cli/login/confirm   （主人网页会话 Cookie 或已接入的根全权 CLI token 审批另一个 CLI; federation/device/票据主体拒绝, 非全权 403, 自批含同 lead 拒绝, 短码必须一致, 新 token 显式继承审批者 scopes/capabilities/onBehalfOf 且 canApproveCliLogin=false 阻断传递繁殖, 每 token 每小时审批配额 10, 审计记 approverId/lead/issuedTokenId/scopes; CLI: deskport login-approve <code> <shortCode>）
+POST /api/agent/cli/login/confirm   （主人网页会话 Cookie 或已接入的根全权 CLI token 审批另一个 CLI; federation/device/票据主体拒绝, 非全权 403, 自批含同 lead 拒绝, 短码必须一致, 新 token 显式继承审批者 scopes/capabilities/onBehalfOf 且 canApproveCliLogin=false 阻断传递繁殖, 每 token 每小时审批配额 10, 审计记 approverId/lead/issuedTokenId/scopes; CLI: deskport login-approve <code> <shortCode> [--rebind]；rebind 仅 external+active、禁默认名/绑自身/绑根审批 token 主管（后者仅主人网页会话），原子吊销旧 token 并回 revokedTokenIds，找不到目标 404）
 {"code": "<一次性码>", "shortCode": "1234"}  ← 也接受表单字段（确认页表单含 CSRF）
 → 200 JSON {"ok": true, "status": "confirmed", ...}（JSON 请求）/ HTML「已确认」（表单）; 同时建 external 主管 + 签发绑定该主管的令牌（明文只存内存不落盘）
 → 401 {"error": "请先登录或用全权 CLI token 审批"}  ← 无网页会话且无 token
