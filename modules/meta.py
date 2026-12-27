@@ -79,13 +79,17 @@ def _fallbackBuild(base):
 
 def versionInfo(baseDir=None):
     base = baseDir or BASE_DIR
-    if os.path.exists(os.path.join(base, '.git')):
+    deploy = _readDeploy(base)
+    if deploy['build']:
+        # 联邦更新包落盘写 .deploy-version: git 仓成员代码被覆盖成 dirty,
+        # build 若按 git 算成 <hash>-dirty-<ts> 永不等于目标 build, 对账卡 applying
+        build, commit, dirty = deploy['build'], deploy['commit'], deploy['dirty']
+    elif os.path.exists(os.path.join(base, '.git')):
         commit, dirty = _gitVersion(base)
         build = commit[:7] if commit else ''
         if dirty and build:
             build += '-dirty-' + str(int(STARTED_AT))
     else:
-        deploy = _readDeploy(base)
         build, commit, dirty = deploy['build'], deploy['commit'], deploy['dirty']
     if not build:
         build = _fallbackBuild(base)
