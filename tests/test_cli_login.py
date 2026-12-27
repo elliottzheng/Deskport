@@ -22,6 +22,12 @@ def env(tmp_path, monkeypatch):
                         lambda rows: tokens.__setitem__(slice(None), rows))
     monkeypatch.setattr(config, 'appendAgentToken',
                         lambda row: tokens.append(dict(row)) or row)
+    def _replace(remove_ids, row):
+        remove = {str(x) for x in remove_ids}
+        revoked = [str(t['id']) for t in tokens if str(t.get('id')) in remove]
+        tokens[:] = [t for t in tokens if str(t.get('id')) not in remove]
+        tokens.append(dict(row)); return revoked
+    monkeypatch.setattr(config, 'replaceAgentTokens', _replace)
     from app import create_app
     app, _ = create_app()
     app.config.update(TESTING=True)
@@ -215,3 +221,36 @@ def test_rebind_existing_lead(env):
                      headers={'X-Agent-Token': 'dk_full'})
     assert r2.status_code == 200 and r2.get_json()['rebind'] is True
     assert r2.get_json()['lead'] == lead_id
+    # 旧 token 已吊销, 只剩审批者+新 token
+    assert r2.get_json()['revokedTokenIds']
+    assert len([t for t in tokens if t.get('lead') == lead_id]) == 1
+
+
+def test_rebind_guards(env):
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    tokens.append({'id': 'approver1', 'name': 'muse', 'lead': 'ld_root',
+                   'tokenHash': tokenHash('dk_full')})
+    assert _confirm(client, _start_full(client, 'Dot'), 'dk_full').status_code == 200
+    # rebind 找不到目标 404 不静默新建; "false" 不误触发; 默认名拒重绑
+    s3 = _start_full(client, 'Nope')
+    assert client.post('/api/agent/cli/login/confirm',
+                       json={'code': s3['code'], 'shortCode': s3['shortCode'],
+                             'rebind': True},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code == 404
+    s4 = _start_full(client, 'Dot')
+    assert client.post('/api/agent/cli/login/confirm',
+                       json={'code': s4['code'], 'shortCode': s4['shortCode'],
+                             'rebind': 'false'},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code == 400
+    s5 = _start_full(client, 'cli-agent')
+    assert client.post('/api/agent/cli/login/confirm',
+                       json={'code': s5['code'], 'shortCode': s5['shortCode'],
+                             'rebind': True},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code == 403
+    # 绑自身主管拒
+    s6 = _start_full(client, 'muse')
+    assert client.post('/api/agent/cli/login/confirm',
+                       json={'code': s6['code'], 'shortCode': s6['shortCode'],
+                             'rebind': True},
+                       headers={'X-Agent-Token': 'dk_full'}).status_code in (403, 404)

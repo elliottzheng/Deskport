@@ -38,7 +38,6 @@ _buckets = {}                       # (kind, key) -> [时间, ...]
 _bucketLock = threading.Lock()
 _issued = {}                        # codeHash -> (token, expiresAt) 仅内存
 
-
 def _rateLimited(kind, key, limit, window):
     now = time.time()
     with _bucketLock:
@@ -55,10 +54,8 @@ def _rateLimited(kind, key, limit, window):
         _buckets[(kind, key)] = recent
         return False
 
-
 def _startRateLimited(ip):
     return _rateLimited('start', ip, START_MAX_PER_IP, START_WINDOW_SEC)
-
 
 def _resetForTests():
     with _bucketLock:
@@ -66,10 +63,8 @@ def _resetForTests():
     with _lock:
         _issued.clear()
 
-
 def _path():
     return config.statePath('cli-login.json')
-
 
 def _load():
     try:
@@ -78,7 +73,6 @@ def _load():
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
-
 
 def _save(data):
     parent = os.path.dirname(_path())
@@ -106,7 +100,6 @@ def _save(data):
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-
 
 def _hash(code):
     return hashlib.sha256(code.encode()).hexdigest()
@@ -210,9 +203,22 @@ def login_page():
             '<input type="hidden" name="code" value="%s">'
             '<input type="hidden" name="shortCode" value="%s">'
             '<input type="hidden" name="csrf" value="%s">'
+            '<label><input type="checkbox" value="true" name="rebind">'
+            ' 重绑同名已有主管（吊销其旧 token）</label><br>'
             '<button type="submit">确认登录</button></form>'
             % (html.escape(entry['name']), entry['shortCode'],
                html.escape(code, quote=True), entry['shortCode'], csrf))
+
+
+def _parseBool(v):
+    if v is True or v == 1 and not isinstance(v, bool):
+        return True
+    if isinstance(v, str) and v.strip().lower() in ('true', '1', 'on', 'yes'):
+        return True
+    if v is None or v is False or v == 0 or (
+            isinstance(v, str) and v.strip().lower() in ('', 'false', '0', 'off', 'no')):
+        return False
+    return None
 
 
 def _confirmError(msg, status, name, detail, ip):
@@ -287,19 +293,55 @@ def login_confirm():
                                      APPROVE_MAX_PER_TOKEN, APPROVE_WINDOW_SEC):
             return _confirmError('审批配额已达上限, 稍后再试', 429, name,
                                  'approve quota approverId=%s' % approver.get('id'), ip)
-        rebind = bool(body.get('rebind') or request.form.get('rebind'))
-        lead = leads_store.findByName(name) if rebind else None
-        if lead is None:
+        rebind = _parseBool(body.get('rebind') if 'rebind' in body
+                            else request.form.get('rebind'))
+        if rebind is None:
+            return _confirmError('rebind 参数非法', 400, name,
+                                 'rebind bool malformed', ip)
+        lead = None
+        revoked = []
+        if rebind:
+            if name == 'cli-agent':
+                return _confirmError('默认名 cli-agent 不能重绑, 请用明确名字申请',
+                                     403, name, 'rebind default name denied', ip)
+            lead = leads_store.findByName(name)
+            if lead is None:
+                return _confirmError('重绑目标不存在: %s' % name, 404, name,
+                                     'rebind target not found', ip)
+            if lead.get('kind') != 'external' or lead.get('status') != 'active':
+                return _confirmError('只能重绑 external+active 主管', 403, name,
+                                     'rebind target kind/status denied lead=%s'
+                                     % lead.get('id'), ip)
+            if approver:
+                if str(approver.get('lead') or '') == str(lead.get('id')):
+                    return _confirmError('不能重绑自身主管', 403, name,
+                                         'rebind self lead denied', ip)
+                root = [t for t in config.getAgentTokens()
+                        if str(t.get('lead') or '') == str(lead.get('id'))
+                        and t.get('canApproveCliLogin', True) is True]
+                if root:
+                    return _confirmError('绑有根审批 token 的主管只能主人网页会话重绑',
+                                         403, name,
+                                         'rebind root-token lead denied lead=%s'
+                                         % lead.get('id'), ip)
+        else:
             lead, lead_err = leads_store.create(name, kind='external')
             if lead_err:
                 return jsonify({'error': lead_err + '；重绑已有主管请审批时加 rebind'}), 400
-            rebind = False
         token = 'dk_' + secrets.token_urlsafe(32)
         row = {'id': secrets.token_hex(8), 'name': name,
                'tokenHash': tokenHash(token),
                'lead': (lead or {}).get('id') or ''}
         row.update(inherit)
-        config.appendAgentToken(row)
+        if rebind:
+            known = {str(x.get('id')) for x in leads_store.list()}
+            remove = [t.get('id') for t in config.getAgentTokens()
+                      if str(t.get('lead') or '') == str(lead.get('id'))
+                      or (str(t.get('name') or '') == name
+                          and str(t.get('lead') or '') not in known)]
+            revoked = config.replaceAgentTokens(remove, row)
+        else:
+            config.appendAgentToken(row)
         from modules.federation.ws import load_identity
         entry.update({'status': 'confirmed',
                       'lead': row['lead'],
@@ -311,13 +353,15 @@ def login_confirm():
         _issued[_hash(code)] = (token, entry['expiresAt'])
     _audit(name, 'ok',
            '已确认 approverId=%s approverLead=%s issuedTokenId=%s scopes=%s '
-           'canApproveCliLogin=%s rebind=%s' % (
+           'canApproveCliLogin=%s rebind=%s revokedTokenIds=%s' % (
                (approver or {}).get('id', 'owner-session'),
                (approver or {}).get('lead', ''), row['id'],
-               ','.join(row['scopes']), row['canApproveCliLogin'], rebind), ip)
+               ','.join(row['scopes']), row['canApproveCliLogin'], rebind,
+               ','.join(revoked)), ip)
     if request.is_json:
         return jsonify({'ok': True, 'status': 'confirmed', 'name': name,
-                        'lead': row['lead'], 'issuedTokenId': row['id'], 'rebind': rebind})
+                        'lead': row['lead'], 'issuedTokenId': row['id'], 'rebind': rebind,
+                        'revokedTokenIds': revoked})
     return '<h1>已确认</h1><p>回到 CLI, 登录会自动完成。</p>'
 
 

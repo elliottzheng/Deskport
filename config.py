@@ -100,18 +100,15 @@ def _save(cfg):
         _cache['mtime'] = None
         _cache['data'] = None
 
-
 def setPassword(newPassword):
     """原子写回 config.json (保留其他键)。"""
     cfg = load()
     cfg['password'] = newPassword
     _save(cfg)
 
-
 def getAgentTokens():
     r"""智能体 API 令牌列表; 每项 {id, name, tokenHash(SHA-256), ...}。缺省空。"""
     return [t for t in load().get('agentTokens') or [] if isinstance(t, dict)]
-
 
 _agentTokensLock = threading.RLock()
 def setAgentTokens(tokens):
@@ -124,19 +121,26 @@ def appendAgentToken(row):
         rows = [t for t in cfg.get('agentTokens') or [] if isinstance(t, dict)]
         rows.append(dict(row)); cfg['agentTokens'] = rows; _save(cfg)
         return row
-
+def replaceAgentTokens(removeIds, row):
+    """锁下原子吊销 removeIds 并追加 row, 返回被吊销 id 列表。"""
+    remove = {str(x) for x in (removeIds or [])}
+    with _agentTokensLock:
+        cfg = load()
+        rows = [t for t in cfg.get('agentTokens') or [] if isinstance(t, dict)]
+        revoked = [str(t.get('id')) for t in rows if str(t.get('id')) in remove]
+        rows = [t for t in rows if str(t.get('id')) not in remove]
+        rows.append(dict(row)); cfg['agentTokens'] = rows; _save(cfg)
+        return revoked
 
 def getBrandName():
     r"""界面品牌名；缺省 Deskport，最长 24 字符。"""
     return str(load().get('brandName') or 'Deskport').strip()[:24] or 'Deskport'
-
 
 def setBrandName(name):
     """写回品牌名（保留其他配置键）。"""
     cfg = load()
     cfg['brandName'] = name
     _save(cfg)
-
 
 def getIdleTimeoutSeconds():
     r"""无人附着会话的回收宽限期(秒)。terminalIdleTimeoutHours=0 或缺失 = 永不回收。"""
@@ -145,7 +149,6 @@ def getIdleTimeoutSeconds():
     except (TypeError, ValueError):
         return 0
     return max(0.0, hours) * 3600
-
 
 def _dirList(value):
     if not isinstance(value, list):
@@ -160,7 +163,6 @@ def getWorkDirs():
         dirs = [home, os.path.join(home, 'Documents')]
     return [p for p in dirs if os.path.isdir(p)]
 
-
 def getFallbackDir():
     r"""低置信度兜底目录; 缺失 = <第一个工作目录>\默认工作空间。"""
     path = load().get('fallbackDir')
@@ -168,7 +170,6 @@ def getFallbackDir():
         return path
     work = getWorkDirs()
     return os.path.join(work[0], '默认工作空间') if work else ''
-
 
 def getDirNotes():
     notes = load().get('dirNotes')
