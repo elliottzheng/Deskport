@@ -199,7 +199,7 @@ def hubStatus():
 
 def _pushRemote(remote, path, build, sha, upd, fromAddr):
     if not _beginPush(remote['id']):
-        return {'error': '成员 %s 已在推送中' % remote['name'], 'status': 'pushing'}, 409
+        return {'error': '成员 %s 已在推送中' % remote['name'], 'status': 'pushing', 'hubBusy': True}, 409
     try:
         headers = {'X-Deskport-Token': remote['token'],
                    'X-Deskport-From': quote(config.getBrandName(), safe='')}
@@ -339,7 +339,7 @@ def _pushRemoteWs(remote, path, build, sha, upd):
     from modules.federation.ws_hub import registry
     if not _beginPush(remote['id']):
         return {'error': '成员 %s 已在推送中' % remote['name'],
-                'status': 'pushing'}, 409
+                'status': 'pushing', 'hubBusy': True}, 409
     token = fed_download.issue(remote['id'], path)
     try:
         result = registry().call(remote['id'], 'update.offer', {

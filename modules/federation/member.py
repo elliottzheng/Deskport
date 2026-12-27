@@ -14,15 +14,19 @@ from modules.fsutil import decodeShellOut
 def _task_create(payload, actor, app=None):
     from modules.tasks_api import createTaskResponse
     allowed = ('title', 'prompt', 'cwd', 'model', 'mode', 'effort',
-               'kimiSessionId', 'policy', 'expects', 'fork', 'node')
+               'kimiSessionId', 'policy', 'expects', 'fork', 'node',
+               'requestedTaskId')
     data = {k: v for k, v in (payload or {}).items() if k in allowed}
     data['source'] = 'federation-ws:%s' % actor
+    requested = str(data.pop('requestedTaskId', '') or '')
     if app is not None:
         # 成员线程无 Flask context (P0-4): 受控 app context 内建任务
         with app.app_context():
-            body, code = createTaskResponse(data)
+            from flask import g
+            g.agentTokenName = '联邦:ws:%s' % actor
+            body, code = createTaskResponse(data, requested_task_id=requested)
     else:
-        body, code = createTaskResponse(data)
+        body, code = createTaskResponse(data, requested_task_id=requested)
     events.log('federation.ws.task', actor, 'ok' if code < 300 else 'fail',
                'task.create -> %s' % code, '')
     return dict(body, status=code)

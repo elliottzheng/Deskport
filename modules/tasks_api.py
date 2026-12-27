@@ -119,7 +119,7 @@ def createTask():
     payload, code = createTaskResponse(data)
     return jsonify(payload), code
 
-def createTaskResponse(data, start=True):
+def createTaskResponse(data, start=True, requested_task_id=''):
     """建任务核心（/api/tasks 与 /api/worklines/<id> 的派活共用）。
 
     返回 (payload, status)。工作线（R5-1a）在这里合并默认值、注入接力棒。
@@ -129,6 +129,15 @@ def createTaskResponse(data, start=True):
     """
     store.repo.load()
     data = dict(data or {})
+    # 联邦离线入队预分配 id (Dot WS-1): 仅内部调用方传参, 公开 API
+    # body 里的同名字段不认; 已存在 = at-least-once 重发, 幂等回原卡。
+    if requested_task_id and re.fullmatch(r'[0-9a-f]{12}', requested_task_id):
+        existing = store.repo.get(requested_task_id)
+        if existing is not None:
+            return ({'task': store.repo.summary(existing), 'paths': [],
+                     'idempotent': True}), 202
+    else:
+        requested_task_id = ''
     # 批次 Q：令牌绑了主管时，建任务自动记归属（task.lead）。主管停用或
     # 记录缺失（悬空绑定）只拦建任务——对已有任务的读/等/续聊/审批/关闭
     # 照常（规格 Q5），所以闸门放在这里而不是任务路由上。
@@ -313,7 +322,7 @@ def createTaskResponse(data, start=True):
         gate = task_admission.admission(node, limit, running, mode)
         if gate:
             return gate, 429
-        taskId = uuid.uuid4().hex[:12]
+        taskId = requested_task_id or uuid.uuid4().hex[:12]
         workspace = os.path.join(store.taskRoot(),
                                  datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
                                  + '-' + store._slug(prompt) + '-' + taskId[:4])

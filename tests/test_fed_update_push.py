@@ -29,7 +29,10 @@ def test_classify():
     assert push.classify({'accepted': True, 'deferred': True}, 202)[:2] == \
         ('pending', True)
     assert push.classify({'code': 'offline'}, 502)[0] == 'offline'
-    assert push.classify({'error': '上一轮'}, 409)[:2] == ('pending', True)
+    assert push.classify({'member': {'error': '上一轮'}}, 409)[:2] == ('pending', True)
+    assert push.classify({'error': '忙', 'status': 'pushing',
+                          'hubBusy': True}, 409) == \
+        ('pending', False, '忙', True)
     assert push.classify({'error': 'x'}, 502) == ('failed', False, 'x', True)
     assert push.classify({'error': '未开启'}, 403)[3] is False
 
