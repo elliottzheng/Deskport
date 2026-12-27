@@ -333,4 +333,8 @@ def agentInboxAttachment(seq, idx):
         download_name=peer_attachments.safeName(meta.get('name')))
     resp.headers['X-Content-Type-Options'] = 'nosniff'
     resp.headers['Content-Security-Policy'] = 'sandbox'
+    if meta.get('sha256'):
+        resp.headers['X-Deskport-Attachment-Sha256'] = str(meta['sha256'])
+    if meta.get('size') is not None:
+        resp.headers['X-Deskport-Attachment-Size'] = str(meta['size'])
     return resp

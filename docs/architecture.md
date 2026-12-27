@@ -136,7 +136,8 @@ check_structure/check_coupling 递归扫描子包（预算/横向 import/
 （纯函数抽出、浏览器行为不变）。
 
 CLI 正本是 `sdk/deskport_cli.py`（`deskport` 命令，分发拆在
-`sdk/deskport_cli_commands.py`）；`.agents/skills/deskport/deskport.py`
+`sdk/deskport_cli_commands.py`，统一 JSON envelope 在
+`sdk/deskport_cli_envelope.py`）；`.agents/skills/deskport/deskport.py`
 是技能包单文件客户端（driver.py/wi.py 以库方式 import、技能包只发
 单文件），冻结为离线退路、不再新增子命令，新 CLI 功能只加正本。
 

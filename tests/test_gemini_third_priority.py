@@ -195,7 +195,9 @@ def test_json_parse_friendly_no_traceback(monkeypatch, tmp_path, capsys):
                  ['task-result', 't1', '{bad']):
         with pytest.raises(SystemExit) as e:
             run_cli(monkeypatch, tmp_path, argv)
-        assert '不是合法 JSON' in str(e.value.code)
+        # envelope 整改后：人话错误打 stderr、退出码 1（--json 时进 envelope）
+        assert e.value.code == 1
+        assert '不是合法 JSON' in capsys.readouterr().err
 
 
 def test_dual_cli_convergence_pointer():

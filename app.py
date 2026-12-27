@@ -36,12 +36,12 @@ from modules import agent_peer as agentPeerModule  # noqa: E402  批次 PM：平
 from modules import cli_login as cliLoginModule, leads_announce as leadsAnnounceModule  # noqa: E402  批次 BD：系统公告（上线预告/完成通知）+ 设置页主管收件箱读取
 from modules import leads_hosted as leadsHostedModule  # noqa: E402
 from modules import leads_inbox as leadsInboxModule  # noqa: E402
-from modules import lead_webhook as leadWebhookModule  # noqa: E402  外部主管 webhook 回调
+from modules import lead_webhook as leadWebhookModule, inbox_events as inboxEventsModule  # noqa: E402  webhook 回调 + inbox 事件长轮询
 from modules import ssh as sshModule  # noqa: E402
 from modules import tasks as tasksModule  # noqa: E402
 from modules import terminal as terminalModule  # noqa: E402
 from modules import plugins as pluginsModule  # noqa: E402
-from modules import agent_api as agentApiModule  # noqa: E402
+from modules import agent_api as agentApiModule, agent_exec_jobs as agentExecJobsModule  # noqa: E402  exec job 路由挂 agent 蓝图
 from modules import agent_sessions as agentSessionsModule  # noqa: E402
 from modules import agent_sftp as agentSftpModule  # noqa: E402
 from modules import agent_sftp_write as agentSftpWriteModule  # noqa: E402  路由注册
@@ -274,8 +274,8 @@ BLUEPRINT_MODULES = (filesModule, commandModule, screenModule, aiModule,
                      taskKimiSessionsModule, taskResultApiModule,
                      taskResultMcpModule, workitemApiModule,
                      agentPeerModule, leadsAnnounceModule, cliLoginModule,
-                     leadWebhookModule)
-# agent_sessions / agent_sftp / agent_upload / agent_share / share_web / agent_skill_files 与 agent_api 共用同一蓝图对象：
+                     leadWebhookModule, inboxEventsModule)
+# agent_sessions / agent_sftp / agent_upload / agent_share / share_web / agent_skill_files / agent_exec_jobs 与 agent_api 共用同一蓝图对象：
 # 上面的 import 已把路由挂到该蓝图，随 agentApiModule 一次注册，无需重复登记。
 REGISTER_MODULES = (systemModule, metaModule, tasksModule,
                     worklinesModule, filesFederationModule, fedUpdateModule,

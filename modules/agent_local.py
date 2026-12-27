@@ -28,14 +28,12 @@ _LOCAL_SESSES = {}
 _LOCAL_SESS_LOCK = threading.Lock()
 LOCAL_SESSION_MAX = 8
 
-
 # ---------------------------------------------------------------- 开关与主机
 
 def localEnabled():
     """agentLocalEnabled 缺省开启；显式 false 才关闭（开源用户可控）。"""
     import config
     return config.load().get('agentLocalEnabled') is not False
-
 
 def localHostEntry():
     return {'id': 'local', 'name': 'local', 'host': '127.0.0.1',
@@ -48,7 +46,7 @@ def isLocalHost(nameOrId):
     return str(nameOrId or '').strip().lower() == 'local'
 
 
-def _resolveShell(data):
+def resolveShell(data):
     """shell 参数校验：缺省取本机 shells 第一项（Windows = bash，不硬编码）。"""
     shells = localHostEntry()['shells']
     shell = str(data.get('shell') or shells[0]).strip().lower()
@@ -106,7 +104,7 @@ _PS_PREFIX = ('$ErrorActionPreference="Continue";'
 _PS_SUFFIX = '\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } else { exit 0 }\n'
 
 
-def _buildLocalCmd(command, shell):
+def buildLocalCmd(command, shell):
     """本地子进程参数。bash 直接传；PS 走 -EncodedCommand（PS 5.1 需 Out-Default 收口）。"""
     if shell == 'bash':
         bash = _findBash()
@@ -121,7 +119,7 @@ def _buildLocalCmd(command, shell):
     return argv, None
 
 
-def _killTree(pid):
+def killTree(pid):
     if os.name != 'nt' or not pid:
         return
     try:
@@ -131,6 +129,7 @@ def _killTree(pid):
         pass
 
 
+_resolveShell, _buildLocalCmd, _killTree = resolveShell, buildLocalCmd, killTree
 def execLocal(command, timeoutSec, cwd='', shell='bash'):
     """与 agent_api._execOnHost 同响应契约的本机执行。"""
     nativeCwd = normalizeLocalPath(cwd) or None
@@ -139,7 +138,7 @@ def execLocal(command, timeoutSec, cwd='', shell='bash'):
                                                % nativeCwd).encode('utf-8'),
                 'timedOut': False, 'reason': '', 'pid': None, 'truncated': False,
                 'durationMs': 0}
-    argv, err = _buildLocalCmd(command, shell)
+    argv, err = buildLocalCmd(command, shell)
     if err:
         return {'exit': 1, 'out': b'', 'err': err.encode('utf-8'),
                 'timedOut': False, 'reason': '', 'pid': None,
@@ -153,7 +152,7 @@ def execLocal(command, timeoutSec, cwd='', shell='bash'):
         out, errMsg = proc.communicate(timeout=timeoutSec)
     except subprocess.TimeoutExpired:
         timedOut = True
-        _killTree(proc.pid)
+        killTree(proc.pid)
         try:
             out, errMsg = proc.communicate(timeout=3)
         except (subprocess.TimeoutExpired, ValueError):
@@ -256,7 +255,7 @@ class LocalBashSession:
                 self.proc.stdin.close()
             except OSError:
                 pass
-            _killTree(self.proc.pid)
+            killTree(self.proc.pid)
 
 
 def openLocalSession(cwd, shell):
@@ -431,7 +430,7 @@ def agentLocalExec():
     timeoutSec, timeoutErr = parseTimeoutSec(data)
     if timeoutErr:
         return jsonify({'error': timeoutErr}), 400
-    shell, shellErr = _resolveShell(data)
+    shell, shellErr = resolveShell(data)
     if shellErr:
         return jsonify(shellErr), 400
     result = execLocal(command, timeoutSec, cwd, shell)

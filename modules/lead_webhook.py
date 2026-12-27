@@ -8,7 +8,9 @@
     POST   /api/agent/leads/webhook/test   发一条测试事件（同步等结果）
 
 投递：leads_inbox.append 写 dir='up' 条目后异步触发。POST JSON
-{id,event:'inbox',leadId,seq,kind,at[,text]}，头带
+{id,event_id,eventId,event:'inbox',leadId,seq,kind,at[,text]}，头带
+X-Deskport-Event-Id。event_id 幂等（"<leadId>:<seq>"，与 inbox/wait
+长轮询同一 id，重试/重投恒定，消费方按它去重）；id 是单次投递 id。
 X-Deskport-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t+'.'+body)>，
 接收方验签 + 时间窗防重放。includeText 缺省 False：只推 seq/kind，
 正文自己拉 inbox，避免把内容散到第三方端点。
@@ -199,7 +201,10 @@ def deliver(leadId, entry, hook=None, _post=None, _sleep=time.sleep,
     kinds = hook.get('kinds') or []
     if not test and kinds and entry.get('kind') not in kinds:
         return False, 'kind filtered'
-    payload = {'id': uuid.uuid4().hex, 'event': 'inbox',
+    eventId = str(entry.get('eventId')
+                  or '%s:%s' % (leadId, entry.get('seq') or 0))
+    payload = {'id': uuid.uuid4().hex, 'event_id': eventId,
+               'eventId': eventId, 'event': 'inbox',
                'leadId': str(leadId), 'seq': entry.get('seq'),
                'kind': entry.get('kind'), 'at': entry.get('at')}
     if hook.get('includeText'):
@@ -213,6 +218,7 @@ def deliver(leadId, entry, hook=None, _post=None, _sleep=time.sleep,
     for attempt in range(attempts):
         try:
             headers = {'X-Deskport-Event': 'inbox',
+                       'X-Deskport-Event-Id': payload['event_id'],
                        'X-Deskport-Delivery': payload['id'],
                        'X-Deskport-Signature': sign(hook.get('secret'), body)}
             if _post is not None:

@@ -40,7 +40,7 @@ LEGACY = {
 }
 
 SKIP_DIRS = {'.git', '.venv', '__pycache__', 'vendor', 'node_modules', '.deploy-backup', '.run', '.pytest-tmp', '.wt'}  # pytest basetemp：测试现造文件，非源码
-FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_nodes', 'agent_node_deploy', 'agent_node_health', 'agent_tokens', 'agent_sftp', 'agent_sftp_write',
+FEATURES = {'aihandoff', 'agent_api', 'agent_local', 'agent_exec_jobs', 'inbox_events', 'agent_nodes', 'agent_node_deploy', 'agent_node_health', 'agent_tokens', 'agent_sftp', 'agent_sftp_write',
             'agent_sessions', 'agent_share', 'agent_skill_files', 'agent_tunnel', 'command', 'command_view', 'control',
             'feedback', 'feedback_store', 'files', 'files_archive', 'files_base', 'files_browse',
             'files_federation', 'files_pins', 'files_transfer', 'lead_notices', 'leads_api', 'leads_announce', 'leads_escalation', 'leads_hosted', 'leads_inbox', 'leads_store',
@@ -78,6 +78,11 @@ ALLOWED_FEATURE_IMPORTS.update({
     ('agent_nodes', 'agent_node_health'),  # 节点健康缓存时间戳与在线判定
     ('agent_node_deploy', 'agent_nodes'),  # 一键部署复用节点寻址与健康探测
     ('agent_api', 'agent_tunnel'),    # exec/script 共用 SSH 传输层；API 只负责校验/路由/响应
+    ('agent_exec_jobs', 'agent_api'),   # 长命令 job API：守卫/蓝图/主机解析同同步 exec
+    ('agent_exec_jobs', 'agent_local'), # 本机 shell 解析/开关与同步 exec 同口径
+    ('inbox_events', 'leads_inbox'),    # inbox 事件长轮询：同一存储/游标/落定判定
+    ('inbox_events', 'leads_store'),    # 令牌绑定主管解析
+    ('agent_exec_jobs', 'task_node'),   # 复合节点名解析（成员/子节点判定）
     ('agent_nodes', 'task_node'),     # task_node 是执行点(node/cwd)语义的唯一出处, 各特性只读消费
     ('agent_nodes', 'tasks_runner'),  # 本地/联邦引擎的会话线程委托 tasks_runner 跑 ACP
     ('agent_share', 'task_node'),     # 执行点语义（同上）

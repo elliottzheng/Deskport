@@ -19,11 +19,12 @@ Deskport 联邦已从 pull 拉取演进为成员主动出站的 WS 反向通道 
   `push-status.json`，`update-status` 可查，退避重试、离线成员上线
   hello 对账自动补推，成员侧备份 + 健康探测 + 失败自动回滚，
   zip-slip 校验。下载令牌首次兑换后 180 秒宽限、最多 3 次。
-- **CLI**：`sdk/deskport_cli.py`（+ `deskport_cli_commands.py`）为
+- **CLI**：`sdk/deskport_cli.py`（+ `deskport_cli_commands.py`/
+  `deskport_cli_envelope.py`）为
   正本，纯标准库；`deskport login <url>` 链接+短码确认换 token
   （token 不过期，撤销删 agentTokens 条目），多 profile 按实例 ID
   认领。覆盖 login/profile/nodes/exec/task 全生命周期/hosts/lead/
-  registry/inbox/wi/feedback/sftp/federation（invite/join-out/
+  registry/inbox/inbox-wait/exec --async job-*/wi/feedback/sftp/federation（invite/join-out/
   update-all/update-status/remove-member/direct-ticket）/call 直调。
   未进 CLI 只剩 EasyTier 组网 ensure/stop 与 share 本地编排。
   `.agents/skills/deskport/deskport.py` 为冻结退路，不再演进。

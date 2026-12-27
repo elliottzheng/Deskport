@@ -2,18 +2,10 @@
 """Deskport CLI 子命令分发 (从 deskport_cli 拆出守 400 行预算):
 task-*/sftp-*/wi-*/federation/call/inbox/feedback 与 task-watch。
 call_fn 由 deskport_cli.call 注入 (profile/token 已绑定在调用方)。"""
-import base64
-import hashlib
-import json
-import re
-import sys
-import time
-import mimetypes
-import os
-import tempfile
-import urllib.parse
-import urllib.request
-import uuid
+import base64, hashlib, json, mimetypes, os, re, sys, tempfile, time
+import urllib.parse, urllib.request, uuid
+import deskport_cli_envelope as envelope
+CliExit = envelope.CliExit
 
 
 def json_body(text, what='JSON 参数'):
@@ -21,22 +13,17 @@ def json_body(text, what='JSON 参数'):
     try:
         return json.loads(text)
     except (ValueError, TypeError) as e:
-        sys.exit('错误: %s 不是合法 JSON (%s); 示例: \'{"key": "value"}\''
-                 % (what, e))
+        sys.exit('错误: %s 不是合法 JSON (%s); 示例: \'{"key": "value"}\'' % (what, e))
 
 
-def _out(result):
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+_out = envelope.out   # --json 时包 versioned envelope，否则原样 JSON
 def _summary(cmd, result):
     """nodes/task-list/wi-list 摘要表格; 结构不符回退 JSON。"""
     tables = {
         'nodes': ('nodes', '%-18s %-8s %-8s %s', ('节点', '在线', '系统', '默认目录'),
                   lambda n: (n.get('name'), n.get('online'), n.get('os') or '', n.get('defaultCwd') or '')),
         'task-list': ('tasks', '%-14s %-22s %-14s %s', ('任务', '状态', '节点', '标题'),
-                      lambda t: (t.get('id'),
-                                 '%s(%s)' % (t.get('status'), t.get('waitingReason'))
-                                 if t.get('waitingReason') else t.get('status'),
-                                 t.get('node') or '', t.get('title') or '')),
+                      lambda t: (t.get('id'), '%s(%s)' % (t.get('status'), t.get('waitingReason')) if t.get('waitingReason') else t.get('status'), t.get('node') or '', t.get('title') or '')),
         'wi-list': ('workItems', '%-14s %-12s %s', ('工作项', '状态', '标题'),
                     lambda w: (w.get('id'), w.get('state') or w.get('status'), w.get('title') or ''))}
     try:
@@ -49,14 +36,18 @@ def _summary(cmd, result):
             if total is not None:
                 sc = result.get('statusCounts') or {}
                 counts = ', '.join('%s=%d' % (k, v) for k, v in sorted(sc.items()))
-                print('--- 共 %d 条（本页 %d 条，offset=%d）%s'
-                      % (total, len(result.get('tasks') or []), int(result.get('offset') or 0),
-                         (' [%s]' % counts) if counts else ''))
+                print('--- 共 %d 条（本页 %d 条，offset=%d）%s' % (total, len(result.get('tasks') or []), int(result.get('offset') or 0), (' [%s]' % counts) if counts else ''))
             if result.get('truncated'):
-                print(result.get('truncationNotice')
-                      or '警告: 列表已截断，请使用 --limit/--offset 或 --status/--waiting-reason 过滤')
+                print(result.get('truncationNotice') or '警告: 列表已截断，请使用 --limit/--offset 或 --status/--waiting-reason 过滤')
     except Exception:
         _out(result)
+def _watch(args, event, **data):
+    if envelope.json_mode():
+        print(json.dumps(envelope.envelope_ok(dict(event=event, **data)),
+                         ensure_ascii=False), flush=True)
+    else:
+        print('[%s] %s' % (time.strftime('%H:%M:%S'), data.pop('text', event)),
+              flush=True)
 def task_watch(args, base, token, call_fn):
     try:
         deny = re.compile(args.deny, re.I)
@@ -70,11 +61,13 @@ def task_watch(args, base, token, call_fn):
             try:
                 task = (call_fn(base, '/api/tasks/%s' % tid, token) or {}).get('task') or {}
             except SystemExit:
-                print('[%s] %s 查询失败' % (time.strftime('%H:%M:%S'), tid), flush=True)
+                _watch(args, 'query_failed', taskId=tid,
+                       text='%s 查询失败' % tid)
                 alive = True; continue
             st = task.get('status')
             if last.get(tid) != st:
-                print('[%s] %s -> %s' % (time.strftime('%H:%M:%S'), tid, st), flush=True)
+                _watch(args, 'status', taskId=tid, status=st,
+                       text='%s -> %s' % (tid, st))
                 last[tid] = st
             if st not in ('done', 'closed', 'failed', 'cancelled'):
                 alive = True
@@ -90,17 +83,18 @@ def task_watch(args, base, token, call_fn):
                             if o.get('kind') == 'allow_once':
                                 opt = o.get('optionId')
                 if deny.search(txt):
-                    print('[%s] 护栏拒绝 %s req%s' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
-                    continue
+                    _watch(args, 'deny_guard', taskId=tid, requestId=perm,
+                           text='护栏拒绝 %s req%s' % (tid, perm)); continue
                 if not opt:
-                    print('[%s] 无 allow_once %s req%s, 需人工' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
-                    continue
+                    _watch(args, 'no_allow_once', taskId=tid, requestId=perm,
+                           text='无 allow_once %s req%s, 需人工' % (tid, perm)); continue
                 call_fn(base, '/api/tasks/%s/permission' % tid, token, {'requestId': perm, 'optionId': opt, 'deny': False})
-                print('[%s] 已批准 %s req%s' % (time.strftime('%H:%M:%S'), tid, perm), flush=True)
+                _watch(args, 'approved', taskId=tid, requestId=perm,
+                       text='已批准 %s req%s' % (tid, perm))
         if not alive:
             break
         time.sleep(args.interval)
-    print('task-watch ended', flush=True)
+    _watch(args, 'ended', text='task-watch ended')
 def dispatch(args, base, token, prof, call_fn):
     """全覆盖子命令分发; 返回 None 表示已处理。"""
     cmd = args.cmd
@@ -148,12 +142,9 @@ def dispatch(args, base, token, prof, call_fn):
         if getattr(args, 'json', False): return _out(res)
         links = res.get('links') or {}
         tasks = res.get('tasks') or {}
-        print('Deskport Ops Summary | build=%s | links=%s (reachable=%s)' % (
-            res.get('build', ''), links.get('overallStatus', ''), links.get('deskportReachable')))
+        print('Deskport Ops Summary | build=%s | links=%s (reachable=%s)' % (res.get('build', ''), links.get('overallStatus', ''), links.get('deskportReachable')))
         print('  %s' % (links.get('message') or ''))
-        print('  tasks: active=%s running=%s queued=%s waiting=%s paused=%s resumePending=%s stale=%s' % (
-            tasks.get('activeTotal', 0), tasks.get('running', 0), tasks.get('queued', 0),
-            tasks.get('waiting', 0), tasks.get('paused', 0), tasks.get('resumePendingCount', 0), tasks.get('staleCount', 0)))
+        print('  tasks: active=%s running=%s queued=%s waiting=%s paused=%s resumePending=%s stale=%s' % (tasks.get('activeTotal', 0), tasks.get('running', 0), tasks.get('queued', 0), tasks.get('waiting', 0), tasks.get('paused', 0), tasks.get('resumePendingCount', 0), tasks.get('staleCount', 0)))
         print('  nodes: %d | diskTotalBytes: %s' % (len(res.get('nodes') or []), (res.get('disk') or {}).get('totalBytes', 0)))
         return None
     if cmd == 'task-archive':
@@ -193,8 +184,7 @@ def dispatch(args, base, token, prof, call_fn):
     if cmd == 'task-cancel':
         return _out(call_fn(base, '/api/tasks/%s/cancel' % args.task_id, token, {}))
     if cmd == 'task-answer':
-        return _out(call_fn(base, '/api/tasks/%s/answer' % args.task_id, token,
-                            {'requestId': args.request_id, 'text': args.text}))
+        return _out(call_fn(base, '/api/tasks/%s/answer' % args.task_id, token, {'requestId': args.request_id, 'text': args.text}))
     if cmd == 'task-result':
         if args.json_file:
             raw = sys.stdin.read() if args.json_file == '-' else \
@@ -204,18 +194,15 @@ def dispatch(args, base, token, prof, call_fn):
             body = json_body(args.json_body, 'task-result 的 JSON')
         else:
             sys.exit('用法: task-result <task_id> <JSON> 或 --json-file <文件|->')
-        return _out(call_fn(base, '/api/tasks/%s/result' % args.task_id,
-                            token, body))
+        return _out(call_fn(base, '/api/tasks/%s/result' % args.task_id, token, body))
     if cmd == 'task-wait':
         q = urllib.parse.urlencode({'after': args.after, 'timeout': args.timeout})
-        return _out(call_fn(base, '/api/tasks/%s/wait?%s' % (args.task_id, q),
-                         token, timeout=args.timeout + 60))
+        return _out(call_fn(base, '/api/tasks/%s/wait?%s' % (args.task_id, q), token, timeout=args.timeout + 60))
     if cmd == 'task-message':
         body = {'text': args.text, 'mode': args.mode}
         if args.wait:
             body['wait'] = args.wait
-        return _out(call_fn(base, '/api/tasks/%s/message' % args.task_id, token,
-                         body, timeout=(args.wait or 0) + 120))
+        return _out(call_fn(base, '/api/tasks/%s/message' % args.task_id, token, body, timeout=(args.wait or 0) + 120))
     if cmd == 'task-permission':
         option = args.option
         if args.allow_once:
@@ -231,14 +218,12 @@ def dispatch(args, base, token, prof, call_fn):
         body = {'requestId': args.request_id, 'deny': bool(args.deny)}
         if option:
             body['optionId'] = option
-        return _out(call_fn(base, '/api/tasks/%s/permission' % args.task_id,
-                         token, body))
+        return _out(call_fn(base, '/api/tasks/%s/permission' % args.task_id, token, body))
     if cmd == 'inbox':
         q = {'after': args.after}
         if args.wait:
             q['wait'] = args.wait
-        return _out(call_fn(base, '/api/agent/leads/inbox?'
-                         + urllib.parse.urlencode(q), token, timeout=(args.wait or 0) + 60))
+        return _out(call_fn(base, '/api/agent/leads/inbox?' + urllib.parse.urlencode(q), token, timeout=(args.wait or 0) + 60))
     if cmd == 'inbox-ack':
         return _out(call_fn(base, '/api/agent/leads/inbox/ack', token, {'seq': args.seq}))
     if cmd == 'peer-message':
@@ -261,21 +246,32 @@ def dispatch(args, base, token, prof, call_fn):
                 sizes.append(os.path.getsize(path))
             if max(sizes) > 5 * 1024 * 1024 or sum(sizes) > 10 * 1024 * 1024:
                 sys.exit('错误: 附件超限（单文件≤5MB、总大小≤10MB）')
-            body['attachments'] = []
+            body['attachments'], expect = [], []
             for path in args.attach:
                 with open(path, 'rb') as f:
                     data = f.read()
+                expect.append({'name': os.path.basename(path),
+                               'size': len(data),
+                               'sha256': hashlib.sha256(data).hexdigest()})
                 body['attachments'].append({
                     'name': os.path.basename(path),
                     'contentType': mimetypes.guess_type(path)[0] or 'application/octet-stream',
                     'dataBase64': base64.b64encode(data).decode()})
         result = call_fn(base, '/api/agent/message', token, body)
-        if args.attach and len((result or {}).get('attachments') or []) \
-                != len(args.attach):
-            # 旧服务端静默丢附件仍返 202：明确报警（消息已落箱、附件未达）
-            _out(result)
-            sys.exit('错误: 服务端未确认附件（疑似旧版本静默丢弃附件）；'
-                     '消息 seq=%s 已落箱但附件未送达' % (result or {}).get('seq'))
+        if args.attach:
+            got = (result or {}).get('attachments') or []
+            bad = [e['name'] for e, g in zip(expect, got)
+                   if g.get('sha256') != e['sha256']
+                   or g.get('size') != e['size']]
+            if len(got) != len(args.attach) or bad:
+                # 旧服务端静默丢附件仍返 202 / sha256+size 对不上：明确报警
+                # （消息已落箱、附件未确认送达；data 带已完成部分）
+                raise CliExit('错误: 服务端未确认附件完整性（疑似旧版本丢弃'
+                              '附件或 sha256/size 不符: %s）；消息 seq=%s '
+                              '已落箱但附件未确认送达'
+                              % (', '.join(bad) or '数量不符',
+                                 (result or {}).get('seq')),
+                              code='attachment_unconfirmed', data=result)
         return _out(result)
     if cmd == 'inbox-attachment':
         req = urllib.request.Request(
@@ -286,6 +282,13 @@ def dispatch(args, base, token, prof, call_fn):
                 data = resp.read()
         except Exception as e:
             sys.exit('错误: 附件下载失败 %s' % e)
+        digest = hashlib.sha256(data).hexdigest()
+        expect = str(getattr(args, 'expect_sha256', '') or '').lower()
+        if expect and expect != digest:
+            raise CliExit('错误: 附件 sha256 不符（期望 %s，实际 %s），'
+                          '未落盘' % (expect, digest),
+                          code='attachment_sha256_mismatch',
+                          data={'size': len(data), 'sha256': digest})
         # 原子写（Neon P1-4）：同目录临时文件 + replace，失败不留半截
         outDir = os.path.dirname(os.path.abspath(args.out))
         fd, tmp = tempfile.mkstemp(dir=outDir, prefix='.tmp-attach-')
@@ -296,7 +299,8 @@ def dispatch(args, base, token, prof, call_fn):
         except BaseException:
             if os.path.exists(tmp): os.unlink(tmp)
             raise
-        return _out({'ok': True, 'out': args.out, 'size': len(data)})
+        return _out({'ok': True, 'out': args.out, 'size': len(data),
+                     'sha256': digest})
     if cmd == 'webhook':
         if args.action == 'get':
             return _out(call_fn(base, '/api/agent/leads/webhook', token))
@@ -340,8 +344,7 @@ def dispatch(args, base, token, prof, call_fn):
         body = {'action': args.action, 'text': args.text}
         if args.target:
             body['target'] = args.target
-        return _out(call_fn(base, '/api/workitems/%s/decision' % args.wid,
-                         token, body))
+        return _out(call_fn(base, '/api/workitems/%s/decision' % args.wid, token, body))
     if cmd == 'feedback':
         if args.get:
             return _out(call_fn(base, '/api/agent/feedback/%s' % args.get, token))
@@ -375,18 +378,13 @@ def dispatch(args, base, token, prof, call_fn):
             body['recursive'] = True
         return _out(call_fn(base, '/api/agent/sftp/' + op, token, body))
     if cmd == 'sftp-rename':
-        return _out(call_fn(base, '/api/agent/sftp/rename', token,
-                            {'node': args.node, 'from': args.src,
-                             'to': args.dst}))
+        return _out(call_fn(base, '/api/agent/sftp/rename', token, {'node': args.node, 'from': args.src, 'to': args.dst}))
     if cmd == 'federation':
         body = json_body(args.json_body, 'federation 的 JSON') if (args.json_body or '').startswith('{') else None
         if args.action in ('invite', 'update-all', 'update-status'):
-            return _out(call_fn(base, '/api/agent/federation/' + args.action, token,
-                             None if args.action == 'update-status' else (body or {}),
-                             timeout=300 if args.action == 'update-all' else 30))
+            return _out(call_fn(base, '/api/agent/federation/' + args.action, token, None if args.action == 'update-status' else (body or {}), timeout=300 if args.action == 'update-all' else 30))
         if args.action == 'join-out':
-            return _out(call_fn(base, '/api/agent/federation/join-out', token, body or
-                             {'hub': args.hub, 'code': args.code, 'id': args.id, 'name': args.name}, timeout=120))
+            return _out(call_fn(base, '/api/agent/federation/join-out', token, body or {'hub': args.hub, 'code': args.code, 'id': args.id, 'name': args.name}, timeout=120))
         if args.action == 'remove-member':
             vals = ([args.json_body] if body is None and args.json_body else []) + list(args.ids) + ([args.id] if args.id else [])
             ids = (body or {}).get('ids') or [x for v in vals for x in str(v).split(',') if x]

@@ -205,9 +205,12 @@ def test_peer_attach_precheck_and_old_server(monkeypatch, tmp_path):
         run(monkeypatch, tmp_path,
             ['peer-message', 'Dot-2', 'hi', '--attach', str(f)],
             payload={'ok': True, 'seq': 7})
+    import hashlib
     c = run(monkeypatch, tmp_path,
             ['peer-message', 'Dot-2', 'hi', '--attach', str(f)],
-            payload={'ok': True, 'seq': 7, 'attachments': [{'name': 'a.txt'}]})
+            payload={'ok': True, 'seq': 7, 'attachments': [
+                {'name': 'a.txt', 'size': 5,
+                 'sha256': hashlib.sha256(b'hello').hexdigest()}]})
     assert c[0][3]['attachments'][0]['name'] == 'a.txt'
 
 
