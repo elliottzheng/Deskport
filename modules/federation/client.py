@@ -55,6 +55,7 @@ def _health_report():
         from modules import update_notes
         st = update_notes.readStatus()
         report['updateState'] = str(st.get('state') or '')
+        report['updateBuild'] = str(st.get('build') or '')
         report['message'] = str(st.get('message') or '')[:200]
     except Exception:
         pass

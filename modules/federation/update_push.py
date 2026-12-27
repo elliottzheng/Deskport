@@ -176,7 +176,9 @@ def reconcile(remote, report):
     target = row.get('targetBuild') or ''
     ustate = str(report.get('updateState') or '')
     # expectTarget: 目标已被新一轮认领时旧回报整条丢弃
-    if target and current == target and ustate not in ('rolled-back', 'failed'):
+    applied = ustate == 'done' and str(report.get('updateBuild') or '') == target
+    if target and (current == target or applied) \
+            and ustate not in ('rolled-back', 'failed'):
         return record(remote, 'done', target, expectTarget=target,
                       deferred=False, lastError='',
                       healthOk=True, doneAt=int(time.time()), **fields)
