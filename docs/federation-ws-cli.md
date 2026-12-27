@@ -16,7 +16,9 @@ payload 全覆盖）+ hello 签名，HMAC 会话密钥只重复同一鉴权语�
 信封多路复用：task.create / exec.run 下发，心跳 20 秒（pong 30 秒未回
 判定半开死连接、主动断连），断线指数退避重连。
 离线时 task.create 排队（TTL 10 分钟，上限 100 条，返回 202 offline_queued），
-exec 不排队。队列落盘 Hub stateDir（federation-offline-queue.json）：
+exec 不排队。普通建任务（POST /api/tasks）统一封 task.create：Hub 预分配
+远端 task id 随帧下发，离线 queued 先回该 id，成员重连建卡用同一 id
+（at-least-once 重发幂等回原卡），事件镜像随后绑定；续聊/取消等不入队。队列落盘 Hub stateDir（federation-offline-queue.json）：
 只允许已登记 member_id 入队、入队前按成员最近 scope 做 check_command
 鉴权；下发后等成员 result 帧 ACK 才出队，未 ACK 断连重连重发
 （at-least-once）；删成员/吊销令牌清队列。update-all 后台有界并发
@@ -71,7 +73,7 @@ sdk/deskport_cli.py（分发在 sdk/deskport_cli_commands.py）；
 
 ## 更新推送可靠性（2026-12-26）
 - 推送状态落盘：每成员目标 build/当前 build/state（pending/applying/done/failed/offline）/deferred/attempts/失败原因/时间存 Hub `stateDir/fed-update/push-status.json`；`GET /api/agent/federation/update-status`（全权主管）或 `deskport federation update-status` 可查，pull 成员查询时顺带 info 对账。
-- 失败重试：可重试失败（408/429/5xx/推送异常）退避重试至多 3 次（间隔 5/15/45 秒，`DESKPORT_UPDATE_RETRY_DELAYS` 可覆盖）；离线与永久错误（403 未开启等）不重试。
+- 失败重试：可重试失败（408/429/5xx/推送异常）退避重试至多 3 次（间隔 5/15/45 秒，`DESKPORT_UPDATE_RETRY_DELAYS` 可覆盖）；离线与永久错误（403 未开启等）不重试。Hub 本地忙 409（hubBusy，包未发出）与成员 deferred 严格区分：前者退避重试（至多 12 次）、耗尽记 pending 非 deferred 上线补推，后者才不重推。健康回报已确认 done 后同目标迟到 accepted 不降级；新目标清旧 healthOk/doneAt。
 - 离线补推：WS 成员离线记 offline+目标 build，上线 hello 时若目标仍是 Hub 当前 build 且未生效，后台自动补推（缓应用 deferred 不重推）。
 - 健康确认：成员 hello 带签名健康回报（build/codeRev/fed_apply 状态）；done 只认回报 build==目标，rolled-back/failed 对账为 failed 并记原因。成员侧 fed_apply 应用前备份、重启后健康探测、失败自动回滚旧包并落盘 health/ok。
 - update-all/update-remote 后台异步执行、立即 202 受理（alreadyRunning 表示已有同类任务在跑），进度轮询 update-status；summary 分类：done/applying/deferred/offline/failed/skipped/unknown/total/ok（unknown=从未推送，不算离线）。

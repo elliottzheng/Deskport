@@ -14,6 +14,7 @@ agent_federation._relay) 只认 FederationTransport.call / frame_call,
 http_call / registry 可注入 (测试与既有 monkeypatch 接缝)。
 """
 import json
+import secrets
 import urllib.error
 import urllib.request
 
@@ -89,6 +90,26 @@ class WsTransport(FederationTransport):
             nodes = federation_report.cached_nodes(member['id'])
             if nodes is not None:
                 return 200, {'nodes': nodes}
+        if str(method).upper() == 'POST' and path.split('?')[0] == '/api/tasks':
+            # 普通建任务统一走 task.create (Dot WS-1): 离线才能入队。
+            # 预分配远端 task id, queued 时调用方先拿到 id, 成员重连
+            # 建卡用同一 id (重发幂等), 事件镜像随后自然绑定。
+            body = dict(payload or {})
+            task_id = str(body.get('requestedTaskId') or '') or secrets.token_hex(6)
+            body['requestedTaskId'] = task_id
+            result = self.frame_call(member, 'task.create', body,
+                actor='hub-owner', capability='tasks', need='write',
+                timeout=timeout)
+            if result.get('queued'):
+                return 202, {'queued': True, 'code': 'offline_queued',
+                             'queueId': result.get('id'),
+                             'task': {'id': task_id, 'status': 'queued',
+                                      'offlineQueued': True}}
+            status = int(result.pop('status', 202) or 202)
+            if result.get('error') and status < 400:
+                status = int(result.get('code') or 502) \
+                    if str(result.get('code')).isdigit() else 502
+            return status, result
         result = self.frame_call(
             member, 'task.call',
             {'method': method, 'path': path, 'body': payload},

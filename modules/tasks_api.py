@@ -10,14 +10,12 @@ import shutil
 import time
 import uuid
 from functools import wraps
-
 from flask import (Blueprint, Response, g, jsonify, request, send_file,
                    stream_with_context)
-
 import config
 from modules.kimi_acp import KimiAcp
 from modules import kimi_acp
-from modules import task_activity, task_admission, task_events
+from modules import task_activity, task_admission, task_create_lock, task_events
 from modules import task_effort, task_policy
 from modules import task_result, task_result_mcp
 from modules import tasks_runner as runner
@@ -33,11 +31,8 @@ from modules import task_inputs
 from modules import session_adopt, task_drain
 from modules.task_wait import (_blockWait, _parseWaitSeconds, _waitSnapshot,
                                parseWaitSeconds)
-
 blueprint = Blueprint('tasks', __name__)
 log = logging.getLogger('tasks')
-
-
 def taskRoute(fn):
     """统一「加载任务 → 404 → 注入 task」，路由体只留业务。"""
     @wraps(fn)
@@ -48,7 +43,6 @@ def taskRoute(fn):
             return jsonify({'error': '任务不存在'}), 404
         return fn(task, taskId, *args, **kwargs)
     return wrapper
-
 
 def _agentOnBehalfOf():
     """on_behalf_of：令牌代表谁；没有就不传（events.log 缺省空串）。"""
@@ -119,7 +113,14 @@ def createTask():
     payload, code = createTaskResponse(data)
     return jsonify(payload), code
 
-def createTaskResponse(data, start=True):
+def createTaskResponse(data, start=True, requested_task_id=''):
+    if not (requested_task_id
+            and re.fullmatch(r'[0-9a-f]{12}', requested_task_id)):
+        return _createTaskResponseInner(data, start, '')
+    with task_create_lock.serialized(requested_task_id):
+        return _createTaskResponseInner(data, start, requested_task_id)
+
+def _createTaskResponseInner(data, start=True, requested_task_id=''):
     """建任务核心（/api/tasks 与 /api/worklines/<id> 的派活共用）。
 
     返回 (payload, status)。工作线（R5-1a）在这里合并默认值、注入接力棒。
@@ -129,6 +130,15 @@ def createTaskResponse(data, start=True):
     """
     store.repo.load()
     data = dict(data or {})
+    # 联邦离线入队预分配 id (Dot WS-1): 仅内部调用方传参, 公开 API
+    # body 里的同名字段不认; 已存在 = at-least-once 重发, 幂等回原卡。
+    if requested_task_id and re.fullmatch(r'[0-9a-f]{12}', requested_task_id):
+        existing = store.repo.get(requested_task_id)
+        if existing is not None:
+            return ({'task': store.repo.summary(existing), 'paths': [],
+                     'idempotent': True}), 202
+    else:
+        requested_task_id = ''
     # 批次 Q：令牌绑了主管时，建任务自动记归属（task.lead）。主管停用或
     # 记录缺失（悬空绑定）只拦建任务——对已有任务的读/等/续聊/审批/关闭
     # 照常（规格 Q5），所以闸门放在这里而不是任务路由上。
@@ -313,7 +323,7 @@ def createTaskResponse(data, start=True):
         gate = task_admission.admission(node, limit, running, mode)
         if gate:
             return gate, 429
-        taskId = uuid.uuid4().hex[:12]
+        taskId = requested_task_id or uuid.uuid4().hex[:12]
         workspace = os.path.join(store.taskRoot(),
                                  datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
                                  + '-' + store._slug(prompt) + '-' + taskId[:4])

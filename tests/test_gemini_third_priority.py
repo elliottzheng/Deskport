@@ -120,13 +120,14 @@ def test_transport_pull_and_ws_unified_call():
     class FakeRegistry:
         def call(self, mid, ftype, payload, actor, capability=None,
                  need='read', timeout=30):
-            assert ftype == 'task.call' and capability == 'tasks'
-            return {'status': 201, 'body': {'ok': payload['path']}}
+            assert ftype == 'task.create' and capability == 'tasks'
+            assert payload['requestedTaskId']
+            return {'status': 201, 'task': {'id': payload['requestedTaskId']}}
 
     ws = {'id': 'w1', 'transport': 'ws'}
-    assert ft.member_call(ws, 'POST', '/api/tasks', {},
-                          registry=FakeRegistry()) \
-        == (201, {'ok': '/api/tasks'})
+    code, body = ft.member_call(ws, 'POST', '/api/tasks', {},
+                                registry=FakeRegistry())
+    assert code == 201 and body['task']['id']
     # 终审非阻断: 全仓判传输种类只走 transport_name/is_ws
     assert ft.is_ws(ws) and not ft.is_ws(pull)
     assert ft.is_ws('ws') and not ft.is_ws('pull') and not ft.is_ws(None)
