@@ -28,6 +28,7 @@
 身份: 中枢用 X-Deskport-Actor 带网页请求来源（IP），成员只把它写进审计，
 授权只看根白名单，不引入第二套 ACL。
 """
+import base64
 import json
 import logging
 import os
@@ -68,7 +69,6 @@ _limitCache = {}      # mid -> (expiresAt, maxMB)
 _limitLock = threading.Lock()
 _sessionLocal = threading.local()
 
-
 def _session():
     s = getattr(_sessionLocal, 'session', None)
     if s is None:
@@ -76,21 +76,17 @@ def _session():
         _sessionLocal.session = s
     return s
 
-
 def _fromHeader():
     """发起方身份: 本机品牌名, 百分号编码进 header (中文品牌名安全)。"""
     return quote(config.getBrandName(), safe='')
-
 
 def _actorOf():
     """审计用的操作者: 中枢填的 X-Deskport-Actor；没有则退回 TCP 来源 IP。"""
     raw = request.headers.get('X-Deskport-Actor') or ''
     return unquote(raw).strip() or (request.remote_addr or 'unknown')
 
-
 def _opOf(path):
     return _OP_NAMES.get(path, path)
-
 
 def _targetPathOf():
     """审计用文件路径: query 的 path, 没有再看 JSON body 的 path。"""
@@ -102,7 +98,6 @@ def _targetPathOf():
         if isinstance(data, dict):
             return str(data.get('path') or '')
     return ''
-
 
 def _machineFromRequest():
     """machine 参数: query 优先, JSON body / 表单兜底 (JSON 里会顺手剥掉)。"""
@@ -119,14 +114,12 @@ def _machineFromRequest():
             return str(request.form.get('machine') or '')
     return ''
 
-
 def _stripMachine():
     """成员端剥掉 machine（JSON body 可变；query/form 的 machine 本机路由不读）。"""
     if request.method in ('POST', 'PUT'):
         data = request.get_json(silent=True)
         if isinstance(data, dict):
             data.pop('machine', None)
-
 
 def _writePathsOf(path):
     """按端点收集"最终会影响磁盘"的路径，供根白名单校验。"""
@@ -159,10 +152,8 @@ def _writePathsOf(path):
         return [data.get('path') or '']
     return []
 
-
 def register(app):
     app.before_request(_federatedFiles)
-
 
 def _memberWriteAllowed(remote):
     """中枢侧写门（批次 H 起经 capability.decide 判定）：成员的
@@ -175,7 +166,6 @@ def _memberWriteAllowed(remote):
     verdict, _why = capability.decide(
         rules, ('remote', str(remote.get('name') or '')), 'file:write', 'path:*')
     return verdict == 'allow'
-
 
 def _federatedFiles():
     path = request.path
@@ -196,6 +186,8 @@ def _federatedFiles():
     remote = federation.findRemote(mid)
     if remote is None:
         return jsonify({'error': '联邦成员不存在: %s' % mid}), 404
+    if remote.get('transport') == 'ws':
+        return _forward_ws(remote, path)
     if not remote.get('files'):
         return jsonify({'error': '成员 %s 未开放文件浏览' % remote['name']}), 403
     if path == '/api/files/zip':
@@ -215,6 +207,33 @@ def _federatedFiles():
                                  '（永久删除/解压/压缩/远程下载/pins 等）'}), 403
     return _forward(remote, path)
 
+def _forward_ws(remote, path):
+    """WS 成员文件只读: 经 registry 下发 file.call (scope files read
+    由 Hub check_command + 成员本地复核双拦), 写操作暂不开放。"""
+    if path not in READ_ONLY_PATHS or request.method != 'GET':
+        return jsonify({'error': 'WS 成员文件暂只开放只读浏览/下载'}), 403
+    from modules.federation import ws_hub
+    args = [(k, v) for k, v in request.args.items(multi=True)
+            if k != 'machine']
+    full = path + (('?' + '&'.join(
+        '%s=%s' % (k, quote(str(v), safe='')) for k, v in args)) if args else '')
+    result = ws_hub.registry().call(
+        remote['id'], 'file.call', {'path': full},
+        actor='hub-owner', capability='files', need='read', timeout=60)
+    if not isinstance(result, dict) or 'status' not in result:
+        err = (result or {}).get('error') or '成员离线或无响应'
+        code = int((result or {}).get('code') or 502)
+        return jsonify({'error': '成员 %s: %s' % (remote['name'], err)}), code
+    events.log('files.federation', remote['name'],
+               result='ok' if result['status'] < 400 else str(result['status']),
+               detail='%s %s via=ws' % (_opOf(path), _targetPathOf()),
+               ip=request.remote_addr or '')
+    if result.get('bodyB64') is not None:
+        return Response(base64.b64decode(result['bodyB64']),
+                        status=result['status'],
+                        content_type=result.get('contentType')
+                        or 'application/octet-stream')
+    return jsonify(result.get('body') or {}), result['status']
 
 def _memberMode(path, src):
     """成员端: 只放行联邦白名单，写操作再过根白名单，然后交给本机路由。"""
@@ -241,7 +260,6 @@ def _memberMode(path, src):
                request.remote_addr or '')
     return None
 
-
 def _memberUploadLimitMB(remote):
     """取成员声明的上传上限并与本机取小；失败退回本机值（成员端仍会复核）。"""
     now = time.monotonic()
@@ -266,7 +284,6 @@ def _memberUploadLimitMB(remote):
         _limitCache[remote['id']] = (now + 300, limit)
     return limit
 
-
 def _uploadTooLarge(remote):
     """中枢先拒: Content-Length 超过两端较小上限（留 multipart 余量）。"""
     length = request.content_length or 0
@@ -281,7 +298,6 @@ def _uploadTooLarge(remote):
                    request.remote_addr or '')
         return jsonify({'error': '上传超过两端较小上限 %dMB' % (limit // _MB)}), 413
     return None
-
 
 def _forward(remote, path):
     """把当前请求流式转发给成员; 返回成员响应或 502。"""

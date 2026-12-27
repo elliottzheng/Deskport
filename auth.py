@@ -237,9 +237,12 @@ def register(app):
         internal = request.headers.get(INTERNAL_FEDERATION_HEADER) or ''
         if internal and hmac.compare_digest(
                 internal, _INTERNAL_FEDERATION_SECRET):
-            if request.method not in ('GET', 'POST') or not (
+            if not ((request.method in ('GET', 'POST') and (
                     request.path == '/api/tasks'
-                    or request.path.startswith('/api/tasks/')):
+                    or request.path.startswith('/api/tasks/')))
+                    or (request.method == 'GET' and request.path in (
+                        '/api/files', '/api/files/read', '/api/files/search',
+                        '/api/files/download', '/api/files/thumb'))):
                 return jsonify(
                     {'error': '内部联邦身份只开放 /api/tasks* GET/POST'}), 403
             from modules.agent_api import federationTokenName

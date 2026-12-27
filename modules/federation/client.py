@@ -25,13 +25,14 @@ _CAPABILITY_OF = {'task.create': ('tasks', 'write'),
                   'task.cancel': ('tasks', 'write'),
                   'task.call': ('tasks', 'write'),
                   'exec.run': ('exec', 'write'),
+                  'file.call': ('files', 'read'),
                   'file.list': ('files', 'read'),
                   'file.read': ('files', 'read'),
                   'file.write': ('files', 'write'),
                   'update.offer': ('update', 'read')}
 # 耗时 handler (exec 可跑数分钟/建任务/拉包应用): 线程池异步执行回包,
 # 不能堵 recv 循环 (否则 pong/revoke/其它指令全排队到它结束, P0-3)
-_SLOW_TYPES = frozenset({'exec.run', 'task.create', 'task.call',
+_SLOW_TYPES = frozenset({'exec.run', 'task.create', 'task.call', 'file.call',
                          'update.offer'})
 # pong 超时 (Gemini P1-2): ping 发出后这么久没等到 pong 判定半开死
 # 连接 (NAT 静默断), 主动关 ws 触发 run_forever 重连; 缺省 1.5 个心跳

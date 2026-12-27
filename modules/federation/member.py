@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """联邦 WS 成员侧指令 handler: Hub 经 WS 下发的 task.create / exec.run
 在本机执行。scope 复核在 federation_client.handle_frame 已做, 这里只执行。"""
+import base64
 import posixpath
 import subprocess
 from urllib.parse import unquote
@@ -126,8 +127,41 @@ def _task_call(payload, actor, app=None):
     return {'status': resp.status_code, 'body': body}
 
 
+_FILE_CALL_PATHS = ('/api/files', '/api/files/read', '/api/files/search',
+                    '/api/files/download', '/api/files/thumb')
+_FILE_CALL_MAX = 32 * 1024 * 1024
+
+def _file_call(payload, actor, app=None):
+    """WS 文件只读协议: Hub 把文件页 GET 封进 file.call, 成员内部
+    dispatch 既有路由 (files_federation 成员模式白名单再拦一层)。
+    二进制 (download/thumb) base64 回传, 上限 32MB。"""
+    payload = payload or {}
+    raw = str(payload.get('path') or '')
+    path, sep, query = raw.partition('?')
+    if path not in _FILE_CALL_PATHS or '\\' in raw or '#' in raw:
+        return {'status': 400, 'body': {'error': 'file.call 只允许文件只读端点'}}
+    if app is None:
+        return {'status': 500, 'body': {'error': '成员 app 未注入'}}
+    with app.test_client() as client:
+        resp = client.open(raw, method='GET',
+                           headers=auth.internalFederationHeaders(actor))
+    ctype = resp.headers.get('Content-Type') or ''
+    if 'json' in ctype:
+        try:
+            body = resp.get_json() or {}
+        except Exception:
+            body = {'raw': resp.get_data(as_text=True)[:500]}
+        return {'status': resp.status_code, 'body': body}
+    data = resp.get_data()
+    if len(data) > _FILE_CALL_MAX:
+        return {'status': 413, 'body': {'error': '文件过大, WS 通道上限 32MB'}}
+    return {'status': resp.status_code, 'contentType': ctype,
+            'bodyB64': base64.b64encode(data).decode('ascii')}
+
+
 def handlers(app=None):
     return {'task.create': lambda p, a: _task_create(p, a, app=app),
             'task.call': lambda p, a: _task_call(p, a, app=app),
+            'file.call': lambda p, a: _file_call(p, a, app=app),
             'update.offer': _update_offer,
             'exec.run': _exec_run}

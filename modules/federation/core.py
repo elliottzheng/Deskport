@@ -269,8 +269,23 @@ def fileMachines():
     带 filesWrite 让前端知道这台成员能不能写（中枢侧的门; 成员侧还要
     自己的 federationRoots 放行落点）。"""
     out = [{'id': '', 'name': '本机', 'filesWrite': True}]
+    ws_scope = {}
+    try:
+        from modules.federation import ws_hub
+        for row in ws_hub.ws_status():
+            if row.get('online'):
+                ws_scope[row['id']] = ((row.get('scope') or {})
+                                       .get('capabilities') or {})
+    except Exception:  # noqa: BLE001 状态读不到不拖垮文件页
+        pass
     for r in remotes():
-        if r.get('files'):
+        if transport.is_ws(r):
+            # WS 成员无 HTTP base/files 开关: 在线且声明 files read/write
+            # 才进文件页, 经 file.call 只读浏览 (写暂不开放)
+            if ws_scope.get(r['id'], {}).get('files') in ('read', 'write'):
+                out.append({'id': r['id'], 'name': r['name'],
+                            'filesWrite': False, 'transport': 'ws'})
+        elif r.get('files'):
             out.append({'id': r['id'], 'name': r['name'],
                         'filesWrite': bool(r.get('filesWrite'))})
     return out
