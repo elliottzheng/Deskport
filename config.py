@@ -127,10 +127,8 @@ def replaceAgentTokens(removeIds, row):
     with _agentTokensLock:
         cfg = load()
         rows = [t for t in cfg.get('agentTokens') or [] if isinstance(t, dict)]
-        revoked = [str(t.get('id')) for t in rows
-                   if t.get('id') and str(t.get('id')) in remove]
-        rows = [t for t in rows
-                if not (t.get('id') and str(t.get('id')) in remove)]
+        revoked = [str(t['id']) for t in rows if t.get('id') and str(t['id']) in remove]
+        rows = [t for t in rows if not (t.get('id') and str(t['id']) in remove)]
         rows.append(dict(row)); cfg['agentTokens'] = rows; _save(cfg)
         return revoked
 
