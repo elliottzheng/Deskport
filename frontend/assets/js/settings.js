@@ -491,5 +491,5 @@ const app = createApp({
         },
     },
 });
-app.mixin(WPSettingsCapability.mixin()); app.mixin(WPSettingsLeads.mixin()); app.mixin(WPSettingsFeedback.mixin()); app.mixin(WPSettingsFederation.mixin()); app.mixin(WPSettingsNodes.mixin());
+app.mixin(WPSettingsCapability.mixin()); app.mixin(WPSettingsLeads.mixin()); app.mixin(WPSettingsFeedback.mixin()); app.mixin(WPSettingsFederation.mixin()); app.mixin(WPSettingsNodes.mixin()); app.mixin(WPSettingsPair.mixin());
 app.mount('#app');

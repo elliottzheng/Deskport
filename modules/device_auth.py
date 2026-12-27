@@ -9,6 +9,9 @@
       密码与网页登录同一来源(config.getPassword)同一比对方式; 令牌只在
       这次响应出现, 任何接口都不再回显。同设备名重登=换新令牌, 旧令牌即废
       ——60 秒窗口内的多次登录例外, 视为同一次登录的并发尝试(见 _issueDevice)。
+    POST /api/agent/device/pair  {code, device} 扫码配对: 一次性配对码
+      (设置页已登录会话生成, 5 分钟有效、用后即焚, 只存哈希) 直接换
+      upload+share 设备令牌, 不输密码——与密码登录二选一, 任一完成登录。
     POST /api/agent/device/logout   凭设备令牌自吊销（智能体令牌 403）
     管理面（设置页, 会话态, 路由在 modules/settings.py）:
       GET /api/settings/devices; POST /api/settings/devices/revoke {id}
@@ -107,6 +110,8 @@ def _saveDevices(devices):
     with _cacheLock:
         _cache['mtime'] = None
         _cache['data'] = None
+    from modules import device_pair
+    device_pair._resetForTests()
 
 
 def _issueDevice(devices, name, token, ip, scopes=None):
@@ -361,3 +366,5 @@ def _resetForTests():
     with _cacheLock:
         _cache['mtime'] = None
         _cache['data'] = None
+    from modules import device_pair
+    device_pair._resetForTests()

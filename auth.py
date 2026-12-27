@@ -20,6 +20,7 @@ EXEMPT_PREFIXES = (
     '/login',
     '/api/auth/status',   # 未认证也要可访问: 终端页掉线探测依赖它
     '/api/agent/device/login',  # 设备登录: 凭密码换 upload 设备令牌(无 Cookie)
+    '/api/agent/device/pair',   # 扫码配对: 凭一次性配对码换设备令牌(端点内验码+限速)
     '/api/agent/handbook',      # 公开接入手册: 令牌之前就要能读
     '/api/agent/tools',         # 公开工具箱: 手册指向的零依赖客户端/驱动/协作原则
     '/api/agent/skill.zip',     # 公开整包: 无令牌下一个 zip 拿全技能目录

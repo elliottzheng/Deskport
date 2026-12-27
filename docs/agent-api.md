@@ -232,6 +232,16 @@ POST /api/agent/device/login    （无需令牌, 免 Cookie）
        "targets": [{"id": "phone", "name": "手机上传"}, ...]}
 → 401 {"error": "密码错误"}    → 429 {"error": "尝试次数过多, 请稍后再试"}
 
+POST /api/agent/device/pair     （无需令牌, 免 Cookie）扫码配对
+{"code": "<一次性配对码>", "device": "小米手机"}
+→ 200 同 login 的 {token, name, scopes, createdAt, targets}
+→ 401 {"error": "配对码无效或已过期, 请在设置页重新生成"}
+配对码由已登录设置页生成: POST /api/settings/devices/pair-code
+（会话 Cookie 态, 可选 {"allowRemoteUpload": true}）
+→ 200 {"payload": "deskport://pair?url=<...>&code=<...>", "expiresIn": 300}
+payload 即二维码内容; 配对码只存哈希、5 分钟过期、用后即焚。
+密码登录与扫码配对二选一, 任一完成登录, 不需要两层都做。
+
 POST /api/agent/device/logout   （X-Agent-Token: 设备令牌自吊销）
 → 200 {"ok": true}   之后旧令牌一律 401
 ```
@@ -252,7 +262,8 @@ POST /api/agent/device/logout   （X-Agent-Token: 设备令牌自吊销）
   锁定期间统一 429，网页登录不受影响；审计 `device.login`
   ok/fail/locked 与 `device.logout`；
 - 设置页管理面：`GET /api/settings/devices`（列表不含令牌）、
-  `POST /api/settings/devices/revoke {"id": "..."}`（会话 Cookie 态）。
+  `POST /api/settings/devices/revoke {"id": "..."}`、
+  `POST /api/settings/devices/pair-code`（生成扫码配对二维码，会话 Cookie 态）。
 
 ## CLI 登录（链接确认换令牌）
 

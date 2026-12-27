@@ -635,6 +635,15 @@
         </div>
         <p class="settings-hint" v-if="!devices.length">还没有设备登录过：手机 App 用访问密码登录后会出现在这里。</p>
 
+        <div style="margin-top:12px">
+            <button type="button" class="btn" @click="makePairCode" :disabled="deviceBusy">生成扫码配对二维码</button>
+            <span class="settings-hint">手机 App 扫码即可登录，不用输密码；二维码 5 分钟有效、只能用一次。</span>
+            <div v-if="pairPayload" style="margin-top:10px">
+                <div ref="pairQr"></div>
+                <p class="settings-hint">配对码将在 {{ pairCountdown }} 秒后过期，过期后重新生成。</p>
+            </div>
+        </div>
+
         <p v-if="deviceError" class="load-error" style="margin-top:12px">{{ deviceError }}</p>
         <p v-if="deviceOk" class="settings-ok">{{ deviceOk }}</p>
     </div>
@@ -840,11 +849,13 @@
 <script src="/assets/js/nav.js?v=__BUILD__"></script>
 <script src="/assets/js/app-shell.js?v=__BUILD__"></script>
 <script src="/assets/vendor/vue.global.prod.js?v=__BUILD__"></script>
+<script src="/assets/vendor/qrcode.min.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-leads.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-capability.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-feedback.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-federation.js?v=__BUILD__"></script>
 <script src="/assets/js/settings-nodes.js?v=__BUILD__"></script>
+<script src="/assets/js/settings-pair.js?v=__BUILD__"></script>
 <script src="/assets/js/settings.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-capture.js?v=__BUILD__"></script>
 <script src="/assets/js/feedback-panel.js?v=__BUILD__"></script>

@@ -204,7 +204,7 @@ ALLOWED_WINDOW = {'WPFeedback', 'WPFeedbackCapture', 'WPFeedbackPanel',   # 反�
                   'WPSettingsCapability', 'WPFeedbackMine', 'WPSettingsFeedback',   # 批次 F1 后两个：反馈「我的反馈」页签 + 设置页「反馈」处理卡片（纯函数有 node 单测）
                   'WPSettingsFederation',   # 设置页联邦更新卡片（纯函数有 node 单测）
                   'WPFleet',   # 机群页纯函数（fleet.js，tests/js/fleet.test.mjs 单测）
-                  'WPSettingsNodes'}   # 设置页执行点卡片（纯函数有 node 单测）
+                  'WPSettingsNodes', 'WPSettingsPair'}   # 设置页扫码配对卡片   # 设置页执行点卡片（纯函数有 node 单测）
 # 跨模块私有接缝存量白名单（批次 C, C2/C4）: (使用方, 提供方) → 私有名集合。
 # 规则: 跨模块 import 不得出现单下划线前缀（引私有名 / 公有名起私有别名都算）。
 # 本表登记的是「同包内部接缝」——提供方是使用方所在家族的共享底座, 私有助手
