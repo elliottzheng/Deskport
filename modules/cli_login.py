@@ -338,6 +338,7 @@ def login_confirm():
             remove = [t.get('id') for t in config.getAgentTokens()
                       if str(t.get('lead') or '') == str(lead.get('id'))
                       or (str(t.get('name') or '') == name
+                          and bool(str(t.get('lead') or ''))
                           and str(t.get('lead') or '') not in known)]
             revoked = config.replaceAgentTokens(remove, row)
         else:

@@ -23,9 +23,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'appendAgentToken',
                         lambda row: tokens.append(dict(row)) or row)
     def _replace(remove_ids, row):
-        remove = {str(x) for x in remove_ids}
-        revoked = [str(t['id']) for t in tokens if str(t.get('id')) in remove]
-        tokens[:] = [t for t in tokens if str(t.get('id')) not in remove]
+        remove = {str(x) for x in remove_ids if str(x or '')}
+        revoked = [str(t['id']) for t in tokens
+                   if t.get('id') and str(t.get('id')) in remove]
+        tokens[:] = [t for t in tokens
+                     if not (t.get('id') and str(t.get('id')) in remove)]
         tokens.append(dict(row)); return revoked
     monkeypatch.setattr(config, 'replaceAgentTokens', _replace)
     from app import create_app
@@ -224,6 +226,38 @@ def test_rebind_existing_lead(env):
     # 旧 token 已吊销, 只剩审批者+新 token
     assert r2.get_json()['revokedTokenIds']
     assert len([t for t in tokens if t.get('lead') == lead_id]) == 1
+
+
+def test_rebind_keeps_same_name_leadless_token(env):
+    """P1-新-1: 同名但 lead 为空的令牌 (含无主管根令牌) 不得被悬空清理误吊销。"""
+    client, tokens = env
+    from modules.agent_api import tokenHash
+    tokens.append({'id': 'approver1', 'name': 'muse', 'lead': 'ld_root',
+                   'tokenHash': tokenHash('dk_full')})
+    tokens.append({'id': 'leadless', 'name': 'Dot', 'lead': '',
+                   'tokenHash': tokenHash('dk_leadless')})
+    tokens.append({'name': 'Dot', 'lead': 'ld_ghost',
+                   'tokenHash': tokenHash('dk_noid')})   # 无 id 悬空
+    assert _confirm(client, _start_full(client, 'Dot'), 'dk_full').status_code == 200
+    s2 = _start_full(client, 'Dot')
+    r2 = client.post('/api/agent/cli/login/confirm',
+                     json={'code': s2['code'], 'shortCode': s2['shortCode'],
+                           'rebind': True},
+                     headers={'X-Agent-Token': 'dk_full'})
+    assert r2.status_code == 200
+    assert 'leadless' not in r2.get_json()['revokedTokenIds']
+    assert any(t.get('id') == 'leadless' for t in tokens)
+
+
+def test_replace_agent_tokens_empty_id_not_removed(monkeypatch):
+    """config.replaceAgentTokens: 空/None ID 不得误删无 id 令牌。"""
+    store = {'agentTokens': [{'name': 'noid'}, {'id': '', 'name': 'empty'},
+                             {'id': 'x', 'name': 'x'}]}
+    monkeypatch.setattr(config, 'load', lambda: store)
+    monkeypatch.setattr(config, '_save', lambda cfg: None)
+    revoked = config.replaceAgentTokens([None, '', 'x'], {'id': 'new'})
+    assert revoked == ['x']
+    assert [t.get('name') for t in store['agentTokens']] == ['noid', 'empty', None]
 
 
 def test_rebind_guards(env):

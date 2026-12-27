@@ -162,6 +162,11 @@ def _relayWs(agent, action, member, path, payload, node=''):
     """WS 成员: 经反向通道下发指令, 不回连成员 base。"""
     from modules.agent_api import auditAgentAction
     route = _WS_PATHS.get(path)
+    m = re.fullmatch(r'/api/agent/nodes/([^/]+)/exec', path or '')
+    if route is None and m:  # 复合节点 XMU/codexmu: exec.run 带 node 下发成员
+        from urllib.parse import unquote
+        payload = dict(payload or {}, node=unquote(m.group(1)))
+        route = ('exec.run', 'exec', 'write')
     if route is None:
         body = {'error': 'WS 联邦成员暂不支持 %s' % path, 'code': 'ws_unsupported'}
         return jsonify(_memberContext(body, node, member, 502)), 502

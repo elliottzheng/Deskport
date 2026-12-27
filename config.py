@@ -123,12 +123,14 @@ def appendAgentToken(row):
         return row
 def replaceAgentTokens(removeIds, row):
     """锁下原子吊销 removeIds 并追加 row, 返回被吊销 id 列表。"""
-    remove = {str(x) for x in (removeIds or [])}
+    remove = {str(x) for x in (removeIds or []) if str(x or '')}
     with _agentTokensLock:
         cfg = load()
         rows = [t for t in cfg.get('agentTokens') or [] if isinstance(t, dict)]
-        revoked = [str(t.get('id')) for t in rows if str(t.get('id')) in remove]
-        rows = [t for t in rows if str(t.get('id')) not in remove]
+        revoked = [str(t.get('id')) for t in rows
+                   if t.get('id') and str(t.get('id')) in remove]
+        rows = [t for t in rows
+                if not (t.get('id') and str(t.get('id')) in remove)]
         rows.append(dict(row)); cfg['agentTokens'] = rows; _save(cfg)
         return revoked
 
