@@ -93,9 +93,7 @@ def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT):
         return 0
     state_owner.ensureWritable('lead_inbox/%s.jsonl' % leadId)
     if direction == 'down':
-        # down 侧固定 report；notice 例外（返工：主管自己命令待批的用户提示；
-        # 批次 L L1 的主管超时提醒也走 notice——指挥台「等你处理」要把它
-        # 当待办显示）
+        # down 固定 report；notice 例外（用户可见待办提示）
         kind = 'notice' if kind == 'notice' else 'report'
     text = str(text or '')[:maxLen]
     if not isinstance(ref, (str, dict)):
@@ -111,6 +109,8 @@ def append(leadId, direction, kind, text, ref='', maxLen=MAX_TEXT):
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')
         else:
             writeAll(path, (entries + [entry])[-MAX_ENTRIES:])
+    if direction == 'up':
+        from modules import lead_webhook; lead_webhook.dispatch(leadId, entry)
     return seq
 
 def entriesAfter(leadId, after=0, direction='up'):
