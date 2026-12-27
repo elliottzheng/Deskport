@@ -1375,6 +1375,21 @@ POST /api/agent/message
   丢（前面的键优先，单键超限时其后键一并丢）**，不截 JSON 文本。
 - 不做：群聊/公告板、在线状态、已读回执、消息编辑删除。
 
+```
+POST|GET|DELETE /api/agent/leads/webhook   {"url","secret?","kinds?","includeText?"}
+POST /api/agent/leads/webhook/test
+```
+
+- 外部主管 webhook 回调：收件箱新条目主动推送免长轮询。仅全权智能体
+  令牌（kind 空/agent）且绑定主管 active 可管理；受限/联邦/设备/票据 403。
+- 投递 POST `{id,event,leadId,seq,kind,at}`，头
+  `X-Deskport-Signature: t=<unix>,v1=HMAC-SHA256(secret, t+'.'+body)`；
+  接收方须验签且 `|now-t|<=300s` 防重放。`includeText` 缺省 False 只推
+  seq/kind，正文自己拉 inbox；开 True 会把正文散到回调端点，慎用。
+- 仅 https/443 公网主机（防 SSRF，注册与投递都解析校验）；重试 3 次
+  退避 1/5/25s，test 单次绕 kinds。best-effort：队列满/熔断/重启丢
+  在飞投递，以 inbox 游标为准。CLI：`deskport webhook set/get/delete/test`。
+
 ## 系统公告（批次 BD：上线预告 / 完成通知）
 
 上线排空会暂停/打断正在跑的任务——**预告与完成通知是义务，不是人情**。一个端点

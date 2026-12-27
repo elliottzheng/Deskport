@@ -237,6 +237,32 @@ def dispatch(args, base, token, prof, call_fn):
                          + urllib.parse.urlencode(q), token, timeout=(args.wait or 0) + 60))
     if cmd == 'inbox-ack':
         return _out(call_fn(base, '/api/agent/leads/inbox/ack', token, {'seq': args.seq}))
+    if cmd == 'peer-message':
+        body = {'to': args.to, 'text': args.text}
+        if args.ref:
+            body['ref'] = args.ref
+        if args.context:
+            ctx = json_body(args.context, 'peer-message 的 --context')
+            if not isinstance(ctx, dict):
+                sys.exit('--context 必须是 JSON 对象')
+            body['context'] = ctx
+        return _out(call_fn(base, '/api/agent/message', token, body))
+    if cmd == 'webhook':
+        if args.action == 'get':
+            return _out(call_fn(base, '/api/agent/leads/webhook', token))
+        if args.action == 'delete':
+            return _out(call_fn(base, '/api/agent/leads/webhook', token,
+                                method='DELETE'))
+        if args.action == 'test':
+            return _out(call_fn(base, '/api/agent/leads/webhook/test', token, {}))
+        if not args.url:
+            sys.exit('webhook set 需要 url')
+        body = {'url': args.url, 'includeText': args.include_text}
+        if args.secret:
+            body['secret'] = args.secret
+        if args.kinds:
+            body['kinds'] = [k.strip() for k in args.kinds.split(',') if k.strip()]
+        return _out(call_fn(base, '/api/agent/leads/webhook', token, body))
     if cmd == 'wi-show':
         return _out(call_fn(base, '/api/workitems/%s' % args.wid, token))
     if cmd == 'wi-cancel':

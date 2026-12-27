@@ -66,6 +66,11 @@ def test_task_ops(monkeypatch, tmp_path):
     assert c[0][3] == {'requestId': 'r1', 'deny': True}
     c = run(monkeypatch, tmp_path, ['inbox-ack', '42'])
     assert c[0][3] == {'seq': 42}
+    c = run(monkeypatch, tmp_path, ['peer-message', 'Dot-2', 'hi', '--ref', 'r1',
+                                    '--context', '{"host":"xmu"}'])
+    assert c[0][0] == 'POST' and c[0][1].endswith('/api/agent/message')
+    assert c[0][3] == {'to': 'Dot-2', 'text': 'hi', 'ref': 'r1',
+                       'context': {'host': 'xmu'}}
 
 
 def test_wi_feedback_federation_call(monkeypatch, tmp_path):
