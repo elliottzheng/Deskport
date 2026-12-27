@@ -24,7 +24,6 @@ DEFAULTS = {'port': 6789, 'password': '', 'stateDirName': 'web-platform',
             'inboxEnabled': False, 'brandName': 'Deskport',
             'modelProbeTimeoutSec': MODEL_PROBE_TIMEOUT_SEC}
 
-
 def getRemotes():
     """联邦远端列表；策略缺省 terminal=true, apps=[], files=false。"""
     raw = load().get('remotes')
@@ -54,13 +53,11 @@ def getRemotes():
                     'publicKey': str(item.get('publicKey') or '')})
     return out
 
-
 def getFederationToken():
     r"""联邦模式: 持有此 token 的调用方 (其他 Deskport) 免登录访问本机 API。"""
     return str(load().get('federationToken') or '')
 _cache = {'mtime': None, 'data': None}
 _cacheLock = threading.Lock()
-
 
 def load():
     """读取配置; 缺失/损坏回退默认值。按 mtime 缓存, 改 config.json 仍即时生效。"""
@@ -85,7 +82,6 @@ def load():
         pass
     return dict(DEFAULTS)
 
-
 def getPort():
     try:
         port = int(load().get('port'))
@@ -93,10 +89,8 @@ def getPort():
         return DEFAULTS['port']
     return port if 1 <= port <= 65535 else DEFAULTS['port']
 
-
 def getPassword():
     return load().get('password') or ''
-
 
 def _save(cfg):
     """原子写回 config.json 并失效缓存（mtime 精度不够时也能即时生效）。"""
@@ -119,10 +113,17 @@ def getAgentTokens():
     return [t for t in load().get('agentTokens') or [] if isinstance(t, dict)]
 
 
+_agentTokensLock = threading.RLock()
 def setAgentTokens(tokens):
-    cfg = load()
-    cfg['agentTokens'] = list(tokens)
-    _save(cfg)
+    with _agentTokensLock:
+        cfg = load(); cfg['agentTokens'] = list(tokens); _save(cfg)
+def appendAgentToken(row):
+    """原子追加 agentToken (读-改-写同锁, 防并发签发互相覆盖)。"""
+    with _agentTokensLock:
+        cfg = load()
+        rows = [t for t in cfg.get('agentTokens') or [] if isinstance(t, dict)]
+        rows.append(dict(row)); cfg['agentTokens'] = rows; _save(cfg)
+        return row
 
 
 def getBrandName():

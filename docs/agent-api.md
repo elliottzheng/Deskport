@@ -316,18 +316,19 @@ CLI 轮询换令牌。一次性码 5 分钟过期、用后即焚；`code` 是秘
 ```text
 POST /api/agent/cli/login/start     （无需令牌, 免 Cookie）
 {"name": "cli-agent"}               ← 可选, 缺省 cli-agent, 截断 40 字符
-→ 200 {"code": "<一次性码>", "shortCode": "1234",
+→ 200 {"code": "<一次性码>", "pollSecret": "<轮询秘密>", "shortCode": "1234",
        "loginPath": "/cli/login?code=<一次性码>", "expiresInSec": 300}
 → 429 {"error": "待确认登录过多, 稍后再试"}   ← 待确认 ≥20 个时
 
-POST /api/agent/cli/login/confirm   （主人网页会话 Cookie 或已接入全权 CLI token 审批另一个 CLI; 非全权拒绝, 自批拒绝, 新 token scope 不超过审批者, 审计记 approver; CLI: deskport login-approve <code>）
-{"code": "<一次性码>"}              ← 也接受表单字段 code（确认页表单）
-→ 200 HTML「已确认」; 同时建 external 主管 + 签发绑定该主管的全权令牌
-→ 401 {"error": "请先登录"}          ← 无网页会话
+POST /api/agent/cli/login/confirm   （主人网页会话 Cookie 或已接入的根全权 CLI token 审批另一个 CLI; federation/device/票据主体拒绝, 非全权 403, 自批含同 lead 拒绝, 短码必须一致, 新 token 显式继承审批者 scopes/capabilities/onBehalfOf 且 canApproveCliLogin=false 阻断传递繁殖, 每 token 每小时审批配额 10, 审计记 approverId/lead/issuedTokenId/scopes; CLI: deskport login-approve <code> <shortCode>）
+{"code": "<一次性码>", "shortCode": "1234"}  ← 也接受表单字段（确认页表单含 CSRF）
+→ 200 JSON {"ok": true, "status": "confirmed", ...}（JSON 请求）/ HTML「已确认」（表单）; 同时建 external 主管 + 签发绑定该主管的令牌（明文只存内存不落盘）
+→ 401 {"error": "请先登录或用全权 CLI token 审批"}  ← 无网页会话且无 token
+→ 403 短码不一致/自批/主体或 scope 不合格
 → 404 {"error": "链接无效、已过期或已确认"}
 
-POST /api/agent/cli/login/poll      （无需令牌, 免 Cookie）
-{"code": "<一次性码>"}
+POST /api/agent/cli/login/poll      （无需令牌, 免 Cookie; 必须带 start 返回的 pollSecret, 仅凭 code 不能领 token）
+{"code": "<一次性码>", "pollSecret": "<轮询秘密>"}
 → 200 {"status": "pending"}         ← 主人还没确认, 继续轮询
 → 200 {"status": "confirmed", "token": "dk_...", "lead": "<主管 id>",
        "name": "cli-agent", "instanceId": "<实例 id>",
