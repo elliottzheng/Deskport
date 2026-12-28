@@ -112,7 +112,12 @@ def agentInboxWait():
     limit = limit or DEFAULT_LIMIT
     deadline = time.monotonic() + timeoutSec if timeoutSec else None
     entries, lastSeq = leads_inbox.entriesAfter(lead['id'], since, 'up')
-    if not entries and since <= lastSeq and deadline is not None \
+    retained0 = readAll(lead['id'])
+    oldest0 = min((int(e.get('seq') or 0) for e in retained0), default=0)
+    gap0 = bool(oldest0 and since + 1 < oldest0)
+    # gap 且窗口内无 up 事件（全 dir=down）: 立即回 gap 信号让消费方
+    # 对账，不白等满 timeout、cursor 推进到 lastSeq 防循环空等。
+    if not entries and not gap0 and since <= lastSeq and deadline is not None \
             and time.monotonic() < deadline:
         from modules.task_wait import releaseLongWait, tryAcquireLongWait
         if not tryAcquireLongWait():    # 长等并发满（Neon P1-2）
@@ -133,12 +138,12 @@ def agentInboxWait():
     gap = bool(oldestSeq and since + 1 < oldestSeq)
     cursorReset = since > lastSeq
     cursor = max((int(e.get('seq') or 0) for e in entries),
-                 default=lastSeq if cursorReset else since)
+                 default=lastSeq if (cursorReset or gap) else since)
     return jsonify({'events': evts, 'cursor': cursor, 'lastSeq': lastSeq,
                     'oldestSeq': oldestSeq, 'gap': gap, 'hasMore': hasMore,
                     'cursorReset': cursorReset,
                     'timedOut': not evts and bool(timeoutSec)
-                    and not cursorReset,
+                    and not cursorReset and not gap,
                     'lead': {'id': lead.get('id') or '',
                              'name': lead.get('name') or ''},
                     'note': leads_inbox.QUOTE_NOTE})

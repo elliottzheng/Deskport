@@ -96,14 +96,13 @@ def _save(data):
             except OSError:
                 pass
 
-
 # 嵌入式翻译前缀：地址本身 is_global，但内嵌 IPv4 可指向内网/链路本地
 # （实测 64:ff9b::a9fe:a9fe = NAT64 嵌 169.254.169.254 被放行）。
 _EMBED_NETS = tuple(ipaddress.ip_network(n) for n in (
     '64:ff9b::/96', '64:ff9b:1::/48',   # NAT64 well-known / local-use
     '2001::/32',                        # Teredo
-    '2002::/16'))                       # 6to4
-
+    '2002::/16',                        # 6to4
+    '::ffff:0:0:0/96', '::/96'))          # SIIT / IPv4-compatible
 
 def _ipBlocked(ip):
     if getattr(ip, 'ipv4_mapped', None) is not None:
@@ -111,7 +110,6 @@ def _ipBlocked(ip):
     if ip.is_multicast or not ip.is_global:
         return True
     return any(ip in net for net in _EMBED_NETS)
-
 
 def validateUrl(url):
     """返回 (parsed, error)。仅 https 公网主机。"""
@@ -141,7 +139,6 @@ def validateUrl(url):
         pass
     return p, ''
 
-
 def _resolvePublic(host):
     """解析并要求全部结果公网；返回 IP 列表或抛 ValueError。"""
     infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
@@ -157,7 +154,6 @@ def _resolvePublic(host):
     if not ips:
         raise ValueError('DNS 无结果')
     return ips
-
 
 def sign(secret, body, ts=None):
     ts = int(ts if ts is not None else time.time())
@@ -282,8 +278,12 @@ def dispatch(leadId, entry):
             events.log('lead.webhook.drop', str(leadId), 'fail',
                        'seq=%s queue-full' % entry.get('seq'))
             return
-        _ensureWorkers()
-        _QUEUE.put_nowait((leadId, dict(entry)))
+        try:
+            _ensureWorkers()
+            _QUEUE.put_nowait((leadId, dict(entry)))
+        except Exception:
+            _PENDING.release()   # 入队失败必须还信号量，否则永久泄漏
+            raise
     except Exception as e:
         log.warning('webhook dispatch failed: %s', e)
 

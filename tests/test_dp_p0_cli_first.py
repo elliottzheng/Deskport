@@ -144,3 +144,71 @@ def test_webhook_workers_daemon():
     lead_webhook._ensureWorkers()
     assert lead_webhook._WORKERS
     assert all(t.daemon for t in lead_webhook._WORKERS)
+
+
+def test_wait_gap_all_down_no_long_wait(env):
+    for _ in range(leads_inbox.MAX_ENTRIES + 10):
+        leads_inbox.append(env['lead']['id'], 'down', 'notice', 'x')
+    started = time.time()
+    body = _get(env, '/api/agent/leads/inbox/wait?since=1&timeout=30').get_json()
+    assert time.time() - started < 5
+    assert body['gap'] is True and body['events'] == []
+    assert body['cursor'] == body['lastSeq'] and body['timedOut'] is False
+
+
+def test_dispatch_semaphore_released_on_enqueue_error(env, monkeypatch):
+    leadId = env['lead']['id']
+    with lead_webhook._LOCK:
+        data = lead_webhook._load()
+        data[leadId] = {'url': 'https://example.com/hook', 'secret': 's' * 20,
+                        'kinds': [], 'includeText': False}
+        lead_webhook._save(data)
+    monkeypatch.setattr(lead_webhook, '_ensureWorkers',
+                        lambda: (_ for _ in ()).throw(RuntimeError('boom')))
+    before = lead_webhook._PENDING._value
+    lead_webhook.dispatch(leadId, {'seq': 1, 'kind': 'peer'})
+    assert lead_webhook._PENDING._value == before
+
+
+def test_webhook_queue_full_audited(env, monkeypatch):
+    logged = []
+    monkeypatch.setattr(eventsMod, 'log', lambda *a, **k: logged.append(a))
+    leadId = env['lead']['id']
+    with lead_webhook._LOCK:
+        data = lead_webhook._load()
+        data[leadId] = {'url': 'https://example.com/hook', 'secret': 's' * 20,
+                        'kinds': [], 'includeText': False}
+        lead_webhook._save(data)
+    monkeypatch.setattr(lead_webhook._PENDING, 'acquire', lambda **k: False)
+    lead_webhook.dispatch(leadId, {'seq': 7, 'kind': 'peer'})
+    assert any(a[0] == 'lead.webhook.drop' and 'queue-full' in str(a)
+               for a in logged)
+
+
+def test_resolve_public_embedded_ipv6(monkeypatch):
+    import socket as socketMod
+    for ip in ('2001:0:7f00:1::1', '64:ff9b::a9fe:a9fe',
+               '::ffff:0:7f00:1', '::7f00:1'):
+        monkeypatch.setattr(socketMod, 'getaddrinfo',
+                            lambda *a, _ip=ip, **k: [(None, None, None, None, (_ip, 443))])
+        with pytest.raises(ValueError):
+            lead_webhook._resolvePublic('example.com')
+
+
+def test_cli_inbox_wait_limit_gap_streams(monkeypatch, capsys):
+    import argparse, importlib.util, os, sys
+    sdk = os.path.join(os.path.dirname(__file__), '..', 'sdk')
+    sys.path.insert(0, os.path.abspath(sdk))
+    spec = importlib.util.spec_from_file_location(
+        'dp_cli_p0', os.path.join(sdk, 'deskport_cli.py'))
+    cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
+    seen = {}
+    def fake_call(base, path, token, timeout=None):
+        seen['path'] = path
+        return {'gap': True, 'oldestSeq': 99, 'events': [], 'cursor': 120}
+    monkeypatch.setattr(cli, 'call', fake_call)
+    args = argparse.Namespace(cmd='inbox-wait', since=1, timeout=0, limit=7, json=True)
+    cli._job_cmd(args, 'http://x', 'tok')
+    out, err = capsys.readouterr()
+    assert 'limit=7' in seen['path'] and '警告' in err and '警告' not in out
+    assert json.loads(out).get('gap', json.loads(out).get('data',{}).get('gap')) is True
