@@ -198,7 +198,7 @@ def test_announce_requires_full_scope(env):
     limited = newToken(env, '仅派活', scopes=['share'])
     resp = announce(env, {'text': 'x'}, token=limited)
     assert resp.status_code == 403
-    assert resp.get_json()['need'] == 'full'
+    assert resp.get_json()['need'] == 'announce'  # 全权或公告专用 scope
     assert env.fresh.post('/api/agent/announce',
                           data=json.dumps({'text': 'x'}),
                           content_type='application/json').status_code == 401
@@ -296,3 +296,31 @@ def test_settings_inbox_read_endpoint(env):
     tok = newToken(env, 'T1')
     assert env.fresh.get('/api/settings/leads/%s/inbox' % L,
                          headers={'X-Agent-Token': tok}).status_code == 401
+
+
+def test_announce_dedicated_token_only_announce(env):
+    """公告专用令牌（config announceToken）：只放行 announce，其余面 403。
+
+    实测教训：prod federationToken 为空，deploy 预告一直被跳过——专用令牌
+    不依赖联邦令牌、也不是全权，泄漏影响面只有发公告（频控仍在）。
+    """
+    login(env)
+    newLead(env, '甲')
+    cfg = json.loads((env.tmp / 'config.json').read_text(encoding='utf-8'))
+    cfg['announceToken'] = 'ann-test'
+    (env.tmp / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
+    configMod._cache.update(mtime=None, data=None)
+    resp = announce(env, {'text': '预告', 'level': 'warn'},
+                    token='ann-test')
+    assert resp.status_code == 200 and resp.get_json()['count'] == 1
+    # 三种带令牌的头都要拦（Neon P0: X-Deskport-Token 曾绕过守卫清单）
+    for hdr in [{'X-Agent-Token': 'ann-test'},
+                {'Authorization': 'Bearer ann-test'},
+                {'X-Deskport-Token': 'ann-test'}]:
+        for method, path in [('GET', '/api/agent/hosts'),
+                             ('GET', '/api/settings/projects'),
+                             ('GET', '/api/capability/me'),
+                             ('POST', '/api/feedback'),
+                             ('GET', '/api/agent/announce')]:
+            r = env.fresh.open(path, method=method, headers=hdr)
+            assert r.status_code == 403, (hdr, method, path, r.status_code)

@@ -265,6 +265,11 @@ def dispatch(args, base, token, prof, call_fn):
         return _out(envelope.download_attachment(
             base, token, args.seq, args.idx, args.out,
             getattr(args, 'expect_sha256', '')))
+    if cmd == 'announce':
+        body = {'text': args.text, 'level': args.level}
+        if args.ttl_sec is not None:
+            body['ttlSec'] = args.ttl_sec
+        return _out(call_fn(base, '/api/agent/announce', token, body))
     if cmd == 'webhook':
         if args.action == 'get':
             return _out(call_fn(base, '/api/agent/leads/webhook', token))

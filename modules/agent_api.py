@@ -66,12 +66,12 @@ MAX_SCRIPT_ARG_BYTES = 4096
 
 blueprint = Blueprint('agent', __name__)
 
-# ---------------------------------------------------------------- 令牌
-
+# 令牌 scope
 SCOPE_FULL = 'full'
 SCOPE_UPLOAD = 'upload'
 SCOPE_SHARE = 'share'   # 手机「转发文件交给执行方」：投暂存区 + 建任务/追消息
 SCOPE_UPLOAD_REMOTE = 'upload_remote'   # 往远端执行点投附件（share 的第三层）
+SCOPE_ANNOUNCE = 'announce'   # 公告专用令牌: 只发系统公告, 非全权
 
 def tokenHash(token):
     return hashlib.sha256(token.encode('utf-8')).hexdigest()
@@ -89,7 +89,6 @@ def onBehalfOfKwargs(agent):
     who = str((agent or {}).get('onBehalfOf') or '').strip()
     return {'on_behalf_of': who} if who else {}
 
-
 def scopeDenied(agent, scope):
     """scope 不满足时返回 403 应答；满足返回 None。
 
@@ -101,7 +100,6 @@ def scopeDenied(agent, scope):
                'need=%s' % scope, request.remote_addr)
     return jsonify({'error': '令牌无此权限', 'need': scope}), 403
 
-
 def _tokenFromRequest():
     token = (request.headers.get('X-Agent-Token') or '').strip()
     if not token:
@@ -112,7 +110,6 @@ def _tokenFromRequest():
         # 联邦令牌通道（批次 FD）：中枢转发/直连都带这个头
         token = (request.headers.get('X-Deskport-Token') or '').strip()
     return token
-
 
 def federationTokenName():
     """联邦来源名（审计留痕用）: X-Deskport-From（中枢自报身份, 百分号
@@ -147,6 +144,10 @@ def agentFromRequest():
     # scopes=['full'], 审计记「联邦:<来源>」。federationToken 明文存
     # config（setFederationToken 热改即时生效）, 只能常量比较; 留空
     # （关闭联邦）时恒不命中。
+    annToken = config.getAnnounceToken()
+    if annToken and hmac.compare_digest(token, annToken):
+        return {'id': 'announce', 'name': '公告专用令牌', 'kind': 'announce',
+                'scopes': [SCOPE_ANNOUNCE]}
     fedToken = config.getFederationToken()
     if fedToken and hmac.compare_digest(token, fedToken):
         return {'id': 'federation', 'name': federationTokenName(),
@@ -185,8 +186,7 @@ def requireAgentScope(scope=SCOPE_FULL):
         return None, denied
     return agent, None
 
-# ---------------------------------------------------------------- 主机解析
-
+# 主机解析
 def resolveHost(nameOrId):
     entry = hosts.findHost(nameOrId)
     if entry is not None:

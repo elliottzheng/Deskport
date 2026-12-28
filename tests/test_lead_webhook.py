@@ -75,6 +75,11 @@ def test_deliver_kind_filter_and_4xx_no_retry(env):
         'ld_1', {'seq': 2, 'kind': 'peer'}, hook=hook,
         _post=lambda *a: calls.append(1) or 404, _sleep=lambda s: None)
     assert not ok and len(calls) == 1
+    # announce 系统公告不受 kinds 过滤（部署预告必须到达外部主管）
+    ok, _d = lead_webhook.deliver(
+        'ld_1', {'seq': 3, 'kind': 'announce'}, hook=hook,
+        _post=lambda *a: 200, _sleep=lambda s: None)
+    assert ok
 
 
 def test_validate_url_neon_edges():

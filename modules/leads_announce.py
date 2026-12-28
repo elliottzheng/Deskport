@@ -136,10 +136,9 @@ def agentAnnounce():
     每分钟 RATE_PER_MIN 条（网页会话通道按固定键计数）。审计 lead.announce。
     """
     agent = agent_api.agentFromRequest()
-    if agent is not None:
-        denied = agent_api.scopeDenied(agent, agent_api.SCOPE_FULL)
-        if denied is not None:
-            return denied
+    if agent is not None and not (agent_api.agentHasScope(agent, agent_api.SCOPE_FULL)
+                                  or agent_api.agentHasScope(agent, agent_api.SCOPE_ANNOUNCE)):
+        return agent_api.scopeDenied(agent, agent_api.SCOPE_ANNOUNCE)
     body, err = _parseBody()
     if err:
         return err

@@ -208,7 +208,8 @@ def deliver(leadId, entry, hook=None, _post=None, _sleep=time.sleep,
                        'lead inactive')
             return False, 'lead inactive'
     kinds = hook.get('kinds') or []
-    if not test and kinds and entry.get('kind') not in kinds:
+    # announce 是系统公告（部署预告）: 不受 kinds 过滤, 外部主管必须收到
+    if not test and entry.get('kind') != 'announce' and kinds and entry.get('kind') not in kinds:
         return False, 'kind filtered'
     # test 事件 seq 恒 0：event_id 必须每次唯一，否则按 event_id 去重的
     # 消费方会把第二次 test 当重复丢掉（实测碰撞）。

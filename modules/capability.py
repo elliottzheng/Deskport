@@ -61,6 +61,7 @@ SCOPE_CAPABILITIES = {
     'upload': [{'action': 'upload', 'resource': 'node:local'}],
     'share': [{'action': 'share', 'resource': 'node:local'}],
     'upload_remote': [{'action': 'upload', 'resource': 'node:*'}],
+    'announce': [{'action': 'announce', 'resource': 'node:local'}],
 }
 
 # scope 门 → 能力查询：每个老 scope 门问一句具体的能力（full 问"是否全开"，
@@ -70,6 +71,7 @@ SCOPE_QUERIES = {
     'upload': ('upload', 'node:local'),
     'share': ('share', 'node:local'),
     'upload_remote': ('upload', 'node:*'),
+    'announce': ('announce', 'node:local'),
 }
 
 
