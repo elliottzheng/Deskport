@@ -56,6 +56,9 @@ def getRemotes():
 def getFederationToken():
     r"""联邦模式: 持有此 token 的调用方 (其他 Deskport) 免登录访问本机 API。"""
     return str(load().get('federationToken') or '')
+def getAnnounceToken():
+    """公告专用令牌: 只放行 POST /api/agent/announce (部署预告), 非全权。"""
+    return str(load().get('announceToken') or '')
 _cache = {'mtime': None, 'data': None}
 _cacheLock = threading.Lock()
 
@@ -175,10 +178,8 @@ def getDirNotes():
     notes = load().get('dirNotes')
     return notes if isinstance(notes, dict) else {}
 
-
 def getAiCommand():
     return str(load().get('aiCommand') or '').strip()
-
 
 def getDecisionApiKey():
     return str(load().get('decisionApiKey') or '').strip()

@@ -22,7 +22,7 @@ param(
     # 给所有 active 主管——漏发 = 上线流程不合规，见 .drive/上线手册.md。
     [int]$AnnounceLeadMin = 1,        # 预告首句「约 N 分钟后开始」的 N（手册缺省 1）
     [int]$AnnounceDurationMin = 6,    # 预告首句「全程 2-M 分钟」的 M（手册缺省 6）
-    [string]$AnnounceToken = '',      # 公告令牌；缺省读 prod config 的 federationToken
+    [string]$AnnounceToken = '',      # 公告令牌；缺省读 prod config 的 announceToken（专用）
     [string]$AnnounceSummary = ''     # 完成通告末句「本次更新：…」；为空则省略末句
 )
 
@@ -42,9 +42,13 @@ if (Test-Path $cfgPath) {
 $webPort = if ($cfg -and $cfg.port) { [int]$cfg.port } else { 6789 }
 $localPort = if ($cfg -and $cfg.sessiondUrl) { ([uri]$cfg.sessiondUrl).Port } else { 6791 }
 $sshPort = if ($cfg -and $cfg.sshSessiondUrl) { ([uri]$cfg.sshSessiondUrl).Port } else { 6792 }
-# 公告令牌（批次 BD）：优先 -AnnounceToken 参数，其次 prod config 的 federationToken
-# （联邦令牌视作全权 scope，announce 端点放行）；两者都没有则跳过公告（只警告）。
+# 公告令牌：优先 -AnnounceToken，其次 prod config 的 announceToken（公告专用
+# 令牌，只放行 announce 端点）；再回退 federationToken（全权，旧口径）。
+# 实测教训：federationToken 常为空（WS 联邦不用它），只靠它预告必被跳过。
 $announceToken = $AnnounceToken
+if (-not $announceToken -and $cfg -and $cfg.announceToken) {
+    $announceToken = [string]$cfg.announceToken
+}
 if (-not $announceToken -and $cfg -and $cfg.federationToken) {
     $announceToken = [string]$cfg.federationToken
 }
@@ -195,7 +199,7 @@ function Send-Announce([string]$level, [string]$text) {
     # 服务端给所有 active 主管落箱并唤醒托管主管；停用/暂停的不发。web 不在跑或
     # 没配令牌都不阻塞部署（与 drain 调用失败同档：公告要发，但不能卡死上线）。
     if (-not $announceToken) {
-        Say '未配置公告令牌（-AnnounceToken 或 prod config federationToken），跳过公告'
+        Say '未配置公告令牌（-AnnounceToken 或 prod config announceToken），跳过公告'
         return $false
     }
     try {

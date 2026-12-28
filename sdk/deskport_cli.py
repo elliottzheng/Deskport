@@ -33,14 +33,12 @@ _out, _summary = _commands._out, _commands._summary
 DEFAULT_DENY = r'git\s+push|--force|\bdeploy\b|production|生产环境'
 
 CONFIG = os.path.expanduser('~/.deskport/config.json')
-
 def load_config():
     try:
         with open(CONFIG, encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
         return {'default': '', 'profiles': {}}
-
 def save_config(cfg):
     os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
     tmp = CONFIG + '.tmp'
@@ -48,7 +46,6 @@ def save_config(cfg):
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.chmod(tmp, 0o600)
     os.replace(tmp, CONFIG)
-
 def call(base, path, token='', body=None, timeout=30, method=None, timeout_exit=None):
     req = urllib.request.Request( base.rstrip('/') + path,
         data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type': 'application/json',
@@ -263,6 +260,9 @@ def _main(argv):
     p = _sub('inbox-attachment', help='下载收件箱附件')
     p.add_argument('seq', type=int); p.add_argument('idx', type=int); p.add_argument('--out', required=True)
     p.add_argument('--expect-sha256', default='', help='期望 sha256, 不符不落盘')
+    p = _sub('announce', help='系统公告广播给所有 active 主管 (上线预告/完成通知)')
+    p.add_argument('text'); p.add_argument('--level', choices=['info', 'warn'], default='info')
+    p.add_argument('--ttl-sec', type=int)
     p = _sub('webhook', help='外部主管 webhook 回调 set/get/delete/test')
     p.add_argument('action', choices=['set', 'get', 'delete', 'test'])
     p.add_argument('url', nargs='?'); p.add_argument('--secret', default='')

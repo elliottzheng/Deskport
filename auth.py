@@ -52,16 +52,13 @@ loginAttemptsLock = threading.Lock()
 # X-Deskport-From 进 g.agentTokenName 审计 (联邦:ws:<actor>)。
 INTERNAL_FEDERATION_HEADER = 'X-Deskport-Internal-Federation'
 _INTERNAL_FEDERATION_SECRET = secrets.token_hex(32)
-
 def internalFederationHeaders(actor):
     """进程内 dispatch 专用头: 内部密钥 + actor 来源 (审计留痕)。"""
     who = str(actor or 'hub').strip()[:120] or 'hub'
     return {INTERNAL_FEDERATION_HEADER: _INTERNAL_FEDERATION_SECRET,
             'X-Deskport-From': quote('ws:' + who, safe='')}
-
 def isAuthenticated():
     return bool(session.get('authenticated'))
-
 def isRateLimited(client_ip):
     now = time.time()
     with loginAttemptsLock:
@@ -269,6 +266,12 @@ def register(app):
         if isAuthenticated():
             return None
         path = request.path
+        # 公告专用令牌最小权限: 只放行 POST /api/agent/announce, 其余 403
+        if config.getAnnounceToken() and (request.headers.get('X-Agent-Token') or request.headers.get('Authorization')):
+            from modules import agent_api as _annModule
+            _a = _annModule.agentFromRequest()
+            if _a and _a.get('kind') == 'announce' and not (request.method == 'POST' and path == '/api/agent/announce'):
+                return jsonify({'error': '公告专用令牌只允许发系统公告'}), 403
         if any(path == p or path.startswith(p + '/') or path.startswith(p + '?')
                for p in EXEMPT_PREFIXES):
             return None

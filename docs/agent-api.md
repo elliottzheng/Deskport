@@ -1519,8 +1519,12 @@ POST /api/agent/announce
        "sent": [{"leadId", "name", "seq"}...]}
 ```
 
-- **双通道**（照 leads human 条目先例）：智能体令牌（**全权 scope**，部署脚本与
-  主控用）+ 网页会话（用户用）。非全权令牌 403 `{"error","need"}`；未认证 401。
+- **通道**：智能体令牌（**全权 scope**，主控用；或 **announce scope 公告专用
+  令牌**，prod config `announceToken`，部署脚本用——只放行本端点，其余面
+  authGuard 一律 403）+ 网页会话（用户用）。其它令牌 403 `{"error","need"}`；
+  未认证 401。CLI：`deskport announce "<文本>" [--level warn] [--ttl-sec N]`。
+- webhook：`announce` 不受注册 `kinds` 过滤，外部主管必达（预告不能被
+  kinds=['peer'] 之类订阅挡掉）。
 - 广播范围：所有 `status='active'` 的主管各落一条 `dir='up', kind='announce'`
   条目（`ref.level`，给了 `ttlSec` 一并记）；**停用/暂停的不发**（排空对她们
   无影响）。
@@ -1540,7 +1544,8 @@ POST /api/agent/announce
 `-AnnounceLeadMin`/`-AnnounceDurationMin` 参数化，缺省 1/6，只换首句两个数字），冒烟
 通过**后**发 `info` 完成通告（「系统更新已完成。更新期间暂停的任务已自动接回；网页如遇
 断连，刷新即可。本次更新：{summary}」，`-AnnounceSummary` 传本次更新摘要，为空省略
-末句）。令牌取 `-AnnounceToken` 参数或 prod config 的 `federationToken`；**漏发 = 上线
+末句）。令牌取 `-AnnounceToken` 参数或 prod config 的 `announceToken`（专用令牌；
+`federationToken` 仅旧回退——它常为空、只靠它预告必被跳过，2026-12-28 实测）；**漏发 = 上线
 流程不合规**（见上线手册）。
 
 设置页展示（管理面同鉴权档，只认网页会话；令牌打这些管理接口一律 401）：
