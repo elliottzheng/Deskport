@@ -267,7 +267,7 @@ def register(app):
             return None
         path = request.path
         # 公告专用令牌最小权限: 只放行 POST /api/agent/announce, 其余 403
-        if config.getAnnounceToken() and (request.headers.get('X-Agent-Token') or request.headers.get('Authorization')):
+        if config.getAnnounceToken():  # 不枚举请求头: X-Deskport-Token 同样能带令牌 (Neon P0)
             from modules import agent_api as _annModule
             _a = _annModule.agentFromRequest()
             if _a and _a.get('kind') == 'announce' and not (request.method == 'POST' and path == '/api/agent/announce'):

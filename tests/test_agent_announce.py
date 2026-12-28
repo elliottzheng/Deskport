@@ -313,12 +313,14 @@ def test_announce_dedicated_token_only_announce(env):
     resp = announce(env, {'text': '预告', 'level': 'warn'},
                     token='ann-test')
     assert resp.status_code == 200 and resp.get_json()['count'] == 1
-    hdr = {'X-Agent-Token': 'ann-test'}
-    # 弱守卫面与全权面一律 403（authGuard 最小权限拦截）
-    for method, path in [('GET', '/api/agent/hosts'),
-                         ('GET', '/api/settings/projects'),
-                         ('GET', '/api/capability/me'),
-                         ('POST', '/api/feedback'),
-                         ('GET', '/api/agent/announce')]:
-        r = env.fresh.open(path, method=method, headers=hdr)
-        assert r.status_code == 403, (method, path, r.status_code)
+    # 三种带令牌的头都要拦（Neon P0: X-Deskport-Token 曾绕过守卫清单）
+    for hdr in [{'X-Agent-Token': 'ann-test'},
+                {'Authorization': 'Bearer ann-test'},
+                {'X-Deskport-Token': 'ann-test'}]:
+        for method, path in [('GET', '/api/agent/hosts'),
+                             ('GET', '/api/settings/projects'),
+                             ('GET', '/api/capability/me'),
+                             ('POST', '/api/feedback'),
+                             ('GET', '/api/agent/announce')]:
+            r = env.fresh.open(path, method=method, headers=hdr)
+            assert r.status_code == 403, (hdr, method, path, r.status_code)

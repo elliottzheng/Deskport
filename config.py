@@ -58,7 +58,7 @@ def getFederationToken():
     return str(load().get('federationToken') or '')
 def getAnnounceToken():
     """公告专用令牌: 只放行 POST /api/agent/announce (部署预告), 非全权。"""
-    return str(load().get('announceToken') or '')
+    return str(load().get('announceToken') or '').strip()
 _cache = {'mtime': None, 'data': None}
 _cacheLock = threading.Lock()
 
