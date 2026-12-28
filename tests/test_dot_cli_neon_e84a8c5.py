@@ -225,7 +225,8 @@ def test_queue_wait_counts_toward_timeout(env, monkeypatch):
 def test_long_wait_busy_503(env, monkeypatch):
     monkeypatch.setattr(task_wait, 'LONG_WAIT_SEMAPHORE',
                         threading.BoundedSemaphore(0))
-    resp = _get(env, '/api/agent/leads/inbox/wait?since=999&timeout=5',
+    # since=0 且无事件才真长等（since>lastSeq 现走 cursorReset 立即回）
+    resp = _get(env, '/api/agent/leads/inbox/wait?since=0&timeout=5',
                 env['tokA'])
     assert resp.status_code == 503
     assert resp.get_json()['code'] == 'long_wait_busy'

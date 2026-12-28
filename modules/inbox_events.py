@@ -9,22 +9,32 @@ webhook payload 同步带同一 event_id（modules/lead_webhook），两条通�
 对同一条目给出同一个 id，混合消费不重复处理。
 
 参数：since=<seq> 游标（缺省 0；after 为同义旧名）、timeout=<秒> 长等
-（1–600，缺省 30；wait 为同义旧名；0 = 立即返回）。到期无新事件不是
+（0–600，缺省 30，超限钳到 600；wait 为同义旧名；0 = 立即返回）、
+limit=<条数>（1–500，缺省 100）。CLI-First 严格契约（2026-12-28 P0
+小批实测修复）：非数字/负数一律 400 code=invalid_argument，不再静默
+当 0 全量重放（旧 /inbox?wait= 宽容语义不变）。到期无新事件不是
 错误：200 + events=[] + timedOut=true，游标原样返回，拿 cursor 继续等。
 响应：{events:[{event_id,eventId,seq,kind,at,text,ref,attachments?,
-resolved}], cursor, lastSeq, timedOut, lead, note}。cursor = 本批最大
-seq（无事件时为 since），下次 since=cursor 即不重不漏。正文不可信，
-响应带引用红线（与 inbox 读接口一致）。
+resolved}], cursor, lastSeq, oldestSeq, gap, hasMore, cursorReset,
+timedOut, lead, note}。cursor = 本批最大 seq（无事件时为 since），
+下次 since=cursor 即不重不漏；hasMore=true 表示还有下一批，拿 cursor
+继续拉。gap=true 表示 since 已落在 500 条保留窗口之前、中间条目可能
+已被截头丢失（oldestSeq 为窗口最老 seq），消费方须显式对账，不能当
+完整流。since>lastSeq（游标来自未来/错箱）不再永久卡死：cursorReset=
+true 且 cursor 回落 lastSeq。正文不可信，响应带引用红线。
 """
 import time
 
 from flask import Blueprint, g, jsonify, request
 
 from modules import agent_api, events, leads_inbox, leads_store
+from modules.lead_inbox_store import readAll
 
 blueprint = Blueprint('inbox_events', __name__)
 POLL_SEC = 0.5
 DEFAULT_TIMEOUT_SEC = 30
+MAX_TIMEOUT_SEC = 600
+DEFAULT_LIMIT, MAX_LIMIT = 100, 500
 
 
 def eventIdOf(leadId, entry):
@@ -67,14 +77,19 @@ def _boundLead():
 
 
 def _intArg(*names):
+    """严格解析：返回 (value|None, error|None)。给了就必须是整数。"""
     for name in names:
         raw = request.args.get(name)
         if raw not in (None, ''):
             try:
-                return int(raw)
+                return int(raw), None
             except ValueError:
-                return 0
-    return 0
+                return None, '%s 须为整数' % name
+    return None, None
+
+
+def _bad(msg):
+    return jsonify({'error': msg, 'code': 'invalid_argument'}), 400
 
 
 @blueprint.route('/api/agent/leads/inbox/wait')
@@ -82,18 +97,22 @@ def agentInboxWait():
     lead, err = _boundLead()
     if err:
         return err
-    since = max(_intArg('since', 'after'), 0)
-    rawTimeout = request.args.get('timeout')
-    if rawTimeout in (None, ''):
-        rawTimeout = request.args.get('wait')
-    if rawTimeout in (None, ''):
-        timeoutSec = DEFAULT_TIMEOUT_SEC
-    else:
-        from modules.task_wait import parseWaitSeconds
-        timeoutSec = parseWaitSeconds(rawTimeout) or 0
+    since, err = _intArg('since', 'after')
+    if err or (since is not None and since < 0):
+        return _bad(err or 'since 须为非负整数')
+    since = since or 0
+    timeoutSec, err = _intArg('timeout', 'wait')
+    if err or (timeoutSec is not None and timeoutSec < 0):
+        return _bad(err or 'timeout 须为非负整数')
+    timeoutSec = (DEFAULT_TIMEOUT_SEC if timeoutSec is None
+                  else min(timeoutSec, MAX_TIMEOUT_SEC))
+    limit, err = _intArg('limit')
+    if err or (limit is not None and not 1 <= limit <= MAX_LIMIT):
+        return _bad(err or 'limit 须为 1..%d' % MAX_LIMIT)
+    limit = limit or DEFAULT_LIMIT
     deadline = time.monotonic() + timeoutSec if timeoutSec else None
     entries, lastSeq = leads_inbox.entriesAfter(lead['id'], since, 'up')
-    if not entries and deadline is not None \
+    if not entries and since <= lastSeq and deadline is not None \
             and time.monotonic() < deadline:
         from modules.task_wait import releaseLongWait, tryAcquireLongWait
         if not tryAcquireLongWait():    # 长等并发满（Neon P1-2）
@@ -106,10 +125,20 @@ def agentInboxWait():
                     lead['id'], since, 'up')
         finally:
             releaseLongWait()
+    hasMore = len(entries) > limit
+    entries = entries[:limit]
     evts = [eventOf(lead['id'], e, lead) for e in entries]
-    cursor = max((int(e.get('seq') or 0) for e in entries), default=since)
+    retained = readAll(lead['id'])
+    oldestSeq = min((int(e.get('seq') or 0) for e in retained), default=0)
+    gap = bool(oldestSeq and since + 1 < oldestSeq)
+    cursorReset = since > lastSeq
+    cursor = max((int(e.get('seq') or 0) for e in entries),
+                 default=lastSeq if cursorReset else since)
     return jsonify({'events': evts, 'cursor': cursor, 'lastSeq': lastSeq,
-                    'timedOut': not evts and bool(timeoutSec),
+                    'oldestSeq': oldestSeq, 'gap': gap, 'hasMore': hasMore,
+                    'cursorReset': cursorReset,
+                    'timedOut': not evts and bool(timeoutSec)
+                    and not cursorReset,
                     'lead': {'id': lead.get('id') or '',
                              'name': lead.get('name') or ''},
                     'note': leads_inbox.QUOTE_NOTE})

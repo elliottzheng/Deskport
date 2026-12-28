@@ -33,10 +33,10 @@ import os
 import secrets
 import socket
 import ssl
+import queue
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 import uuid
 
@@ -51,15 +51,16 @@ blueprint = Blueprint('lead_webhook', __name__)
 RETRY_DELAYS = (1, 5, 25)
 TIMEOUT_SEC = 5
 _LOCK = threading.RLock()
-_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='lead-webhook')
+# daemon 工作线程 + 有界队列：ThreadPoolExecutor 非 daemon 线程会在
+# 退出时 join，卡在 25s 重试退避里拖住进程关闭（Neon P2 实测项）。
+_QUEUE = queue.Queue(maxsize=64)
+_WORKERS = []
 _PENDING = threading.BoundedSemaphore(64)   # 有界队列，满则丢弃（best-effort）
 _CIRCUIT = {}                               # leadId -> [连败数, 熔断截止]
 _CIRCUIT_FAILS, _CIRCUIT_SEC = 5, 300
 
-
 def _path():
     return config.statePath('lead-webhooks.json')
-
 
 def _load():
     with _LOCK:            # 与 _save 的 replace 串行，防 Windows 竞态丢投递
@@ -69,7 +70,6 @@ def _load():
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
-
 
 def _save(data):
     """mkstemp+fchmod 0600 后 replace：secret 明文落盘无 0644 窗口。"""
@@ -97,6 +97,22 @@ def _save(data):
                 pass
 
 
+# 嵌入式翻译前缀：地址本身 is_global，但内嵌 IPv4 可指向内网/链路本地
+# （实测 64:ff9b::a9fe:a9fe = NAT64 嵌 169.254.169.254 被放行）。
+_EMBED_NETS = tuple(ipaddress.ip_network(n) for n in (
+    '64:ff9b::/96', '64:ff9b:1::/48',   # NAT64 well-known / local-use
+    '2001::/32',                        # Teredo
+    '2002::/16'))                       # 6to4
+
+
+def _ipBlocked(ip):
+    if getattr(ip, 'ipv4_mapped', None) is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_multicast or not ip.is_global:
+        return True
+    return any(ip in net for net in _EMBED_NETS)
+
+
 def validateUrl(url):
     """返回 (parsed, error)。仅 https 公网主机。"""
     url = str(url or '').strip()
@@ -113,16 +129,13 @@ def validateUrl(url):
         port = p.port
     except ValueError:
         return None, '端口不合法'
-    if port and port != 443:
+    if port is not None and port != 443:   # :0 显式端口也拒（曾放行）
         return None, '仅允许 443 端口'
     host = p.hostname.lower().rstrip('.')   # 尾点 localhost. 同样拦
     if host in ('localhost',) or host.endswith(('.local', '.internal')):
         return None, '禁止内网主机名'
     try:
-        ip = ipaddress.ip_address(host)
-        if getattr(ip, 'ipv4_mapped', None) is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_multicast or not ip.is_global:
+        if _ipBlocked(ipaddress.ip_address(host)):
             return None, '禁止非公网 IP'
     except ValueError:
         pass
@@ -137,7 +150,7 @@ def _resolvePublic(host):
         ip = ipaddress.ip_address(info[4][0])
         if getattr(ip, 'ipv4_mapped', None) is not None:
             ip = ip.ipv4_mapped
-        if ip.is_multicast or not ip.is_global:
+        if _ipBlocked(ip):
             raise ValueError('解析到非公网地址')   # 不回显内网 IP
         if str(ip) not in ips:
             ips.append(str(ip))
@@ -201,8 +214,11 @@ def deliver(leadId, entry, hook=None, _post=None, _sleep=time.sleep,
     kinds = hook.get('kinds') or []
     if not test and kinds and entry.get('kind') not in kinds:
         return False, 'kind filtered'
-    eventId = str(entry.get('eventId')
-                  or '%s:%s' % (leadId, entry.get('seq') or 0))
+    # test 事件 seq 恒 0：event_id 必须每次唯一，否则按 event_id 去重的
+    # 消费方会把第二次 test 当重复丢掉（实测碰撞）。
+    eventId = ('%s:test:%s' % (leadId, uuid.uuid4().hex) if test else
+               str(entry.get('eventId')
+                   or '%s:%s' % (leadId, entry.get('seq') or 0)))
     payload = {'id': uuid.uuid4().hex, 'event_id': eventId,
                'eventId': eventId, 'event': 'inbox',
                'leadId': str(leadId), 'seq': entry.get('seq'),
@@ -257,19 +273,40 @@ def dispatch(leadId, entry):
             return
         fails, until = _CIRCUIT.get(str(leadId), (0, 0))
         if until and time.time() < until:
+            # 丢弃必须进审计，不能只剩一行 log（消费方对账靠 events）
+            events.log('lead.webhook.drop', str(leadId), 'fail',
+                       'seq=%s circuit-open' % entry.get('seq'))
             return
         if not _PENDING.acquire(blocking=False):
             log.warning('webhook queue full, drop lead=%s', leadId)
+            events.log('lead.webhook.drop', str(leadId), 'fail',
+                       'seq=%s queue-full' % entry.get('seq'))
             return
-
-        def _run():
-            try:
-                deliver(leadId, dict(entry))
-            finally:
-                _PENDING.release()
-        _EXECUTOR.submit(_run)
+        _ensureWorkers()
+        _QUEUE.put_nowait((leadId, dict(entry)))
     except Exception as e:
         log.warning('webhook dispatch failed: %s', e)
+
+
+def _ensureWorkers():
+    with _LOCK:
+        while len(_WORKERS) < 4:
+            t = threading.Thread(target=_worker, daemon=True,
+                                 name='lead-webhook-%d' % len(_WORKERS))
+            t.start()
+            _WORKERS.append(t)
+
+
+def _worker():
+    while True:
+        leadId, entry = _QUEUE.get()
+        try:
+            deliver(leadId, entry)
+        except Exception as e:   # deliver 内部已兜，防线程被毒死
+            log.warning('webhook worker failed: %s', e)
+        finally:
+            _PENDING.release()
+            _QUEUE.task_done()
 
 
 def _boundLead():

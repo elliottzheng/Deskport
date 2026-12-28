@@ -131,10 +131,12 @@ def _job_cmd(args, base, token):
         return _out(call(base, '/api/agent/exec/jobs?limit=%d' % args.limit,
                          token))
     if args.cmd == 'inbox-wait':
-        if args.timeout < 0 or args.since < 0:
-            raise CliExit('错误: inbox-wait --since/--timeout 须为非负整数',
-                          code='invalid_argument')
-        return _out(call(base, '/api/agent/leads/inbox/wait?since=%d&timeout=%d' % (args.since, args.timeout), token, timeout=args.timeout + 60))
+        if args.timeout < 0 or args.since < 0 or not 1 <= args.limit <= 500:
+            raise CliExit('错误: inbox-wait 参数须为非负整数、--limit 1..500', code='invalid_argument')
+        result = call(base, '/api/agent/leads/inbox/wait?since=%d&timeout=%d&limit=%d' % (args.since, args.timeout, args.limit), token, timeout=args.timeout + 60)
+        if result.get('gap'):
+            print('警告: 游标落出保留窗口 oldestSeq=%s，中间事件可能丢失须对账' % result.get('oldestSeq'), file=sys.stderr)
+        return _out(result)
     path = '/api/agent/exec/jobs/' + args.job_id
     if args.cmd == 'job-cancel':
         return _out(call(base, path + '/cancel', token, {}))
@@ -251,6 +253,7 @@ def _main(argv):
     p = _sub('inbox-wait', help='原生 inbox 事件长轮询 (幂等 event_id)')
     p.add_argument('--since', type=int, default=0, help='游标 seq')
     p.add_argument('--timeout', type=int, default=60, metavar='秒', help='长等秒数 (0=立即返回; 到期无事件不是错误)')
+    p.add_argument('--limit', type=int, default=100, help='单批事件上限 1..500 (hasMore 时拿 cursor 继续)')
     p = _sub('inbox-ack'); p.add_argument('seq', type=int)
     p = _sub('peer-message', help='平级消息给另一主管 (落对方收件箱)')
     p.add_argument('to', help='收方主管名或 lead id (registry 查)')

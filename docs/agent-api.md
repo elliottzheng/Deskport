@@ -1268,12 +1268,19 @@ POST /api/agent/leads/inbox/ack   {"seq": n}
 → {"ok": true, "readSeq": n}
   确认读到哪；readSeq 只增不减，条目不删
 
-GET  /api/agent/leads/inbox/wait?since=<seq>&timeout=<秒>
+GET  /api/agent/leads/inbox/wait?since=<seq>&timeout=<秒>&limit=<条数>
 → {"events": [{event_id, eventId, seq, kind, at, text, ref, resolved}],
-   "cursor": n, "lastSeq": n, "timedOut": false, "lead": {...}, "note": "..."}
+   "cursor": n, "lastSeq": n, "oldestSeq": n, "gap": false,
+   "hasMore": false, "cursorReset": false, "timedOut": false,
+   "lead": {...}, "note": "..."}
   原生事件长轮询（Dot CLI 改进②）：since 游标（after 同义）、timeout
-  1–600 缺省 30（wait 同义，0=立即返回）。到期无新事件不是错误：
-  200 + events=[] + timedOut=true，cursor 原样返回继续等即可。
+  0–600 缺省 30（wait 同义，0=立即返回，超限钳 600）、limit 1–500
+  缺省 100（hasMore=true 时拿 cursor 继续拉下一批）。严格契约
+  （2026-12-28 P0 小批）：非数字/负数 **400** `invalid_argument`，
+  不再静默当 0 全量重放。gap=true 表示 since 已落出 500 条保留
+  窗口、中间事件可能已截头丢失，须对账；since>lastSeq 时
+  cursorReset=true 且 cursor 回落 lastSeq，不永久卡死。到期无新
+  事件不是错误：200 + events=[] + timedOut=true，cursor 原样继续等。
   鉴权三重门（与 peer/webhook 同口径）：仅全权智能体令牌（kind
   空/agent），受限（upload/share）/设备/联邦/票据 **403**；绑定
   主管非 `active` **403** `lead_not_active`；未绑定 **400**
@@ -1284,7 +1291,11 @@ GET  /api/agent/leads/inbox/wait?since=<seq>&timeout=<秒>
 seq 每主管单调递增且截头不复用，同一条目长轮询重读、wait、webhook
 重试三通道 id 恒定，消费方按 `event_id` 去重即可安全重放。inbox 读
 接口的 entries 同样带 `event_id`/`eventId`。CLI：
-`deskport inbox-wait [--since N] [--timeout 秒]`。
+`deskport inbox-wait [--since N] [--timeout 秒] [--limit 条数]`
+（gap 时 CLI 向 stderr 警告）。webhook test 事件的 `event_id` 每次
+唯一（`<leadId>:test:<uuid>`），不与真实条目去重碰撞；webhook URL
+拒绝显式非 443 端口（含 `:0`）与 NAT64/Teredo/6to4 嵌入式地址；
+熔断/队列满丢弃进审计 `lead.webhook.drop`。
 
 没绑主管（含设备/联邦令牌）打这几个端点：
 
