@@ -16,3 +16,10 @@
 .cmd-recent-btn:hover { border-color: var(--brand); color: var(--brand); }
 /* 空结果区缩小：原来 32px 内边距 + 14px 字，首屏显得空 */
 .cmd-empty-tip { margin-top: var(--sp-2); padding: var(--sp-3) 0; font-size: 12px; }
+
+/* v3 heading and empty-state appearance only. No change to command controls/results. */
+main.container > .page-title { color:#18283e; letter-spacing:-.02em; }
+main.container > .page-sub,.cmd-empty-tip { color:#516477; }
+@media(min-width:641px) {
+ main.container > .page-title { font-size:30px; line-height:1.22; }
+}

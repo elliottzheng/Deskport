@@ -46,3 +46,36 @@
 }
 .fleet-transport.is-ws { color: var(--ok, #2ea043); font-weight: 600; }
 .fleet-transport.is-pull { color: var(--warn, #b26a00); }
+
+/* v3 fleet observation visual pass. Original status semantics and links kept. */
+.container:has(.fleet-toolbar) { --list-ink:#18283e; --list-muted:#516477; --list-line:#d5dfe7; max-width:1280px; color:var(--list-ink); }
+.container:has(.fleet-toolbar) .page-title { font-size:clamp(24px,2.5vw,34px); line-height:1.22; letter-spacing:-.02em; color:var(--list-ink); }
+.container:has(.fleet-toolbar) .page-sub { color:var(--list-muted); font-size:14px; line-height:1.5; }
+.fleet-toolbar { min-width:0; }
+.fleet-hint,.fleet-foot,.fleet-empty { color:#516477; font-size:13px; line-height:1.5; }
+.fleet-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); gap:16px; }
+.fleet-card { min-width:0; border:1px solid #d5dfe7; border-radius:14px; gap:9px; padding:18px; }
+.fleet-card.fleet-off { opacity:1; background:#f5f7f9; border-color:#c3cdd6; }
+.fleet-head { padding-bottom:10px; border-bottom:1px solid #d5dfe7; }
+.fleet-head strong { color:#18283e; font-size:16px; overflow-wrap:anywhere; }
+.fleet-id,.fleet-label,.fleet-meta,.fleet-row em { color:#516477; font-size:12px; overflow-wrap:anywhere; }
+.fleet-row { font-size:14px; line-height:1.5; overflow-wrap:anywhere; min-width:0; }
+.fleet-row code { max-width:100%; overflow-wrap:anywhere; }
+.fleet-dot.is-up { background:#08675f; }
+.fleet-dot.is-down { background:#9d3944; }
+.fleet-transport.is-ws,.fleet-svc.ok { background:#dff3ed; color:#075f58; }
+.fleet-transport.is-pull,.fleet-row em.fleet-stale { color:#815208; }
+.fleet-alert,.fleet-svc.bad { background:#fce1e5; color:#9d3944; }
+.fleet-err { color:#9d3944; }
+.container:has(.fleet-toolbar) :is(button,a,input,textarea,select):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:640px) {
+ .fleet-card { padding:14px; }
+ .fleet-grid { gap:12px; }
+ .fleet-toolbar .btn { min-height:48px; }
+}
+
+/* 通道只是类别，不借健康色暗示在线。 */
+.fleet-transport.is-ws,.fleet-transport.is-pull { background:#edf1f5; color:#44566a; }
+
+/* Global .card + .card spacing is for stacked cards, not grid siblings. */
+.fleet-grid > .fleet-card { margin:0; }

@@ -156,3 +156,80 @@
 .ctl-resume-main { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
 .ctl-resume-main strong { font-size: 14px; color: var(--text-1); }
 .ctl-resume-actions { display: flex; gap: var(--sp-1); flex-shrink: 0; }
+
+/* Deskport v3 – dashboard visual pass. Scope is the existing page only.
+   Appearance/layout only: no change to Vue directives, labels, routes or operations. */
+.ctl-page {
+    --ctl-ink: #18283e;
+    --ctl-muted: #516477;
+    --ctl-line: #d5dfe7;
+    --ctl-night: #17374d;
+    max-width: 1280px;
+    color: var(--ctl-ink);
+}
+.ctl-page .page-head { margin-bottom: var(--sp-4); }
+.ctl-page .page-title { font-size: clamp(24px, 2.5vw, 34px); line-height: 1.22; letter-spacing: -.02em; color: var(--ctl-ink); }
+.ctl-page .page-sub { color: var(--ctl-muted); font-size: 14px; line-height: 1.5; }
+.ctl-page .card { border-color: var(--ctl-line); border-radius: 14px; box-shadow: var(--shadow-card); }
+.ctl-page .card-title { color: var(--ctl-ink); font-size: 17px; font-weight: 650; }
+.ctl-page .ctl-head-actions { align-items: center; }
+.ctl-page .ctl-resume { background: #f7fafb; }
+.ctl-page .ctl-resume-main { min-width: 0; }
+.ctl-page .ctl-resume-main strong { overflow-wrap: anywhere; }
+.ctl-page .ctl-status {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr));
+    gap: 14px 20px; padding: 18px 22px; color: #fff;
+    background: var(--ctl-night); border-color: var(--ctl-night);
+}
+.ctl-page .ctl-status .ctl-stat { min-width: 0; }
+.ctl-page .ctl-status .ctl-k { color: #c7deea; font-size: 13px; }
+.ctl-page .ctl-status .ctl-v { color: #fff; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.ctl-page .ctl-status .muted { color: #d1e5ed; font-weight: 400; font-size: 12px; }
+.ctl-page .ctl-status .ctl-services { grid-column: 1/-1; width: 100%; margin: 0; padding-top: 12px; border-top: 1px solid #60808d; }
+.ctl-page .ctl-svc { background: #dff3ed; color: #075f58; font-weight: 650; }
+.ctl-page .ctl-svc.bad { background: #fce1e5; color: #9d3944; }
+.ctl-page .ctl-svc.off { background: #edf1f5; color: #44566a; }
+.ctl-page .ctl-note, .ctl-page .ctl-row-meta, .ctl-page .ctl-k { color: var(--ctl-muted); }
+.ctl-page .ctl-note, .ctl-page .ctl-row-meta { font-size: 13px; line-height: 1.5; }
+.ctl-page .ctl-row-name { color: var(--ctl-ink); font-size: 14px; }
+.ctl-page .ctl-seg { border: 1px solid var(--ctl-line); }
+.ctl-page .ctl-seg button.active { color: var(--ctl-ink); }
+.ctl-page .ctl-head-actions .btn,
+.ctl-page .ctl-resume-actions .btn { white-space: normal; }
+.ctl-page :is(button,a,input,textarea,select):focus-visible { outline: 3px solid #1768c9; outline-offset: 2px; }
+.ctl-page .load-error { overflow-wrap: anywhere; }
+@media (min-width: 1000px) {
+    .ctl-page { padding-bottom: 76px; }
+}
+@media (min-width: 1000px) and (max-height: 720px) {
+    body:has(.ctl-page) { overflow: auto; height: auto; }
+    .ctl-page { height: auto; min-height: 100vh; }
+    .ctl-page .ctl-list-scroll { max-height: 46vh; }
+}
+@media (max-width: 640px) {
+    .ctl-page .page-head { display: flex; flex-wrap: wrap; gap: 12px; }
+    .ctl-page .page-head > div { min-width: 0; }
+    .ctl-page .ctl-head-actions {
+        display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px;
+        width: 100%; overflow: visible;
+    }
+    .ctl-page .ctl-head-actions .btn { min-height: 48px; padding: 4px 8px; font-size: 13px; }
+    .ctl-page .ctl-status { padding: 16px; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+    .ctl-page .ctl-status .ctl-stat { min-width: 0; }
+    .ctl-page .ctl-resume { flex-wrap: wrap; }
+    .ctl-page .ctl-resume-actions { max-width: 100%; flex-wrap: wrap; }
+    .ctl-page .ctl-note { line-height: 1.6; }
+}
+@media (max-width: 360px) {
+    .ctl-page .ctl-status { grid-template-columns: minmax(0,1fr); }
+}
+/* The real iframe shell removes standalone body padding. Keep content clear
+   of the existing floating button without changing its placement/behavior. */
+body.embed .ctl-page { padding-bottom: 96px !important; }
+@media (min-width: 1000px) {
+    body.embed .ctl-page { padding-bottom: 76px !important; }
+}
+@media (max-width: 360px) {
+    .ctl-page .ctl-status { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .ctl-page .ctl-status .ctl-v { font-size: 14px; }
+}
