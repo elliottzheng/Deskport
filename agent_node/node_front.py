@@ -99,6 +99,8 @@ class WorkerRegistry:
             s['seq'] = int(meta.get('seq') or 0)
             s['lastActive'] = int(meta.get('lastActive') or s['lastActive'])
             s['exitCode'] = meta.get('exitCode')
+            if meta.get('engine'):
+                s['engine'] = str(meta['engine'])
             revived += 1
         if revived:
             self._save()
@@ -109,6 +111,7 @@ class WorkerRegistry:
         return {'sid': sid, 'cwd': item.get('cwd') or os.path.expanduser('~'),
                 'mode': item.get('mode') or 'auto', 'title': item.get('title') or '',
                 'model': str(item.get('model') or ''),
+                'engine': str(item.get('engine') or 'kimi'),
                 'kimiSessionId': item.get('kimiSessionId'),
                 'mcpKey': item.get('mcpKey') or sid,
                 'mcpToken': item.get('mcpToken') or '',
@@ -166,7 +169,7 @@ class WorkerRegistry:
 
     def create(self, cwd, mode, title, resume_session_id=None, model='',
                kimi_session_id='', fork=True, mcp_servers=None, effort='',
-               expects=''):
+               expects='', engine=None):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做（worker 卡死不能拖住整个注册表）
             with self._lock:
@@ -177,6 +180,15 @@ class WorkerRegistry:
                         cand = s['sid']
                         break
             if cand:
+                cand_engine = ''
+                with self._lock:
+                    cand_entry = self._sessions.get(cand) or {}
+                    cand_engine = str(cand_entry.get('engine') or '')
+                if engine is not None and cand_engine \
+                        and str(engine).strip().lower() != cand_engine:
+                    raise RuntimeError(
+                        'resume engine 不一致: 原会话 %s，请求 %s'
+                        % (cand_engine, engine))
                 if self.pool.workerAlive(cand):
                     _status, meta = self.pool.workerRequest(
                         cand, 'GET', '/meta', timeout=10)
@@ -206,6 +218,23 @@ class WorkerRegistry:
                             s['archived'] = True
                     if stale:
                         self._save()
+        # resume 时未指定 engine 则继承原会话 engine，防 codex thread
+        # 被 kimi 引擎接管；显式指定与原会话不一致直接报错
+        existing_engine = ''
+        resume_kid = kimi_session_id or resume_session_id
+        if resume_kid:
+            for s0 in self._sessions.values():
+                if s0.get('kimiSessionId') == resume_kid:
+                    existing_engine = str(s0.get('engine') or '')
+                    break
+        if engine is None:
+            engine = existing_engine or 'kimi'
+        engine = str(engine).strip().lower()
+        if engine not in ('kimi', 'codex'):
+            raise RuntimeError('不支持的 engine: %s' % engine)
+        if existing_engine and engine != existing_engine:
+            raise RuntimeError('resume engine 不一致: 原会话 %s，请求 %s'
+                               % (existing_engine, engine))
         sid = uuid.uuid4().hex[:12]
         # MCP URL 键对同一 kimi 会话稳定：换 worker 不换 URL（反馈 2fe63903：URL 变即丢 submit_result）
         mcp_key, mcp_token = sid, uuid.uuid4().hex
@@ -217,6 +246,7 @@ class WorkerRegistry:
         adopt_kid, adopt_fork, fork_source, reused_fork = resolveAdoption(
             self.pool, resume_session_id, kimi_session_id, fork)
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
+                'engine': str(engine or 'kimi').strip().lower(),
                 'model': model, 'effort': str(effort or '').strip(),
                 'kimiSessionId': adopt_kid,
                 'fork': adopt_fork,
@@ -245,6 +275,7 @@ class WorkerRegistry:
         self.pool.removeForkArtifact(sid)
         port = self.pool.readPort(sid) or {}
         entry = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
+                 'engine': str(engine or 'kimi').strip().lower(),
                  'model': model, 'kimiSessionId': payload.get('kimiSessionId'),
                  'mcpKey': mcp_key, 'mcpToken': mcp_token,
                  'createdAt': nowMs(), 'lastActive': nowMs(),
@@ -289,7 +320,7 @@ class WorkerRegistry:
         return {k: s.get(k) for k in
                 ('sid', 'cwd', 'mode', 'title', 'model', 'kimiSessionId',
                  'createdAt', 'lastActive', 'running', 'dead', 'exitCode',
-                 'seq', 'archived', 'mcpKey', 'mcpToken')}
+                 'seq', 'archived', 'mcpKey', 'mcpToken', 'engine')}
 
     def get(self, sid):
         with self._lock:

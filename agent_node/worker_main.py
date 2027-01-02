@@ -27,6 +27,10 @@ from urllib.parse import urlparse, parse_qs
 
 from acp_session import AcpSession, IDLE_KILL_SECONDS, nowMs, \
     forkKimiSession, kimiSessionWorkDir
+try:
+    from codex_session import CodexSession
+except ModuleNotFoundError:
+    from agent_node.codex_session import CodexSession
 from mcp_submit import handleCall as mcpHandleCall
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -90,6 +94,13 @@ def _adopt(session, spec, kimi_bin, state, data_dir='', sid=''):
     try:
         resume_id = None
         kid = str(spec.get('kimiSessionId') or '').strip()
+        if getattr(session, 'engine', '') == 'codex':
+            # Codex：thread/resume 直接接管，不做 kimi workDir/fork
+            state.phase = 'load'
+            session.start(kid or None, spec.get('mcpServers') or [])
+            state.phase = 'ready'
+            state.ready = True
+            return
         if kid:
             state.phase = 'workdir'
             try:
@@ -259,7 +270,10 @@ def _makeHandler(session, state, data_dir, sid, expects='', http_token=''):
                 requestId = str(data.get('requestId') or '')
                 optionId = str(data.get('optionId') or '')
                 try:
-                    acpReqId = int(requestId)
+                    # kimi requestId 是整数；codex server 请求 id 可能是字符串，
+                    # 不能 int() 强转（会 400 死锁审批）
+                    acpReqId = int(requestId) if requestId.lstrip('-').isdigit() \
+                        else requestId
                 except ValueError:
                     return self._json(400, {'error': 'requestId 不合法'})
                 ok = session.submitDecision(acpReqId, optionId)
@@ -304,8 +318,15 @@ def _cleanExit(session, data_dir, sid):
 def run(sid, spec_path, kimi_bin, data_dir):
     with open(spec_path, 'r', encoding='utf-8') as f:
         spec = json.load(f)
-    session = AcpSession(sid, str(spec.get('cwd') or os.path.expanduser('~')),
-                         str(spec.get('mode') or 'auto'), kimi_bin,
+    engine = str(spec.get('engine') or 'kimi').strip().lower()
+    if engine not in ('kimi', 'codex'):
+        raise RuntimeError('不支持的 engine: %s' % engine)
+    session_cls = CodexSession if engine == 'codex' else AcpSession
+    # codex 二进制只认运维环境变量/默认名，HTTP/spec 不得指定任意二进制
+    engine_bin = (str(os.environ.get('CODEX_BIN') or 'codex')
+                  if engine == 'codex' else kimi_bin)
+    session = session_cls(sid, str(spec.get('cwd') or os.path.expanduser('~')),
+                         str(spec.get('mode') or 'auto'), engine_bin,
                          str(spec.get('title') or ''), str(spec.get('model') or ''),
                          str(spec.get('effort') or ''))
     state = _State()
