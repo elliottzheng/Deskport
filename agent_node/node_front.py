@@ -99,6 +99,8 @@ class WorkerRegistry:
             s['seq'] = int(meta.get('seq') or 0)
             s['lastActive'] = int(meta.get('lastActive') or s['lastActive'])
             s['exitCode'] = meta.get('exitCode')
+            if meta.get('engine'):
+                s['engine'] = str(meta['engine'])
             revived += 1
         if revived:
             self._save()
@@ -109,6 +111,7 @@ class WorkerRegistry:
         return {'sid': sid, 'cwd': item.get('cwd') or os.path.expanduser('~'),
                 'mode': item.get('mode') or 'auto', 'title': item.get('title') or '',
                 'model': str(item.get('model') or ''),
+                'engine': str(item.get('engine') or 'kimi'),
                 'kimiSessionId': item.get('kimiSessionId'),
                 'mcpKey': item.get('mcpKey') or sid,
                 'mcpToken': item.get('mcpToken') or '',
@@ -177,6 +180,15 @@ class WorkerRegistry:
                         cand = s['sid']
                         break
             if cand:
+                cand_engine = ''
+                with self._lock:
+                    cand_entry = self._sessions.get(cand) or {}
+                    cand_engine = str(cand_entry.get('engine') or '')
+                if engine is not None and cand_engine \
+                        and str(engine).strip().lower() != cand_engine:
+                    raise RuntimeError(
+                        'resume engine 不一致: 原会话 %s，请求 %s'
+                        % (cand_engine, engine))
                 if self.pool.workerAlive(cand):
                     _status, meta = self.pool.workerRequest(
                         cand, 'GET', '/meta', timeout=10)

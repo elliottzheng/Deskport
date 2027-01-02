@@ -205,9 +205,9 @@ class CodexSession:
             self._decisions.pop(req_id, None)
         value = decision.get('value')
         self.last_active = nowMs()
-        approved = value in ('approved', 'allow-once', 'allow',
+        approved = value in ('approved', 'approve', 'allow-once', 'allow',
                              'allow_once', 'allow_always')
-        aborted = value in ('abort', 'cancel', 'cancelled')
+        aborted = value in ('abort', 'cancel', 'cancelled', 'canceled')
         self.ring.append({'type': 'permission_result', 'requestId': request_id,
                           'optionId': value or '',
                           'status': 'approved' if approved else 'denied'})
@@ -419,10 +419,14 @@ class CodexSession:
         return done_event, result_box
 
     def submitDecision(self, req_id, option_id):
+        if isinstance(option_id, dict):   # legacy schema: {optionId: ...}
+            option_id = str(option_id.get('optionId')
+                            or option_id.get('value') or '')
         if option_id not in ('approved', 'denied', 'abort',
                              'allow-once', 'allow', 'deny', 'cancel', '',
                              'allow_once', 'allow_always',
-                             'reject_once', 'reject_always'):
+                             'reject_once', 'reject_always',
+                             'cancelled', 'canceled', 'reject', 'approve'):
             return False
         with self._lock:
             decision = self._decisions.get(req_id)
