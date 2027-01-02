@@ -165,8 +165,9 @@ class CodexSession:
         elif method == 'thread/tokenUsage/updated':
             self.usage = params.get('tokenUsage') or params
         elif method == 'turn/completed':
-            self.turn_id = None
             turn = params.get('turn') or {}
+            if not turn.get('id') or turn.get('id') == self.turn_id:
+                self.turn_id = None
             with self._lock:
                 pending = self._turnDone
                 self._turnDone = None
@@ -204,7 +205,8 @@ class CodexSession:
             self._decisions.pop(req_id, None)
         value = decision.get('value')
         self.last_active = nowMs()
-        approved = value in ('approved', 'allow-once', 'allow')
+        approved = value in ('approved', 'allow-once', 'allow',
+                             'allow_once', 'allow_always')
         aborted = value in ('abort', 'cancel', 'cancelled')
         self.ring.append({'type': 'permission_result', 'requestId': request_id,
                           'optionId': value or '',
@@ -229,7 +231,16 @@ class CodexSession:
         all_changes = []
         for src in (params, item):
             for key in ('changes', 'fileChanges'):
-                all_changes.extend(src.get(key) or [])
+                val = src.get(key)
+                if isinstance(val, dict):
+                    # dict 形态：{path: {...}} 或 {id: {path: ...}}
+                    for k, v in val.items():
+                        if isinstance(v, dict) and v.get('path'):
+                            all_changes.append(v)
+                        else:
+                            all_changes.append({'path': k})
+                elif val:
+                    all_changes.extend(val)
         for change in all_changes:
             if isinstance(change, dict) and change.get('path'):
                 paths.append(str(change['path']))
@@ -315,6 +326,13 @@ class CodexSession:
             creationflags=CREATE_NO_WINDOW)
         threading.Thread(target=self._readLoop, daemon=True).start()
         threading.Thread(target=self._readStderr, daemon=True).start()
+        try:
+            return self._startHandshake(resume_session_id)
+        except Exception:
+            self.stop()   # 启动失败不泄漏子进程
+            raise
+
+    def _startHandshake(self, resume_session_id):
         init = self._request('initialize', {
             'clientInfo': {'name': 'deskport-agent-node', 'version': '1.0'},
             'capabilities': {'experimentalApi': False}}, timeout=20)
@@ -402,7 +420,9 @@ class CodexSession:
 
     def submitDecision(self, req_id, option_id):
         if option_id not in ('approved', 'denied', 'abort',
-                             'allow-once', 'allow', 'deny', 'cancel', ''):
+                             'allow-once', 'allow', 'deny', 'cancel', '',
+                             'allow_once', 'allow_always',
+                             'reject_once', 'reject_always'):
             return False
         with self._lock:
             decision = self._decisions.get(req_id)

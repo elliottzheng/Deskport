@@ -209,9 +209,10 @@ class WorkerRegistry:
         # resume 时未指定 engine 则继承原会话 engine，防 codex thread
         # 被 kimi 引擎接管；显式指定与原会话不一致直接报错
         existing_engine = ''
-        if kimi_session_id:
+        resume_kid = kimi_session_id or resume_session_id
+        if resume_kid:
             for s0 in self._sessions.values():
-                if s0.get('kimiSessionId') == kimi_session_id:
+                if s0.get('kimiSessionId') == resume_kid:
                     existing_engine = str(s0.get('engine') or '')
                     break
         if engine is None:
