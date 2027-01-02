@@ -12,6 +12,7 @@ CODEX_HOME 可经环境变量 CODEX_WORKER_HOME 指定）。
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -190,9 +191,10 @@ class CodexSession:
             'type': 'permission_request', 'requestId': request_id,
             'title': str(title)[:200], 'callId': str(params.get('itemId') or ''),
             'args': json.dumps(params, ensure_ascii=False)[:2000],
-            'paths': [],
-            'options': [{'optionId': 'allow-once', 'name': '允许一次', 'kind': 'allow_once'},
-                        {'optionId': 'deny', 'name': '拒绝', 'kind': 'reject_once'}]})
+            'paths': self._approvalPaths(params),
+            'options': [{'optionId': 'approved', 'name': '批准', 'kind': 'allow_once'},
+                        {'optionId': 'denied', 'name': '拒绝', 'kind': 'reject_once'},
+                        {'optionId': 'abort', 'name': '中止', 'kind': 'reject_once'}]})
         decision = {'value': None, 'closed': False, 'event': threading.Event()}
         with self._lock:
             self._decisions[req_id] = decision
@@ -201,18 +203,37 @@ class CodexSession:
             self._decisions.pop(req_id, None)
         value = decision.get('value')
         self.last_active = nowMs()
-        approved = value == 'allow-once'
+        approved = value in ('approved', 'allow-once', 'allow')
+        aborted = value in ('abort', 'cancel', 'cancelled')
         self.ring.append({'type': 'permission_result', 'requestId': request_id,
                           'optionId': value or '',
                           'status': 'approved' if approved else 'denied'})
         if 'permissions' in method:
             result = {'permissions': params.get('permissions') or {} if approved else {}}
         else:
-            result = {'decision': 'accept' if approved else 'decline'}
+            result = {'decision': 'accept' if approved else
+                      'cancel' if aborted else 'decline'}
         try:
             self._send({'jsonrpc': '2.0', 'id': req_id, 'result': result})
         except Exception:
             pass
+
+    @staticmethod
+    def _approvalPaths(params):
+        paths = []
+        for key in ('cwd', 'grantRoot', 'path', 'filePath'):
+            if params.get(key):
+                paths.append(str(params[key]))
+        for change in params.get('changes') or []:
+            if isinstance(change, dict) and change.get('path'):
+                paths.append(str(change['path']))
+        perms = params.get('permissions') or {}
+        for section in ('fileSystem', 'network'):
+            sub = perms.get(section) or {}
+            for key in ('read', 'write', 'paths'):
+                for item in sub.get(key) or []:
+                    paths.append(str(item))
+        return sorted(set(paths))
 
     def _readStderr(self):
         try:
@@ -249,9 +270,33 @@ class CodexSession:
 
     # ---- lifecycle ----
     def start(self, resume_session_id=None, mcp_servers=None):
+        if mcp_servers:
+            # 不静默丢：Codex 引擎暂不支持 hub 注入的 MCP（如 submit_result）
+            raise RuntimeError(
+                'codex 引擎暂不支持 mcpServers 注入（%d 项），拒绝静默丢弃'
+                % len(mcp_servers))
+        # --version 精确校验（fail-closed）
+        try:
+            ver = subprocess.run([self.codex_bin, '--version'],
+                                 capture_output=True, text=True, timeout=20)
+            ver_text = (ver.stdout or '') + (ver.stderr or '')
+        except Exception as e:
+            raise RuntimeError('codex --version 执行失败: %s' % e)
+        m = re.search(r'(\d+)\.(\d+)\.(\d+)', ver_text)
+        if not m or m.group(0) != PINNED_CODEX_VERSION:
+            raise RuntimeError('codex 版本不符 fail-closed: %r (锁定 %s)'
+                               % (ver_text.strip()[:80], PINNED_CODEX_VERSION))
         env = dict(os.environ)
-        if env.get('CODEX_WORKER_HOME'):
-            env['CODEX_HOME'] = env['CODEX_WORKER_HOME']
+        # CODEX_HOME 默认隔离（fail-closed）：不回落共享 ~/.codex
+        home = env.get('CODEX_WORKER_HOME') or os.path.join(
+            os.path.expanduser('~'), '.deskport', 'codex-home')
+        os.makedirs(home, exist_ok=True)
+        if not os.path.exists(os.path.join(home, 'auth.json')) \
+                and not env.get('OPENAI_API_KEY'):
+            raise RuntimeError(
+                '隔离 CODEX_HOME 未预置登录态: %s（需运维在该目录完成 '
+                'codex login 或配置 API Key；拒绝回落共享 home）' % home)
+        env['CODEX_HOME'] = home
         self.proc = subprocess.Popen(
             [self.codex_bin, 'app-server', '--listen', 'stdio://'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -264,7 +309,8 @@ class CodexSession:
             'clientInfo': {'name': 'deskport-agent-node', 'version': '1.0'},
             'capabilities': {'experimentalApi': False}}, timeout=20)
         user_agent = str(init.get('userAgent') or '')
-        if PINNED_CODEX_VERSION not in user_agent:
+        m = re.search(r'/(\d+\.\d+\.\d+)(?:\s|\(|$)', user_agent)
+        if not m or m.group(1) != PINNED_CODEX_VERSION:
             self.stop()
             raise RuntimeError('codex 版本不符 fail-closed: %s (锁定 %s)'
                                % (user_agent, PINNED_CODEX_VERSION))
@@ -313,6 +359,14 @@ class CodexSession:
                     params['model'] = self.model
                 if self.effort:
                     params['effort'] = self.effort
+                sandbox, approval = self._policy()
+                params['approvalPolicy'] = approval
+                if sandbox == 'workspace-write':
+                    params['sandboxPolicy'] = {
+                        'type': 'workspaceWrite',
+                        'writableRoots': [self.cwd], 'networkAccess': False}
+                else:
+                    params['sandboxPolicy'] = {'type': 'dangerFullAccess'}
                 resp = self._request('turn/start', params, timeout=60)
                 self.turn_id = (resp.get('turn') or {}).get('id')
                 turn_event.wait()
@@ -363,8 +417,10 @@ class CodexSession:
                 pass
 
     def setMode(self, mode):
-        self.mode = mode
-        return {'mode': mode}
+        if mode not in ('auto', 'manual'):
+            raise RuntimeError('codex 引擎不支持 mode: %r' % mode)
+        self.mode = mode   # 下一 turn 的 sandboxPolicy/approvalPolicy 生效
+        return {'mode': mode, 'applied': 'next_turn'}
 
     def stop(self):
         self.dead = True

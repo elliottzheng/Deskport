@@ -316,8 +316,11 @@ def run(sid, spec_path, kimi_bin, data_dir):
     with open(spec_path, 'r', encoding='utf-8') as f:
         spec = json.load(f)
     engine = str(spec.get('engine') or 'kimi').strip().lower()
+    if engine not in ('kimi', 'codex'):
+        raise RuntimeError('不支持的 engine: %s' % engine)
     session_cls = CodexSession if engine == 'codex' else AcpSession
-    engine_bin = (str(spec.get('codexBin') or os.environ.get('CODEX_BIN') or 'codex')
+    # codex 二进制只认运维环境变量/默认名，HTTP/spec 不得指定任意二进制
+    engine_bin = (str(os.environ.get('CODEX_BIN') or 'codex')
                   if engine == 'codex' else kimi_bin)
     session = session_cls(sid, str(spec.get('cwd') or os.path.expanduser('~')),
                          str(spec.get('mode') or 'auto'), engine_bin,

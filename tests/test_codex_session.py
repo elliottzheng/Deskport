@@ -10,10 +10,12 @@ from codex_session import CodexSession  # noqa: E402
 
 FAKE = r'''
 import sys, json
+if '--version' in sys.argv:
+    print('codex-cli 0.180.0'); sys.exit(0)
 for line in sys.stdin:
     m = json.loads(line); meth = m.get('method')
     if meth == 'initialize':
-        print(json.dumps({"id": m['id'], "result": {"userAgent": "x/0.180.0"}}), flush=True)
+        print(json.dumps({"id": m['id'], "result": {"userAgent": "x/0.180.0 (mock)"}}), flush=True)
     elif meth == 'thread/start':
         print(json.dumps({"id": m['id'], "result": {"thread": {"id": "th-1"}, "model": "gpt-6.2-sol"}}), flush=True)
     elif meth == 'turn/start':
@@ -42,10 +44,13 @@ def test_codex_session_turn_and_approval(tmp_path):
         wrapper.write_text('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, fake))
         wrapper.chmod(0o755)
     s.codex_bin = str(wrapper)
+    home = tmp_path / 'codex-home'; home.mkdir()
+    (home / 'auth.json').write_text('{}')
+    os.environ['CODEX_WORKER_HOME'] = str(home)
     assert s.start() == 'th-1'
     ev, box = s.enqueuePrompt('hi')
     for _ in range(50):
-        if s.submitDecision('7', 'allow-once'):
+        if s.submitDecision('7', 'approved'):
             break
         time.sleep(0.1)
     assert ev.wait(10)

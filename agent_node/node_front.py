@@ -166,7 +166,7 @@ class WorkerRegistry:
 
     def create(self, cwd, mode, title, resume_session_id=None, model='',
                kimi_session_id='', fork=True, mcp_servers=None, effort='',
-               expects='', engine='kimi', codex_bin=''):
+               expects='', engine='kimi'):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做（worker 卡死不能拖住整个注册表）
             with self._lock:
@@ -206,6 +206,9 @@ class WorkerRegistry:
                             s['archived'] = True
                     if stale:
                         self._save()
+        engine = str(engine or 'kimi').strip().lower()
+        if engine not in ('kimi', 'codex'):
+            raise RuntimeError('不支持的 engine: %s' % engine)
         sid = uuid.uuid4().hex[:12]
         # MCP URL 键对同一 kimi 会话稳定：换 worker 不换 URL（反馈 2fe63903：URL 变即丢 submit_result）
         mcp_key, mcp_token = sid, uuid.uuid4().hex
@@ -218,7 +221,6 @@ class WorkerRegistry:
             self.pool, resume_session_id, kimi_session_id, fork)
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
                 'engine': str(engine or 'kimi').strip().lower(),
-                'codexBin': str(codex_bin or ''),
                 'model': model, 'effort': str(effort or '').strip(),
                 'kimiSessionId': adopt_kid,
                 'fork': adopt_fork,
@@ -292,7 +294,7 @@ class WorkerRegistry:
         return {k: s.get(k) for k in
                 ('sid', 'cwd', 'mode', 'title', 'model', 'kimiSessionId',
                  'createdAt', 'lastActive', 'running', 'dead', 'exitCode',
-                 'seq', 'archived', 'mcpKey', 'mcpToken')}
+                 'seq', 'archived', 'mcpKey', 'mcpToken', 'engine')}
 
     def get(self, sid):
         with self._lock:
