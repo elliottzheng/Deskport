@@ -328,8 +328,8 @@ class Handler(BaseHTTPRequestHandler):
                 fork = bool(kimiSessionId) and not resume
             else:
                 fork = forkRaw is not False and str(forkRaw).lower() != 'false'
-            engine = str(data.get('engine') or 'kimi').strip().lower()
-            if engine not in ('kimi', 'codex'):
+            engine = str(data.get('engine') or '').strip().lower() or None
+            if engine is not None and engine not in ('kimi', 'codex'):
                 return self._json(400, {'error': '不支持的 engine: %s' % engine})
             try:
                 handle = _MANAGER.create(cwd, mode, title, resume, model,

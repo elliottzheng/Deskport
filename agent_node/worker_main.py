@@ -270,7 +270,10 @@ def _makeHandler(session, state, data_dir, sid, expects='', http_token=''):
                 requestId = str(data.get('requestId') or '')
                 optionId = str(data.get('optionId') or '')
                 try:
-                    acpReqId = int(requestId)
+                    # kimi requestId 是整数；codex server 请求 id 可能是字符串，
+                    # 不能 int() 强转（会 400 死锁审批）
+                    acpReqId = int(requestId) if requestId.lstrip('-').isdigit() \
+                        else requestId
                 except ValueError:
                     return self._json(400, {'error': 'requestId 不合法'})
                 ok = session.submitDecision(acpReqId, optionId)

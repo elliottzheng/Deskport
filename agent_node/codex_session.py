@@ -165,6 +165,7 @@ class CodexSession:
         elif method == 'thread/tokenUsage/updated':
             self.usage = params.get('tokenUsage') or params
         elif method == 'turn/completed':
+            self.turn_id = None
             turn = params.get('turn') or {}
             with self._lock:
                 pending = self._turnDone
@@ -224,7 +225,12 @@ class CodexSession:
         for key in ('cwd', 'grantRoot', 'path', 'filePath'):
             if params.get(key):
                 paths.append(str(params[key]))
-        for change in params.get('changes') or []:
+        item = params.get('item') or {}
+        all_changes = []
+        for src in (params, item):
+            for key in ('changes', 'fileChanges'):
+                all_changes.extend(src.get(key) or [])
+        for change in all_changes:
             if isinstance(change, dict) and change.get('path'):
                 paths.append(str(change['path']))
         perms = params.get('permissions') or {}
@@ -279,6 +285,10 @@ class CodexSession:
         try:
             ver = subprocess.run([self.codex_bin, '--version'],
                                  capture_output=True, text=True, timeout=20)
+            if ver.returncode != 0:
+                raise RuntimeError('codex --version 退出码 %s: %s'
+                                   % (ver.returncode,
+                                      (ver.stderr or ver.stdout or '')[:120]))
             ver_text = (ver.stdout or '') + (ver.stderr or '')
         except Exception as e:
             raise RuntimeError('codex --version 执行失败: %s' % e)
@@ -391,6 +401,9 @@ class CodexSession:
         return done_event, result_box
 
     def submitDecision(self, req_id, option_id):
+        if option_id not in ('approved', 'denied', 'abort',
+                             'allow-once', 'allow', 'deny', 'cancel', ''):
+            return False
         with self._lock:
             decision = self._decisions.get(req_id)
             if decision is None:

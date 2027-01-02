@@ -166,7 +166,7 @@ class WorkerRegistry:
 
     def create(self, cwd, mode, title, resume_session_id=None, model='',
                kimi_session_id='', fork=True, mcp_servers=None, effort='',
-               expects='', engine='kimi'):
+               expects='', engine=None):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做（worker 卡死不能拖住整个注册表）
             with self._lock:
@@ -206,9 +206,22 @@ class WorkerRegistry:
                             s['archived'] = True
                     if stale:
                         self._save()
-        engine = str(engine or 'kimi').strip().lower()
+        # resume 时未指定 engine 则继承原会话 engine，防 codex thread
+        # 被 kimi 引擎接管；显式指定与原会话不一致直接报错
+        existing_engine = ''
+        if kimi_session_id:
+            for s0 in self._sessions.values():
+                if s0.get('kimiSessionId') == kimi_session_id:
+                    existing_engine = str(s0.get('engine') or '')
+                    break
+        if engine is None:
+            engine = existing_engine or 'kimi'
+        engine = str(engine).strip().lower()
         if engine not in ('kimi', 'codex'):
             raise RuntimeError('不支持的 engine: %s' % engine)
+        if existing_engine and engine != existing_engine:
+            raise RuntimeError('resume engine 不一致: 原会话 %s，请求 %s'
+                               % (existing_engine, engine))
         sid = uuid.uuid4().hex[:12]
         # MCP URL 键对同一 kimi 会话稳定：换 worker 不换 URL（反馈 2fe63903：URL 变即丢 submit_result）
         mcp_key, mcp_token = sid, uuid.uuid4().hex
