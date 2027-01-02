@@ -56,3 +56,38 @@
     background: var(--bg-2); color: var(--ok);
     max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* v3 command-room visual hierarchy; all existing menus/actions/directives unchanged. */
+.tasks-page { --list-ink:#18283e; --list-muted:#516477; --list-line:#d5dfe7; color:var(--list-ink); }
+.tasks-page .page-head { margin-bottom:16px; }
+.tasks-page .page-title { font-size:clamp(24px,2.5vw,34px); line-height:1.22; letter-spacing:-.02em; color:var(--list-ink); }
+.tasks-page .page-sub { font-size:14px; line-height:1.5; color:var(--list-muted); }
+.tasks-page .cmd-pending { border-color:var(--list-line); border-radius:14px; padding:16px; }
+.tasks-page .cmd-pending .card-title { color:var(--list-ink); font-size:17px; font-weight:650; }
+.tasks-page .cmd-pending-row { border-top-color:var(--list-line); padding-block:12px; }
+.tasks-page .cmd-kind { font-size:12px; font-weight:650; background:#edf1f5; color:#44566a; }
+.tasks-page .cmd-kind-permission { background:#fff0c9; color:#815208; }
+.tasks-page .cmd-kind-report { background:#eaf1ff; color:#214eaa; }
+.tasks-page .cmd-kind-problem { background:#fce1e5; color:#9d3944; }
+.tasks-page .cmd-pending-title { color:var(--list-ink); font-size:15px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
+.tasks-page :is(.cmd-pending-sub,.cmd-pending-path,.cmd-pending-lead,.cmd-sec-side,.cmd-wi-time,.cmd-wi-attempt,.cmd-wi-line2,.cmd-node-line2,.cmd-node-counts,.task-detail-meta) { color:var(--list-muted); }
+.tasks-page :is(.cmd-pending-sub,.cmd-pending-path,.cmd-pending-purpose,.cmd-wi-reason,.cmd-wi-queue) { font-size:13px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
+.tasks-page .cmd-sec-title { font-size:15px; font-weight:650; color:var(--list-ink); }
+.tasks-page .cmd-wi-title, .tasks-page .cmd-node-name { color:var(--list-ink); white-space:normal; overflow-wrap:anywhere; line-height:1.5; }
+.tasks-page .cmd-wi-reason { color:#9d3944; }
+.tasks-page .task-detail { border-color:var(--list-line); border-radius:14px; }
+.tasks-page :is(button,a,input,textarea,select):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:640px) {
+ .tasks-page .cmd-pending { padding:12px; }
+ .tasks-page .cmd-pending-main { min-width:0; }
+ .tasks-page .cmd-sec-side { font-size:12px; white-space:normal; overflow-wrap:anywhere; }
+}
+
+.tasks-page :is(.cmd-workitems,.cmd-tree) {
+    background:var(--surface); border:1px solid var(--list-line);
+    border-radius:14px; padding:12px 16px;
+}
+.tasks-page :is(.cmd-workitems,.cmd-tree) .cmd-sec-title { margin-top:0; }
+@media(max-width:640px) {
+    .tasks-page :is(.cmd-workitems,.cmd-tree) { padding:12px; }
+}

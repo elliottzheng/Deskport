@@ -177,3 +177,27 @@
 .fm-filter-chip em { font-style: normal; font-size: 12px; color: var(--text-3); }
 .fm-filter-chip.active { border-color: var(--brand); color: var(--brand); background: var(--brand-bg); }
 .fm-filter-chip.active em { color: var(--brand); }
+
+/* v3 file-inbox visual pass. Existing file selection/actions unchanged. */
+.inbox-page { --list-ink:#18283e; --list-muted:#516477; --list-line:#d5dfe7; max-width:1280px; color:var(--list-ink); }
+.inbox-page .page-head { margin-bottom:16px; }
+.inbox-page .page-title { font-size:clamp(24px,2.5vw,34px); line-height:1.22; letter-spacing:-.02em; color:var(--list-ink); }
+.inbox-page .page-sub { font-size:14px; line-height:1.5; color:var(--list-muted); }
+.inbox-page .inbox-list { border-color:var(--list-line); border-radius:14px; box-shadow:var(--shadow-card); }
+.inbox-page .inbox-row { padding:14px 16px; border-bottom-color:var(--list-line); }
+.inbox-page .inbox-row.is-selected { background:#eaf1ff; box-shadow:inset 3px 0 #1e51be; }
+.inbox-page .inbox-name { font-size:15px; font-weight:600; line-height:1.45; color:var(--list-ink); white-space:normal; overflow-wrap:anywhere; }
+.inbox-page .inbox-meta { font-size:13px; line-height:1.45; color:var(--list-muted); }
+.inbox-page .inbox-badge { background:#edf1f5; color:#44566a; }
+.inbox-page .inbox-dup { color:#815208; }
+.inbox-page .inbox-chip { min-height:44px; }
+.inbox-page .inbox-empty { border:1px solid var(--list-line); border-radius:14px; background:#fff; color:var(--list-muted); padding:36px 16px; }
+.inbox-page .inbox-empty-sub { color:var(--list-muted); }
+.inbox-page :is(button,a,input,textarea,select):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:640px) {
+ .inbox-page .inbox-filters { align-items:stretch; gap:8px; }
+ .inbox-page .inbox-chip { min-height:48px; }
+ .inbox-page .inbox-search { width:100%; margin-left:0; min-height:48px; }
+ .inbox-page .inbox-row { padding:12px; gap:8px; }
+ .inbox-page .page-head > div { min-width:0; }
+}

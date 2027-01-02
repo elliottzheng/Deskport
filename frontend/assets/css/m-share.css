@@ -147,3 +147,18 @@
     .share-head { margin: var(--sp-1) 0 var(--sp-3); }
     .share-brand { font-size: 18px; }
 }
+/* v3 share visual only. Existing destination radios, warnings and forms stay as-is. */
+.share-page { --share-ink:#18283e; --share-muted:#516477; --share-line:#d5dfe7; color:var(--share-ink); }
+.share-brand { color:#17374d; font-size:24px; line-height:1.25; }
+.share-expire { color:var(--share-muted); line-height:1.5; overflow-wrap:anywhere; }
+.share-page .card { border-color:var(--share-line); border-radius:14px; }
+.share-page .card-title { color:var(--share-ink); font-size:17px; font-weight:650; }
+.share-file { background:#edf1f5; color:var(--share-ink); }
+.share-file-name { min-width:0; overflow-wrap:anywhere; }
+.share-file-size,.share-hint,.share-way-desc { color:var(--share-muted); font-size:13px; line-height:1.5; }
+.share-way { border-radius:14px; }
+.share-page :is(button,a,input,textarea,select):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:360px) {
+ .share-head { flex-wrap:wrap; }
+ .share-file { flex-wrap:wrap; }
+}

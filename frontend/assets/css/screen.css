@@ -84,3 +84,13 @@
     .screen-container .page-head > div { min-width: 0; }
     .screen-container .page-head { margin-bottom: var(--sp-1); }
 }
+
+/* v3 non-operational visual pass; original image, interactions and status logic unchanged. */
+.screen-container .page-title { color:#18283e; letter-spacing:-.02em; }
+.screen-container .page-sub { color:#516477; }
+.screen-placeholder { color:#c7deea; }
+.screen-offline,.screen-meta { color:#516477; }
+.screen-container .status-err { color:#9d3944; }
+@media(min-width:641px) {
+ .screen-container .page-title { font-size:30px; line-height:1.22; }
+}

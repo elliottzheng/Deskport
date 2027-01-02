@@ -270,3 +270,18 @@
 .leads-inbox-kind { flex: 0 0 auto; color: var(--text-3); }
 .leads-inbox-text { flex: 1 1 200px; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }
 .leads-inbox-at { flex: 0 0 auto; color: var(--text-3); }
+
+/* v3 settings visual only: preserve original warnings, anchors and actions. */
+.settings-page { --settings-ink:#18283e; --settings-muted:#516477; --settings-line:#d5dfe7; color:var(--settings-ink); }
+.settings-page .page-title { font-size:clamp(24px,2.5vw,34px); line-height:1.22; letter-spacing:-.02em; color:var(--settings-ink); }
+.settings-page .page-sub { color:var(--settings-muted); font-size:14px; line-height:1.5; }
+.settings-page .settings-card { border-color:var(--settings-line); border-radius:14px; box-shadow:var(--shadow-card); }
+.settings-page .settings-card .card-title { color:var(--settings-ink); font-size:17px; font-weight:650; }
+.settings-page .settings-note,.settings-page .settings-hint { color:var(--settings-muted); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.settings-page .settings-nav { border-color:var(--settings-line); }
+.settings-page .settings-nav-link { color:#374151; }
+.settings-page :is(button,a,input,textarea,select):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:640px) {
+ .settings-page .settings-nav { gap:8px; }
+ .settings-page .settings-nav-link { min-height:48px; }
+}

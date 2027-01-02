@@ -139,3 +139,6 @@
     background: var(--brand-bg);
     color: var(--brand);
 }
+
+/* v3: non-interactive empty-workspace text contrast only. */
+.term-shell .term-empty { color:#c7deea; }

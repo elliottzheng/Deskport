@@ -65,3 +65,11 @@ body {
     font-weight: 600;
 }
 .login-btn:hover { background: var(--brand-hover); }
+
+/* v3 visual refresh only. Form, label, validation and submit behavior unchanged. */
+.login-card { border-color:#d5dfe7; border-radius:18px; }
+.login-title { color:#17374d; font-size:26px; line-height:1.25; letter-spacing:-.02em; }
+.login-sub { color:#516477; font-size:14px; line-height:1.5; }
+.login-error { color:#9d3944; overflow-wrap:anywhere; }
+.login-card :is(input,button):focus-visible { outline:3px solid #1768c9; outline-offset:2px; }
+@media(max-width:360px) { .login-card { padding:32px 24px; } }
