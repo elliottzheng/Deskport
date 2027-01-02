@@ -167,3 +167,12 @@ SSE 流格式：`data: {事件json}` 逐条推送；`: keepalive` 心跳行；
 - 协议实现与 Deskport 内置客户端（KimiAcp）由 `tests/test_acp_parity.py`
   对拍测试保证语义一致；拆分行为（front/worker）见 `tests/test_node_split.py`
   与 `tests/test_node_front_http.py`。
+
+## Codex 引擎（2027-01-02）
+会话创建可传 `engine: "codex"`（默认 kimi）：worker 以 `codex_session.CodexSession`
+托管 `codex app-server`（官方 app-server 协议），与 AcpSession 同契约
+（ring 事件/permission_request/turn_end/meta），model/effort 透传
+（如 gpt-6.2-sol + medium），mode=auto 对应 danger-full-access+never，
+其余 workspace-write+on-request 走 Deskport 审批。codex 版本锁定
+0.180.0 不符 fail-closed，experimentalApi=false，独立 CODEX_HOME 经
+环境变量 CODEX_WORKER_HOME。resume 传 thread id 于 kimiSessionId 字段。

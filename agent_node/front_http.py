@@ -333,6 +333,8 @@ class Handler(BaseHTTPRequestHandler):
                                          kimi_session_id=kimiSessionId,
                                          fork=fork, effort=effort,
                                          expects=data.get('expects') or '',
+                                         engine=str(data.get('engine') or 'kimi'),
+                                         codex_bin=str(data.get('codexBin') or ''),
                                          mcp_servers=data.get('mcpServers') or [])
             except RuntimeError as e:
                 return self._json(400, {'error': str(e)})

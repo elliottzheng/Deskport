@@ -166,7 +166,7 @@ class WorkerRegistry:
 
     def create(self, cwd, mode, title, resume_session_id=None, model='',
                kimi_session_id='', fork=True, mcp_servers=None, effort='',
-               expects=''):
+               expects='', engine='kimi', codex_bin=''):
         if resume_session_id:
             # 复用分支：锁内只取候选，探活与 /meta 在锁外做（worker 卡死不能拖住整个注册表）
             with self._lock:
@@ -217,6 +217,8 @@ class WorkerRegistry:
         adopt_kid, adopt_fork, fork_source, reused_fork = resolveAdoption(
             self.pool, resume_session_id, kimi_session_id, fork)
         spec = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
+                'engine': str(engine or 'kimi').strip().lower(),
+                'codexBin': str(codex_bin or ''),
                 'model': model, 'effort': str(effort or '').strip(),
                 'kimiSessionId': adopt_kid,
                 'fork': adopt_fork,
@@ -245,6 +247,7 @@ class WorkerRegistry:
         self.pool.removeForkArtifact(sid)
         port = self.pool.readPort(sid) or {}
         entry = {'sid': sid, 'cwd': cwd, 'mode': mode, 'title': title,
+                 'engine': str(engine or 'kimi').strip().lower(),
                  'model': model, 'kimiSessionId': payload.get('kimiSessionId'),
                  'mcpKey': mcp_key, 'mcpToken': mcp_token,
                  'createdAt': nowMs(), 'lastActive': nowMs(),
